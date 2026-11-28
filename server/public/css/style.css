@@ -2883,8 +2883,9 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
 }
 .dsh-menu-dot[hidden] { display: none; }
 /* Tasks heading popovers anchor to the action group's right edge so they never spill off a phone screen */
-#tasks-page .dsh-heading-actions { position: relative; }
-#tasks-page .dsh-heading-actions > .dsh-menu { position: static; }
+.dsh-page-heading .dsh-heading-actions { position: relative; }
+.dsh-page-heading .dsh-heading-actions > .dsh-menu,
+.dsh-page-heading .dsh-heading-actions > .gv-help { position: static; }
 /* Search popover */
 .dsh-search-pop {
   width: min(320px, calc(100vw - 28px));
@@ -2907,7 +2908,8 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
   min-height: 0;
   padding: 2px;
 }
-.dsh-search-pop #inbox-filters-reset {
+.dsh-search-pop #inbox-filters-reset,
+.dsh-search-pop .dsh-filters-reset {
   justify-content: center;
   margin-top: 4px;
   color: var(--dsw-label-secondary);
@@ -2991,7 +2993,8 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
   }
   #task-detail-close,
   .dsh-collapse-btn,
-  #task-detail-expand {
+  #task-detail-expand,
+  #gv-detail-expand {
     display: none !important;
   }
   /* collapse is a desktop affordance — mobile always shows one pane at a time */
@@ -3089,7 +3092,8 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
 }
 @media (pointer: coarse) {
   /* Bigger hit area for the icon-only Tasks heading buttons on phones/tablets */
-  #tasks-page .dsh-heading-actions .dsh-icon-round,
-  #tasks-page .dsh-heading-actions .dsh-menu > summary { width: 36px; height: 36px; }
-  #tasks-page .dsh-heading-actions { gap: 4px; }
+  .dsh-page-heading .dsh-heading-actions .dsh-icon-round,
+  .dsh-page-heading .dsh-heading-actions .dsh-menu > summary,
+  .dsh-page-heading .dsh-heading-actions .gv-help > summary { width: 36px; height: 36px; }
+  .dsh-page-heading .dsh-heading-actions { gap: 4px; }
 }

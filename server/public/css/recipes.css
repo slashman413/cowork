@@ -176,3 +176,5 @@ label.rcp-file { padding-right: 10px; cursor: pointer; }
 .rcp-makefield { flex-wrap: wrap; }
 .btn[aria-busy="true"] { cursor: progress; opacity: .75; }
 @media (max-width: 640px) { .rcp-new { flex: none; } .rcp-tools { flex-wrap: wrap; } }
+/* Mobile (2026-11-28): search gets its own full-width row instead of shrinking to a stub */
+@media (max-width: 640px) { .rcp-search { flex: 1 1 100%; min-width: 0; } .rcp-tools > :not(.rcp-search) { flex: 0 0 auto; } }
