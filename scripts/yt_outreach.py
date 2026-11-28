@@ -142,6 +142,23 @@ _EMOJI_RE = re.compile(
 )
 
 
+_LATIN_CJK_RE = re.compile(r"[\u4e00-\u9fffA-Za-z]")
+
+
+def language_addressable(title, description):
+    """True when the video is reachable from this channel's outreach
+    languages (zh-Hant / English).
+
+    A title with no CJK or Latin letters at all (e.g. pure Arabic, Hebrew
+    or Hindi) will not get a warm Chinese or English comment — dropping
+    such candidates keeps outreach from reading as spam on a
+    non-addressable channel and protects the cold-start account from
+    inauthentic-behavior flags. When the title is empty the description
+    is used as the signal."""
+    text = (title or "").strip() or (description or "")
+    return bool(_LATIN_CJK_RE.search(text))
+
+
 def pick_topic_words(title, description):
     """Pull 1-3 concrete topic words out of the video's own metadata."""
     text = ((title or "") + " " + (description or "")).lower()
@@ -605,9 +622,12 @@ def main(argv=None):
             vids = list(details.keys())
             fixtures = True
 
-    # --- Dedupe ---
+    # --- Dedupe + language-fit gate (see language_addressable) ---
     history = load_history()
     fresh = [v for v in vids if not in_cooldown(history, v, now)]
+    fresh = [v for v in fresh
+             if language_addressable(details.get(v, {}).get("title", ""),
+                                      details.get(v, {}).get("description", ""))]
 
     # Newest-first; prefer mid-size videos (new channel shouldn't spam 10M-view videos)
     ranked = sorted(fresh, key=lambda v: details.get(v, {}).get("view_count", 0))

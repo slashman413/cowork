@@ -318,6 +318,17 @@ def test_make_reply_strips_zero_width_prefix_before_mentions():
     assert "alright" in reply
 
 
+def test_language_addressable_title_rules():
+    # zh-Hant and English titles are addressable
+    assert yt_outreach.language_addressable("Claude Code demo", "")
+    assert yt_outreach.language_addressable("AI 工作流自動化實戰", "")
+    # Pure Arabic title → not addressable even if the description matched
+    assert not yt_outreach.language_addressable("الأرقام بتكلم", "llm demo")
+    # Empty title falls back to description
+    assert yt_outreach.language_addressable("", "llm demo")
+    assert not yt_outreach.language_addressable("", "مرحبا بكم")
+
+
 def test_default_output_path_unique_per_run(monkeypatch, tmp_path):
     """Two runs on the same UTC date must not clobber each other's payload.
 
