@@ -33,6 +33,7 @@ import { LayoutStore } from './core/layout-config.js';
 import { systemDetails, DETAIL_KINDS, type DetailKind } from './core/system-details.js';
 import { controlService } from './core/service-control.js';
 import { getObsidianVault } from './core/obsidian.js';
+import { formatStartupBanner } from './cli/banner.js';
 import { VideoStudio, VIDEO_STUDIO_TAG, ASPECTS } from './core/video-studio.js';
 import { AudioOverview, AUDIO_OVERVIEW_TAG, AUDIO_OVERVIEW_FILE, readTaskSourceFile } from './core/audio-overview.js';
 import { normalizeRecurrence, nextRunAt } from './core/recurrence.js';
@@ -327,19 +328,14 @@ async function main() {
   // and plain HTTP (for localhost secure context & automatic redirect from IP to trusted domain).
   let trustedDomainName: string | null = null;
   const onListen = () => {
-    console.log(`=========================================`);
-    console.log(` Multi-Agent Cowork MCP Server Started`);
-    if (trustedDomainName) {
-      console.log(` Trusted HTTPS : https://${trustedDomainName}:${config.server.port}/`);
-      console.log(` Local HTTP    : http://localhost:${config.server.port}/`);
-      console.log(` MCP Endpoint  : https://${trustedDomainName}:${config.server.port}/mcp`);
-      console.log(` SSE Stream    : https://${trustedDomainName}:${config.server.port}/api/events`);
-    } else {
-      console.log(` HTTP API: ${config.server.tls ? 'https' : 'http'}://${config.server.host}:${config.server.port}/api`);
-      console.log(` MCP Endpoint: ${config.server.tls ? 'https' : 'http'}://${config.server.host}:${config.server.port}/mcp`);
-      console.log(` SSE Stream: ${config.server.tls ? 'https' : 'http'}://${config.server.host}:${config.server.port}/api/events`);
+    for (const line of formatStartupBanner({
+      host: config.server.host,
+      port: config.server.port,
+      tls: Boolean(config.server.tls),
+      trustedDomain: trustedDomainName,
+    })) {
+      console.log(line);
     }
-    console.log(`=========================================`);
   };
 
   const listenerResult = createMultiplexedServer(app, config, onListen);

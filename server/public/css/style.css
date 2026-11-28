@@ -380,6 +380,37 @@ a { color: inherit; text-decoration: none; }
   gap: var(--space-sm);
 }
 
+.header-star-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+.header-star-cta:hover {
+  background: var(--bg-tertiary);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+.header-star-cta svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  transition: color 0.2s ease;
+}
+.header-star-cta:hover svg {
+  color: #f59e0b;
+}
+
 /* ===== Theme Toggle ===== */
 .icon-btn {
   display: flex;
@@ -1268,6 +1299,8 @@ a { color: inherit; text-decoration: none; }
   .topbar { padding: 0 12px; }
   .header-actions { flex-shrink: 0; }
   .header-actions .status-indicator span { display: none; }
+  .header-star-cta { width: 32px; height: 32px; padding: 0; justify-content: center; border-radius: var(--radius-md); }
+  .header-star-cta span { display: none; }
 }
 
 /* Deep-linked task highlight — a task opened via #inbox/<id> pulses briefly
@@ -2805,6 +2838,102 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
   font-size: 12px;
 }
 
+/* Tasks heading: icon-only round buttons (search · Options · +) share the .dsh-menu summary look */
+.dsh-icon-round,
+.dsh-menu > summary {
+  position: relative;
+}
+.dsh-icon-round {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-label-tertiary);
+  cursor: pointer;
+  font: inherit;
+}
+.dsh-icon-round[hidden] { display: none; }
+.dsh-icon-round:hover {
+  background: var(--dsw-hover-bg);
+  color: var(--dsw-label-primary);
+}
+.dsh-icon-round svg,
+.dsh-menu > summary svg {
+  width: 16px;
+  height: 16px;
+}
+.dsh-menu[open] > summary {
+  background: var(--dsw-hover-bg);
+  color: var(--dsw-label-primary);
+}
+.dsh-menu-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dsw-business);
+  box-shadow: 0 0 0 2px var(--dsw-bg-base);
+}
+.dsh-menu-dot[hidden] { display: none; }
+/* Tasks heading popovers anchor to the action group's right edge so they never spill off a phone screen */
+#tasks-page .dsh-heading-actions { position: relative; }
+#tasks-page .dsh-heading-actions > .dsh-menu { position: static; }
+/* Search popover */
+.dsh-search-pop {
+  width: min(320px, calc(100vw - 28px));
+  padding: 10px;
+  gap: 6px;
+}
+.dsh-search-pop .dsh-search-wrap { flex: none; }
+.dsh-search-pop .dsh-menu-label { margin-top: 4px; }
+.dsh-search-pop .dsh-sort-select,
+.dsh-menu-body .dsh-menu-select {
+  width: 100%;
+  max-width: none;
+}
+.dsh-menu-body .dsh-menu-select {
+  width: calc(100% - 8px);
+  margin: 0 4px 4px;
+}
+.dsh-menu-body .dsh-search-clear {
+  width: auto;
+  min-height: 0;
+  padding: 2px;
+}
+.dsh-search-pop #inbox-filters-reset {
+  justify-content: center;
+  margin-top: 4px;
+  color: var(--dsw-label-secondary);
+}
+
+/* Collapsible task-detail pane (desktop) */
+.dsh-detail-pane { position: relative; }
+.dsh-detail-pane > .dsh-collapse-btn {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+}
+.dsh-page.is-detail-collapsed .dsh-detail-pane,
+.dsh-page.is-detail-collapsed .dsh-split-handle {
+  display: none;
+}
+.dsh-page.is-detail-collapsed .dsh-list-pane {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: none;
+}
+.dsh-page.is-detail-collapsed .dsh-list-inner {
+  max-width: 980px;
+  margin: 0 auto;
+}
+
 /* Responsive: Mobile & Tablet Master-Detail Switch */
 @media (max-width: 960px) {
   .dsh-list-pane {
@@ -2860,8 +2989,17 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
     margin-left: auto;
     flex-wrap: wrap;
   }
-  #task-detail-close {
-    display: none;
+  #task-detail-close,
+  .dsh-collapse-btn,
+  #task-detail-expand {
+    display: none !important;
+  }
+  /* collapse is a desktop affordance — mobile always shows one pane at a time */
+  .dsh-page.is-detail-collapsed[data-mode="detail"] .dsh-detail-pane {
+    display: flex;
+  }
+  .dsh-page.is-detail-collapsed .dsh-list-inner {
+    max-width: none;
   }
 }
 
@@ -2933,3 +3071,25 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
 }
 
 
+
+/* ===== Mobile refinements (2026-11-28): Overview / Tasks heading touch targets ===== */
+@media (max-width: 600px) {
+  /* Overview: system tiles 2-up and compact instead of a tall 1-up stack */
+  .sysbar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .sysbar-tile { padding: 12px; min-width: 0; }
+  .sysbar-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sysbar-val { font-size: 0.95rem; }
+}
+@media (max-width: 480px) {
+  /* Overview: stat cards one per row so labels like "Open Tasks (…)" don't wrap into a column */
+  .layout-cell .grid-4 { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .stat-card { padding: 14px 16px; min-width: 0; }
+  .stat-card > div:last-child { min-width: 0; }
+  .stat-value { font-size: 1.2rem; }
+}
+@media (pointer: coarse) {
+  /* Bigger hit area for the icon-only Tasks heading buttons on phones/tablets */
+  #tasks-page .dsh-heading-actions .dsh-icon-round,
+  #tasks-page .dsh-heading-actions .dsh-menu > summary { width: 36px; height: 36px; }
+  #tasks-page .dsh-heading-actions { gap: 4px; }
+}
