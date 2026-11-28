@@ -50,6 +50,7 @@
         lastWorkspaceId: null,
         lastSessionId: null,
         collapsed: {},
+        sort: 'manual',
       });
     },
 
@@ -182,27 +183,46 @@
       if (!pageEl || !soft) {
         this.contentEl.innerHTML = `
           <div class="dsh-page ws-page" id="workspaces-page" data-mode="${mobilePane}">
-            <aside class="ws-nav-pane" aria-label="Workspaces and sessions">
+            <aside class="ws-nav-pane" aria-label="Projects and sessions">
               <div class="ws-nav-head">
-                <div class="ws-nav-switch-row">
-                  ${this._dshWorkspaceSwitcherHTML('workspaces')}
-                </div>
-                <div class="ws-nav-head-row">
-                  <label class="dsh-search-wrap" aria-label="Filter workspaces and sessions">
-                    <i data-lucide="search"></i>
-                    <input id="ws-search-input" class="dsh-search-input" type="search" placeholder="Filter workspaces & sessions…" value="${esc(this._wsSearch || '')}">
-                  </label>
-                  <button type="button" class="dsh-btn-primary" id="ws-new-btn" title="Create workspace">
-                    <i data-lucide="plus"></i><span>New</span>
-                  </button>
+                <div class="dsh-page-heading">
+                  <h1 class="dsh-page-title">Projects</h1>
+                  <div class="dsh-heading-actions">
+                    <details class="dsh-menu" id="ws-search-menu">
+                      <summary aria-label="Search project" title="Search project (/)"><i data-lucide="search"></i><span class="dsh-menu-dot" id="ws-search-dot" ${(this._wsSearch || '').trim() ? '' : 'hidden'}></span></summary>
+                      <div class="dsh-menu-body dsh-search-pop">
+                        <label class="dsh-search-wrap" aria-label="Search projects and sessions">
+                          <i data-lucide="search"></i>
+                          <input id="ws-search-input" class="dsh-search-input" type="search" placeholder="Search project or session" autocomplete="off" value="${esc(this._wsSearch || '')}">
+                          <button type="button" class="dsh-search-clear" id="ws-search-clear" aria-label="Clear search" ${this._wsSearch ? '' : 'hidden'}><i data-lucide="x"></i></button>
+                        </label>
+                      </div>
+                    </details>
+                    <details class="dsh-menu" id="ws-view-opts">
+                      <summary aria-label="Options" title="Options"><i data-lucide="sliders-horizontal"></i></summary>
+                      <div class="dsh-menu-body">
+                        <div class="dsh-menu-label">Sort by</div>
+                        <select id="ws-sort" class="dsh-sort-select dsh-menu-select" aria-label="Sort projects">
+                          <option value="manual"${prefs.sort === 'manual' || !prefs.sort ? ' selected' : ''}>Default order</option>
+                          <option value="updated"${prefs.sort === 'updated' ? ' selected' : ''}>Recently updated</option>
+                          <option value="name"${prefs.sort === 'name' ? ' selected' : ''}>Name A–Z</option>
+                        </select>
+                        <div class="dsh-menu-sep"></div>
+                        <div class="dsh-menu-label">Sessions</div>
+                        <button type="button" data-ws-fold="expand">Expand all</button>
+                        <button type="button" data-ws-fold="collapse">Collapse all</button>
+                      </div>
+                    </details>
+                    <button type="button" class="dsh-icon-round" id="ws-new-btn" title="New project" aria-label="New project"><i data-lucide="plus"></i></button>
+                  </div>
                 </div>
               </div>
               <div class="ws-nav-scroll">
                 <div class="ws-tree" id="ws-tree-root"></div>
               </div>
             </aside>
-            <div class="dsh-split-handle" role="separator" aria-orientation="vertical" aria-label="Resize workspaces sidebar"></div>
-            <section class="ws-main-pane" id="ws-main-pane" aria-label="Active workspace"></section>
+            <div class="dsh-split-handle" role="separator" aria-orientation="vertical" aria-label="Resize projects sidebar"></div>
+            <section class="ws-main-pane" id="ws-main-pane" aria-label="Active project"></section>
           </div>`;
 
         this._dshAttachSplitHandle(this.contentEl.querySelector('#workspaces-page'), 'cowork-ws-nav-w');
@@ -212,15 +232,53 @@
           location.hash = '#workspaces/new';
         });
 
-        this.contentEl.querySelector('#ws-search-input')?.addEventListener('input', (ev) => {
-          this._wsSearch = ev.target.value;
-          const tEl = this.contentEl.querySelector('#ws-tree-root');
+        const root = this.contentEl.querySelector('#workspaces-page');
+        const searchEl = root.querySelector('#ws-search-input');
+        const clearBtn = root.querySelector('#ws-search-clear');
+        const searchMenu = root.querySelector('#ws-search-menu');
+        const redrawTree = () => {
+          const tEl = root.querySelector('#ws-tree-root');
           if (tEl) {
             tEl.innerHTML = this._wsTreeHTML(this._wsCache || []);
             this._wsBindTree(tEl);
             createIcons(tEl);
           }
+          const dot = root.querySelector('#ws-search-dot');
+          if (dot) dot.hidden = !(this._wsSearch || '').trim();
+        };
+        searchEl?.addEventListener('input', () => {
+          this._wsSearch = searchEl.value;
+          if (clearBtn) clearBtn.hidden = !searchEl.value;
+          redrawTree();
         });
+        searchEl?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); searchMenu?.removeAttribute('open'); }
+        });
+        clearBtn?.addEventListener('click', () => {
+          this._wsSearch = '';
+          if (searchEl) { searchEl.value = ''; searchEl.focus(); }
+          clearBtn.hidden = true;
+          redrawTree();
+        });
+        // Search · Options popovers act as one menu group (same as Tasks / Goals).
+        const menus = [...root.querySelectorAll('#ws-search-menu, #ws-view-opts')];
+        menus.forEach(m => m.addEventListener('toggle', () => {
+          if (!m.open) return;
+          menus.forEach(o => { if (o !== m) o.removeAttribute('open'); });
+          if (m === searchMenu) setTimeout(() => searchEl?.focus(), 0);
+        }));
+        root.querySelector('#ws-sort')?.addEventListener('change', (e) => {
+          this._saveWsPrefs({ sort: e.target.value });
+          redrawTree();
+        });
+        root.querySelectorAll('[data-ws-fold]').forEach(btn => btn.addEventListener('click', () => {
+          const fold = btn.dataset.wsFold === 'collapse';
+          const collapsed = {};
+          if (fold) for (const w of (this._wsCache || [])) collapsed[w.id] = true;
+          this._saveWsPrefs({ collapsed });
+          btn.closest('details.dsh-menu')?.removeAttribute('open');
+          redrawTree();
+        }));
       } else {
         pageEl.dataset.mode = mobilePane;
       }
@@ -264,13 +322,19 @@
       if (!workspaces.length) {
         return `<div class="dsh-empty-detail" style="padding:28px 14px">
           <i data-lucide="folder-kanban"></i>
-          <p>No workspaces yet. Create one to organize continuous agent sessions and scoped tasks.</p>
-          <button type="button" class="dsh-btn-primary" data-ws-open-new><i data-lucide="plus"></i><span>New workspace</span></button>
+          <p>No projects yet. Create one to organize continuous agent sessions and scoped tasks.</p>
+          <button type="button" class="dsh-btn-primary" data-ws-open-new><i data-lucide="plus"></i><span>New project</span></button>
         </div>`;
       }
 
       const blocks = [];
-      for (const ws of workspaces) {
+      const sortBy = this._wsPrefs().sort || 'manual';
+      const ordered = sortBy === 'name'
+        ? [...workspaces].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+        : sortBy === 'updated'
+          ? [...workspaces].sort((a, b) => (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0))
+          : workspaces;
+      for (const ws of ordered) {
         const wsMatch = !q || ws.name.toLowerCase().includes(q) || (ws.path || '').toLowerCase().includes(q);
         const sessions = (ws.sessions || []).filter(s => wsMatch || s.title.toLowerCase().includes(q));
         if (!wsMatch && !sessions.length) continue;
@@ -280,7 +344,7 @@
         blocks.push(`
           <div class="ws-tree-group" data-ws-id="${esc(ws.id)}">
             <div class="ws-tree-head${isWsActive ? ' is-active' : ''}" data-ws-select="${esc(ws.id)}">
-              <button type="button" class="ws-tree-toggle" data-ws-collapse="${esc(ws.id)}" aria-label="${isCollapsed ? 'Expand' : 'Collapse'} workspace" aria-expanded="${!isCollapsed}">
+              <button type="button" class="ws-tree-toggle" data-ws-collapse="${esc(ws.id)}" aria-label="${isCollapsed ? 'Expand' : 'Collapse'} project" aria-expanded="${!isCollapsed}">
                 <i data-lucide="${isCollapsed ? 'chevron-right' : 'chevron-down'}"></i>
               </button>
               <div class="ws-tree-info">
@@ -294,7 +358,7 @@
                 <button type="button" class="ws-mini-btn" data-ws-new-session="${esc(ws.id)}" title="New session in ${esc(ws.name)}" aria-label="New session">
                   <i data-lucide="plus"></i>
                 </button>
-                <button type="button" class="ws-mini-btn" data-ws-settings="${esc(ws.id)}" title="Workspace settings" aria-label="Workspace settings">
+                <button type="button" class="ws-mini-btn" data-ws-settings="${esc(ws.id)}" title="Project settings" aria-label="Project settings">
                   <i data-lucide="settings"></i>
                 </button>
               </div>
@@ -331,7 +395,7 @@
             `}
           </div>`);
       }
-      return blocks.join('') || `<div class="dsh-empty-detail" style="padding:20px 12px"><p>No workspaces match "${esc(this._wsSearch)}".</p></div>`;
+      return blocks.join('') || `<div class="dsh-empty-detail" style="padding:20px 12px"><p>No projects match "${esc(this._wsSearch)}".</p></div>`;
     },
 
     _wsBindTree(treeEl) {
@@ -424,7 +488,7 @@
         btn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
           const sessId = btn.dataset.wsDelSession;
-          if (!confirm('Delete this session? Its linked cowork tasks stay in the workspace history.')) return;
+          if (!confirm('Delete this session? Its linked cowork tasks stay in the project history.')) return;
           try {
             await this.api.del(`/sessions/${enc(sessId)}`);
             this.toast('session deleted', 'Removed session');
@@ -444,14 +508,14 @@
       return `
         <header class="ws-header-bar">
           <div class="ws-header-left">
-            <button type="button" class="dsh-back-btn ws-back-btn" id="ws-mobile-back" aria-label="Back to workspaces">
-              <i data-lucide="arrow-left"></i><span>Workspaces</span>
+            <button type="button" class="dsh-back-btn ws-back-btn" id="ws-mobile-back" aria-label="Back to projects">
+              <i data-lucide="arrow-left"></i><span>Projects</span>
             </button>
-            <select id="ws-header-switch" class="ws-ws-select" aria-label="Switch workspace">${wsOpts}</select>
+            <select id="ws-header-switch" class="ws-ws-select" aria-label="Switch project">${wsOpts}</select>
             ${subtitle ? `<span class="ws-session-heading" title="${esc(subtitle)}">${esc(subtitle)}</span>` : ''}
           </div>
           <div class="ws-header-right">
-            <div class="ws-mode-tabs" role="tablist" aria-label="Workspace view">
+            <div class="ws-mode-tabs" role="tablist" aria-label="Project view">
               <button type="button" class="ws-mode-tab${mode === 'session' ? ' is-active' : ''}" data-ws-mode="session" role="tab" aria-selected="${mode === 'session'}">
                 <i data-lucide="message-square"></i><span>Session${hasSession ? '' : ' +'}</span>
               </button>
@@ -513,9 +577,9 @@
       mainEl.innerHTML = `
         <div class="dsh-empty-detail" style="margin:auto;max-width:460px">
           <i data-lucide="folder-kanban"></i>
-          <h3 style="color:var(--dsw-label-primary);font-size:16px">Workspaces</h3>
-          <p>Organize continuous, resumable agentic sessions and scoped tasks in workspaces — with automatic vendored pstack skills guiding every turn.</p>
-          <button type="button" class="dsh-btn-primary" id="ws-empty-create"><i data-lucide="plus"></i><span>Create your first workspace</span></button>
+          <h3 style="color:var(--dsw-label-primary);font-size:16px">Projects</h3>
+          <p>Organize continuous, resumable agentic sessions and scoped tasks in projects — with automatic vendored pstack skills guiding every turn.</p>
+          <button type="button" class="dsh-btn-primary" id="ws-empty-create"><i data-lucide="plus"></i><span>Create your first project</span></button>
         </div>`;
       mainEl.querySelector('#ws-empty-create')?.addEventListener('click', () => {
         this._wsForceDetail = true;
@@ -530,19 +594,19 @@
       mainEl.innerHTML = `
         <header class="ws-header-bar">
           <div class="ws-header-left">
-            <button type="button" class="dsh-back-btn ws-back-btn" id="ws-new-back"><i data-lucide="arrow-left"></i><span>Workspaces</span></button>
-            <span class="ws-session-heading">New Workspace</span>
+            <button type="button" class="dsh-back-btn ws-back-btn" id="ws-new-back"><i data-lucide="arrow-left"></i><span>Projects</span></button>
+            <span class="ws-session-heading">New Project</span>
           </div>
           <div class="ws-header-right">
             <button type="button" class="dsh-btn-ghost" id="ws-new-cancel">Cancel</button>
-            <button type="button" class="dsh-btn-primary" id="ws-new-submit"><i data-lucide="plus"></i><span>Create workspace</span></button>
+            <button type="button" class="dsh-btn-primary" id="ws-new-submit"><i data-lucide="plus"></i><span>Create project</span></button>
           </div>
         </header>
         <div class="ws-panel-scroll">
           <div class="ws-panel-inner">
             <form class="ws-card" id="ws-new-form" novalidate>
               <div class="dsh-inline-field">
-                <label for="ws-f-name">Workspace name *</label>
+                <label for="ws-f-name">Project name *</label>
                 <input id="ws-f-name" placeholder="e.g. cowork-core, mobile-redesign, research" autocomplete="off" required>
               </div>
               <div class="dsh-inline-field">
@@ -550,8 +614,8 @@
                 <input id="ws-f-path" placeholder="/home/wayne/workspace/..." autocomplete="off">
               </div>
               <div class="dsh-inline-field">
-                <label for="ws-f-desc">Workspace brief / conventions (optional)</label>
-                <textarea id="ws-f-desc" rows="3" placeholder="Shared context injected into every session and task in this workspace…"></textarea>
+                <label for="ws-f-desc">Project brief / conventions (optional)</label>
+                <textarea id="ws-f-desc" rows="3" placeholder="Shared context injected into every session and task in this project…"></textarea>
               </div>
               <div class="dsh-inline-drawer-grid">
                 <div class="dsh-inline-field">
@@ -565,7 +629,7 @@
               </div>
               <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dsw-label-primary);cursor:pointer">
                 <input type="checkbox" id="ws-f-pstack" checked>
-                <span><strong>Auto-inject vendored pstack skills</strong> into workspace session turns</span>
+                <span><strong>Auto-inject vendored pstack skills</strong> into project session turns</span>
               </label>
               <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dsw-label-secondary);cursor:pointer">
                 <input type="checkbox" id="ws-f-start-session" checked>
@@ -590,7 +654,7 @@
         const name = nameEl.value.trim();
         const dirPath = mainEl.querySelector('#ws-f-path').value.trim();
         if (!name && !dirPath) {
-          errEl.textContent = 'Workspace name (or directory path) is required.';
+          errEl.textContent = 'Project name (or directory path) is required.';
           nameEl.focus();
           return;
         }
@@ -608,10 +672,10 @@
           this._wsForceDetail = true;
           if (mainEl.querySelector('#ws-f-start-session').checked) {
             const out = await this.api.post(`/workspaces/${enc(ws.id)}/sessions`, { title: 'New session' });
-            this.toast('workspace created', ws.name);
+            this.toast('project created', ws.name);
             location.hash = `#workspaces/${enc(ws.id)}/sessions/${enc(out.session.id)}`;
           } else {
-            this.toast('workspace created', ws.name);
+            this.toast('project created', ws.name);
             location.hash = `#workspaces/${enc(ws.id)}/tasks`;
           }
           await this.renderWorkspaces();
@@ -637,7 +701,7 @@
         return `
           <div class="ws-welcome">
             <h3><i data-lucide="sparkles"></i><span>${esc(session.title)}</span></h3>
-            <p>Continuous working session in <strong>${esc(ws?.name || 'Workspace')}</strong>${ws?.path ? ` · <code>${esc(ws.path)}</code>` : ''}.</p>
+            <p>Continuous working session in <strong>${esc(ws?.name || 'Project')}</strong>${ws?.path ? ` · <code>${esc(ws.path)}</code>` : ''}.</p>
             <p>Every message runs as a tracked Cowork turn with carried-over transcript context and <strong>${session.autoPstackSkills !== false ? 'automatic vendored pstack skill injection' : 'manual pstack skills'}</strong> — no manual <code>context.skill</code> flag required.</p>
             <div class="ws-starter-chips">
               ${starters.map(s => `<button type="button" class="ws-starter-chip" data-ws-starter="${esc(s)}">${esc(s)}</button>`).join('')}
@@ -874,7 +938,7 @@
           `<option value="${esc(id)}"${id === (ws.defaultAgent || '') ? ' selected' : ''}>${esc(shortAgent(id))}</option>`)).join('');
 
       mainEl.innerHTML = `
-        ${this._wsHeaderHTML(ws, 'tasks', `<button type="button" class="dsh-btn-primary" id="ws-toggle-new-task"><i data-lucide="plus"></i><span>New task</span></button>`, 'Workspace Tasks')}
+        ${this._wsHeaderHTML(ws, 'tasks', `<button type="button" class="dsh-btn-primary" id="ws-toggle-new-task"><i data-lucide="plus"></i><span>New task</span></button>`, 'Project Tasks')}
         <div class="ws-panel-scroll">
           <div class="ws-panel-inner">
             <form class="ws-card" id="ws-quick-task-form" style="display:${this._wsTaskFormOpen ? 'flex' : 'none'}">
@@ -909,7 +973,7 @@
               </div>
             </form>
 
-            <div class="dsh-filters" role="group" aria-label="Filter workspace tasks">
+            <div class="dsh-filters" role="group" aria-label="Filter project tasks">
               ${filterDefs.map(([k, label]) => `<button type="button" class="dsh-filter-tab${filter === k ? ' is-active' : ''}" data-ws-tf="${esc(k)}" aria-pressed="${filter === k}">${esc(label)}</button>`).join('')}
             </div>
 
@@ -938,7 +1002,7 @@
               <div class="dsh-empty-detail">
                 <i data-lucide="inbox"></i>
                 <p>No tasks in <strong>${esc(ws.name)}</strong>${filter ? ` matching "${esc(filter)}"` : ''}.</p>
-                <button type="button" class="dsh-btn-primary" id="ws-empty-new-task"><i data-lucide="plus"></i><span>Create workspace task</span></button>
+                <button type="button" class="dsh-btn-primary" id="ws-empty-new-task"><i data-lucide="plus"></i><span>Create project task</span></button>
               </div>`}
           </div>
         </div>`;
@@ -999,12 +1063,12 @@
       const allSkills = this._wsPstack?.skills || [];
 
       mainEl.innerHTML = `
-        ${this._wsHeaderHTML(ws, 'settings', `<button type="button" class="dsh-btn-primary" id="ws-set-save"><i data-lucide="check"></i><span>Save</span></button>`, 'Workspace Settings')}
+        ${this._wsHeaderHTML(ws, 'settings', `<button type="button" class="dsh-btn-primary" id="ws-set-save"><i data-lucide="check"></i><span>Save</span></button>`, 'Project Settings')}
         <div class="ws-panel-scroll">
           <div class="ws-panel-inner">
             <form class="ws-card" id="ws-set-form">
               <div class="dsh-inline-field">
-                <label for="ws-s-name">Workspace name</label>
+                <label for="ws-s-name">Project name</label>
                 <input id="ws-s-name" value="${esc(ws.name)}">
               </div>
               <div class="dsh-inline-field">
@@ -1012,7 +1076,7 @@
                 <input id="ws-s-path" value="${esc(ws.path || '')}" placeholder="/path/to/project">
               </div>
               <div class="dsh-inline-field">
-                <label for="ws-s-desc">Workspace brief</label>
+                <label for="ws-s-desc">Project brief</label>
                 <textarea id="ws-s-desc" rows="3">${esc(ws.description || '')}</textarea>
               </div>
               <div class="dsh-inline-drawer-grid">
@@ -1027,10 +1091,10 @@
               </div>
               <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
                 <input type="checkbox" id="ws-s-pstack"${ws.pstackAutoSkills !== false ? ' checked' : ''}>
-                <span><strong>Automatically resolve & inject vendored pstack skills</strong> into workspace sessions</span>
+                <span><strong>Automatically resolve & inject vendored pstack skills</strong> into project sessions</span>
               </label>
               <div class="dsh-inline-field">
-                <label>Pinned vendored pstack skills (always active in this workspace)</label>
+                <label>Pinned vendored pstack skills (always active in this project)</label>
                 <div class="ws-skill-grid" id="ws-s-skills">
                   ${allSkills.map(sk => `<button type="button" class="ws-skill-chip${selectedSkills.has(sk) ? ' is-selected' : ''}" data-ws-skill="${esc(sk)}" aria-pressed="${selectedSkills.has(sk)}">${esc(sk)}</button>`).join('') || '<span style="font-size:12px;color:var(--dsw-label-caption)">No vendored pstack skills found.</span>'}
                 </div>
@@ -1040,9 +1104,9 @@
 
             <div class="ws-card" style="border-color:color-mix(in srgb, var(--dsw-error) 35%, transparent)">
               <strong style="color:var(--dsw-error);font-size:13.5px">Danger Zone</strong>
-              <p style="font-size:13px;color:var(--dsw-label-secondary)">Deleting this workspace removes its sessions and detaches its tasks (tasks remain in the Inbox).</p>
+              <p style="font-size:13px;color:var(--dsw-label-secondary)">Deleting this project removes its sessions and detaches its tasks (tasks remain in the Inbox).</p>
               <div>
-                <button type="button" class="dsh-btn-ghost is-danger" id="ws-set-delete"><i data-lucide="trash-2"></i><span>Delete workspace</span></button>
+                <button type="button" class="dsh-btn-ghost is-danger" id="ws-set-delete"><i data-lucide="trash-2"></i><span>Delete project</span></button>
               </div>
             </div>
           </div>
@@ -1074,7 +1138,7 @@
             pstackAutoSkills: mainEl.querySelector('#ws-s-pstack').checked,
             pinnedSkills: [...selectedSkills],
           });
-          this.toast('workspace saved', 'Updated workspace settings');
+          this.toast('project saved', 'Updated project settings');
           await this.renderWorkspaces({ soft: true });
         } catch (err) {
           btn.disabled = false;
@@ -1083,10 +1147,10 @@
       });
 
       mainEl.querySelector('#ws-set-delete')?.addEventListener('click', async () => {
-        if (!confirm(`Delete workspace "${ws.name}" and its sessions? Existing tasks will be detached and kept.`)) return;
+        if (!confirm(`Delete project "${ws.name}" and its sessions? Existing tasks will be detached and kept.`)) return;
         try {
           await this.api.del(`/workspaces/${enc(ws.id)}`);
-          this.toast('workspace deleted', ws.name);
+          this.toast('project deleted', ws.name);
           this._wsActiveId = null;
           this._wsActiveSessionId = null;
           location.hash = '#workspaces';

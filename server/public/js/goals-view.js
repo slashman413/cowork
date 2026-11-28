@@ -188,12 +188,19 @@
         this._gvWsPrefs = this._dshLoadPrefs('cowork-goals-ws', {
           filter: 'all',
           sort: 'default',
-          groupBy: 'flat',
+          groupBy: 'state',
           pinned: [],
           collapsed: {},
           lastSelected: null,
-          lastTab: 'overview'
+          lastTab: 'overview',
+          detailCollapsed: false
         });
+        // v2 (2026-11-29): goals group by state by default, like Tasks group by status.
+        if ((this._gvWsPrefs.v || 1) < 2) {
+          this._gvWsPrefs.groupBy = 'state';
+          this._gvWsPrefs.v = 2;
+          this._dshSavePrefs('cowork-goals-ws', this._gvWsPrefs);
+        }
         if (!Array.isArray(this._gvWsPrefs.pinned)) this._gvWsPrefs.pinned = [];
         if (!this._gvWsPrefs.collapsed || typeof this._gvWsPrefs.collapsed !== 'object') this._gvWsPrefs.collapsed = {};
       }
@@ -213,7 +220,7 @@
         filter: prefs.filter || 'all',
         search: '',
         sort: prefs.sort || 'default',
-        groupBy: prefs.groupBy || 'flat',
+        groupBy: prefs.groupBy || 'state',
         list: [],
         rowHtml: new Map(),
         creating: false
@@ -234,46 +241,54 @@
 
       const shell = this.contentEl.querySelector('.gv[data-page="list"]');
       if (!shell) {
-        this.contentEl.innerHTML = `<div class="gv dsh-page" data-page="list" data-mode="${(st.selected || st.creating) ? 'detail' : 'list'}">
+        this.contentEl.innerHTML = `<div class="gv dsh-page${prefs.detailCollapsed ? ' is-detail-collapsed' : ''}" data-page="list" data-mode="${(st.selected || st.creating) ? 'detail' : 'list'}">
           <div class="dsh-list-pane">
             <div class="dsh-list-scroll" id="gv-list-scroll">
               <div class="dsh-list-inner">
                 <div class="dsh-list-sticky">
                   <div class="dsh-page-heading">
-                    ${this._dshWorkspaceSwitcherHTML('goals')}
+                    <h1 class="dsh-page-title">Goals</h1>
                     <div class="dsh-heading-actions">
                       <span class="gv-updated" id="gv-updated"></span>
+                      <details class="dsh-menu" id="gv-search-menu">
+                        <summary aria-label="Search goal" title="Search goal (/)">${icon('search')}<span class="dsh-menu-dot" id="gv-search-dot" hidden></span></summary>
+                        <div class="dsh-menu-body dsh-search-pop">
+                          <label class="dsh-search-wrap" aria-label="Search goal titles">
+                            ${icon('search')}
+                            <input id="gv-search" class="dsh-search-input" type="search" placeholder="Search goal" autocomplete="off" value="${esc(st.search || '')}">
+                            <button type="button" class="dsh-search-clear" id="gv-search-clear" aria-label="Clear search" ${st.search ? '' : 'hidden'}>${icon('x')}</button>
+                          </label>
+                          <div class="dsh-menu-label">State</div>
+                          <select id="gv-state" class="dsh-sort-select" aria-label="Filter by state"></select>
+                          <button type="button" class="dsh-btn-ghost dsh-filters-reset" id="gv-filters-reset">Clear search &amp; filters</button>
+                        </div>
+                      </details>
                       <details class="dsh-menu" id="gv-view-opts">
-                        <summary aria-label="View options" title="Grouping & display options">${icon('sliders-horizontal')}</summary>
+                        <summary aria-label="Options" title="Options">${icon('sliders-horizontal')}</summary>
                         <div class="dsh-menu-body">
+                          <div class="dsh-menu-label">Sort by</div>
+                          <select id="gv-sort" class="dsh-sort-select dsh-menu-select" aria-label="Sort goals">
+                            <option value="default"${st.sort === 'default' ? ' selected' : ''}>Priority</option>
+                            <option value="updated"${st.sort === 'updated' ? ' selected' : ''}>Recently updated</option>
+                            <option value="title"${st.sort === 'title' ? ' selected' : ''}>Title A–Z</option>
+                          </select>
+                          <div class="dsh-menu-sep"></div>
                           <div class="dsh-menu-label">Group by</div>
                           <button type="button" data-gv-group="flat" class="${st.groupBy === 'flat' ? 'is-selected-opt' : ''}">Flat list</button>
                           <button type="button" data-gv-group="state" class="${st.groupBy === 'state' ? 'is-selected-opt' : ''}">State</button>
                         </div>
                       </details>
-                      <details class="gv-help"><summary aria-label="What are goals?">${icon('circle-help')}</summary>
+                      <details class="gv-help"><summary aria-label="What are goals?" title="What are goals?">${icon('circle-help')}</summary>
                         <div class="gv-help-body">
                           <p>A goal runs until its Yes/No criterion becomes true. The <strong>Achiever</strong> plans phases and creates tasks. The <strong>Judger</strong> audits each phase and writes what to do next.</p>
                           <p>A blocked goal is a recoverable hold. It retries on its own, in minutes at first and later in hours. Only <strong>Needs you</strong> means it is waiting on a person.</p>
                         </div>
                       </details>
-                      <a class="dsh-btn-primary gv-new" href="#goals/new" id="gv-new-btn" title="New goal (n)">${icon('plus')}<span>New goal</span></a>
+                      <a class="dsh-icon-round gv-new" href="#goals/new" id="gv-new-btn" title="New goal (n)" aria-label="New goal">${icon('plus')}</a>
+                      <button type="button" class="dsh-icon-round" id="gv-detail-expand" title="Show detail panel" aria-label="Show detail panel" ${prefs.detailCollapsed ? '' : 'hidden'}>${icon('panel-right-open')}</button>
                     </div>
                   </div>
                   <div class="gv-strip" id="gv-strip" hidden></div>
-                  <div class="dsh-filters gv-filters" role="group" aria-label="Filter goals"></div>
-                  <div class="dsh-toolbar">
-                    <label class="dsh-search-wrap" aria-label="Search goals">
-                      ${icon('search')}
-                      <input id="gv-search" class="dsh-search-input" type="search" placeholder="Search goals… (/)" value="${esc(st.search || '')}">
-                      <button type="button" class="dsh-search-clear" id="gv-search-clear" aria-label="Clear search" ${st.search ? '' : 'hidden'}>${icon('x')}</button>
-                    </label>
-                    <select id="gv-sort" class="dsh-sort-select" aria-label="Sort goals">
-                      <option value="default"${st.sort === 'default' ? ' selected' : ''}>Priority</option>
-                      <option value="updated"${st.sort === 'updated' ? ' selected' : ''}>Recently updated</option>
-                      <option value="title"${st.sort === 'title' ? ' selected' : ''}>Title A–Z</option>
-                    </select>
-                  </div>
                 </div>
                 <ul class="gv-list" id="gv-list" aria-label="Goals"></ul>
               </div>
@@ -299,6 +314,36 @@
           if (searchEl) { searchEl.value = ''; searchEl.focus(); }
           clearBtn.hidden = true;
           this._gvPatchList(rootEl);
+        });
+        const searchMenu = rootEl.querySelector('#gv-search-menu');
+        searchEl?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); searchMenu?.removeAttribute('open'); }
+        });
+        // Search · Options popovers behave as one menu group (same as Tasks).
+        const menus = [...rootEl.querySelectorAll('#gv-search-menu, #gv-view-opts')];
+        menus.forEach(m => m.addEventListener('toggle', () => {
+          if (!m.open) return;
+          menus.forEach(o => { if (o !== m) o.removeAttribute('open'); });
+          rootEl.querySelector('.gv-help')?.removeAttribute('open');
+          if (m === searchMenu) setTimeout(() => searchEl?.focus(), 0);
+        }));
+        rootEl.querySelector('#gv-state')?.addEventListener('change', (e) => {
+          st.filter = e.target.value || 'all';
+          this._gvSavePrefs({ filter: st.filter });
+          this._gvPatchList(rootEl);
+        });
+        rootEl.querySelector('#gv-filters-reset')?.addEventListener('click', () => {
+          st.search = '';
+          st.filter = 'all';
+          if (searchEl) searchEl.value = '';
+          if (clearBtn) clearBtn.hidden = true;
+          this._gvSavePrefs({ filter: 'all' });
+          searchMenu?.removeAttribute('open');
+          this._gvPatchList(rootEl);
+        });
+        rootEl.querySelector('#gv-detail-expand')?.addEventListener('click', () => this._gvSetDetailCollapsed(false));
+        rootEl.querySelector('#gv-detail')?.addEventListener('click', (e) => {
+          if (e.target.closest?.('[data-collapse-detail]')) this._gvSetDetailCollapsed(true);
         });
         const sortEl = rootEl.querySelector('#gv-sort');
         sortEl?.addEventListener('change', () => {
@@ -344,6 +389,7 @@
           const link = e.target.closest?.('a[data-gv-select]');
           if (link) {
             e.preventDefault();
+            if (this._gvPrefs().detailCollapsed) this._gvSetDetailCollapsed(false, { autoSelect: false });
             this._gvSelectGoal(link.dataset.gvSelect, st.tab || 'overview');
           }
         });
@@ -363,7 +409,7 @@
         if (st.selected && !st.list.some(g => g.goalId === st.selected) && !parts[0]) {
           st.selected = null;
         }
-        if (!st.selected && st.list.length && window.innerWidth > 960) {
+        if (!st.selected && st.list.length && window.innerWidth > 960 && !prefs.detailCollapsed) {
           st.selected = st.list[0].goalId;
         }
       }
@@ -382,6 +428,20 @@
         if (Date.now() - (st.fetchedAt || 0) > STALE_MS / 2) this._goalsRefresh().catch(() => {});
       }, 15000);
       this._gvTick();
+    },
+
+    // Desktop: hide the right goal-detail pane so the goal list fills the view (Tasks parity).
+    _gvSetDetailCollapsed(collapsed, { autoSelect = true } = {}) {
+      this._gvSavePrefs({ detailCollapsed: !!collapsed });
+      const root = this.contentEl.querySelector('.gv[data-page="list"]');
+      if (!root) return;
+      root.classList.toggle('is-detail-collapsed', !!collapsed);
+      const expandBtn = root.querySelector('#gv-detail-expand');
+      if (expandBtn) expandBtn.hidden = !collapsed;
+      const st = this._gv;
+      if (!collapsed && autoSelect && st && !st.selected && !st.creating && st.list.length && window.innerWidth > 960) {
+        this._gvSelectGoal(st.list[0].goalId, 'overview');
+      }
     },
 
     _gvTogglePin(id) {
@@ -452,7 +512,7 @@
 
       if (!st.selected) {
         detailHost.classList.add('is-empty');
-        detailHost.innerHTML = `<div class="dsh-empty-detail">${icon('target')}<p>Select a goal to inspect its phases, decisions and files.</p><button type="button" class="dsh-btn-primary" id="gv-empty-new">${icon('plus')}<span>New goal</span></button></div>`;
+        detailHost.innerHTML = `<button type="button" class="dsh-icon-btn dsh-collapse-btn" data-collapse-detail aria-label="Collapse detail panel" title="Collapse panel">${icon('panel-right-close')}</button><div class="dsh-empty-detail">${icon('target')}<p>Select a goal to inspect its phases, decisions and files.</p><button type="button" class="dsh-btn-primary" id="gv-empty-new">${icon('plus')}<span>New goal</span></button></div>`;
         detailHost.querySelector('#gv-empty-new')?.addEventListener('click', () => this._gvOpenCreateInline());
         createIcons(detailHost);
         if (leavingDetail) this._gvRestoreScroll();
@@ -522,20 +582,15 @@
       const counts = { all: st.list.length };
       for (const g of st.list) { const k = filterOf(g.display.state); counts[k] = (counts[k] || 0) + 1; }
 
-      const filters = root.querySelector('.gv-filters');
-      const chipHtml = FILTERS.filter(([k]) => k === 'all' || k === 'needs-you' || k === st.filter || counts[k]).map(([k, label]) =>
-        `<button type="button" class="gv-chip" data-filter="${k}" aria-pressed="${st.filter === k}">${label} <span class="gv-count">${counts[k] || 0}</span></button>`).join('');
-      if (st.chipHtml !== chipHtml || !filters.firstChild) {
-        st.chipHtml = chipHtml;
-        filters.innerHTML = chipHtml;
-        filters.querySelectorAll('.gv-chip').forEach(b => b.addEventListener('click', () => {
-          const key = b.dataset.filter;
-          st.filter = key;
-          this._gvSavePrefs({ filter: key });
-          this._gvPatchList(root);
-          filters.querySelector(`[data-filter="${key}"]`)?.focus();
-        }));
+      const stateSel = root.querySelector('#gv-state');
+      const optHtml = FILTERS.filter(([k]) => k === 'all' || k === 'needs-you' || k === st.filter || counts[k]).map(([k, label]) =>
+        `<option value="${k}"${st.filter === k ? ' selected' : ''}>${k === 'all' ? 'All states' : label} (${counts[k] || 0})</option>`).join('');
+      if (stateSel && (st.optHtml !== optHtml || !stateSel.firstChild)) {
+        st.optHtml = optHtml;
+        stateSel.innerHTML = optHtml;
       }
+      const dot = root.querySelector('#gv-search-dot');
+      if (dot) dot.hidden = !((st.search || '').trim() || (st.filter && st.filter !== 'all'));
 
       const urgent = st.list.filter(g => g.display.state === 'needs-you');
       const strip = root.querySelector('#gv-strip');
@@ -710,6 +765,7 @@
           <div class="gv-actions">
             ${this._gvPrimary(g)}
             <details class="gv-menu"><summary aria-label="More actions">${icon('ellipsis')}</summary><div class="gv-menu-body">${menu.join('')}</div></details>
+            <button type="button" class="dsh-icon-btn dsh-collapse-btn" data-collapse-detail aria-label="Collapse detail panel" title="Collapse panel (list fills the view)">${icon('panel-right-close')}</button>
           </div>
         </div>
         <div id="gv-inline-drawer" class="dsh-inline-drawer" hidden></div>
@@ -1082,6 +1138,7 @@
     // ── Inline Create inside #gv-detail (keeps Goals list visible on left!) ──
 
     _gvOpenCreateInline({ fromHash = false } = {}) {
+      if (this._gvPrefs().detailCollapsed) this._gvSetDetailCollapsed(false, { autoSelect: false });
       const st = this._gv;
       const root = this.contentEl.querySelector('.gv[data-page="list"]');
       const detailHost = root?.querySelector('#gv-detail');

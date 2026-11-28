@@ -23,10 +23,10 @@
     },
     "portal": {
       "type": "portal",
-      "label": "Portal",
+      "label": "Portals",
       "icon": "layout-grid"
     },
-    "workspaces": { "label": "Workspaces", "icon": "folder-kanban" },
+    "workspaces": { "label": "Projects", "icon": "folder-kanban" },
     "tasks": { "label": "Tasks", "icon": "inbox" },
     "recipes": { "label": "Recipes", "icon": "chef-hat" },
     "calendar": { "label": "Calendar", "icon": "calendar-days" },

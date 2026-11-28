@@ -831,7 +831,7 @@ class App {
       }
       const card = e.target.closest('.task-card');
       if (!card || e.target.closest('button, a, input, label, select, textarea, .copyable, pre[data-progress]')) return;
-      this.selectInboxTask(card.dataset.task);
+      this.selectInboxTask(card.dataset.task, { reveal: true });
     });
     // Workspace keyboard shortcuts (DSH Web style):
     // - Cmd/Ctrl+K or '/' focuses search
@@ -855,8 +855,8 @@ class App {
 
       // Cmd/Ctrl+K focuses workspace search
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        const search = this.contentEl?.querySelector('#inbox-search, #gv-search');
-        if (search) { e.preventDefault(); search.focus(); search.select(); }
+        const search = this.contentEl?.querySelector('#inbox-search, #gv-search, #ws-search-input');
+        if (search) { e.preventDefault(); search.closest('details.dsh-menu')?.setAttribute('open', ''); search.focus(); search.select(); }
         return;
       }
 
@@ -864,7 +864,7 @@ class App {
         const card = e.target?.closest?.('.task-card');
         if (card && e.target === card) {
           e.preventDefault();
-          this.selectInboxTask(card.dataset.task);
+          this.selectInboxTask(card.dataset.task, { reveal: true });
           return;
         }
       }
@@ -873,8 +873,8 @@ class App {
 
       // '/' focuses search in Tasks or Goals workspace
       if (e.key === '/') {
-        const search = this.contentEl?.querySelector('#inbox-search, #gv-search');
-        if (search) { e.preventDefault(); search.focus(); search.select(); }
+        const search = this.contentEl?.querySelector('#inbox-search, #gv-search, #ws-search-input');
+        if (search) { e.preventDefault(); search.closest('details.dsh-menu')?.setAttribute('open', ''); search.focus(); search.select(); }
         return;
       }
 
@@ -1014,14 +1014,14 @@ class App {
     } catch (e) {
       // Mirrors the repo layout.json, so an older server without /api/layout
       // (or a failed fetch) still gets the familiar nav.
-      const app = { workspaces: ['Workspaces', 'folder-kanban'], tasks: ['Tasks', 'inbox'], recipes: ['Recipes', 'chef-hat'], calendar: ['Calendar', 'calendar-days'],
+      const app = { workspaces: ['Projects', 'folder-kanban'], tasks: ['Tasks', 'inbox'], recipes: ['Recipes', 'chef-hat'], calendar: ['Calendar', 'calendar-days'],
         goals: ['Goals', 'target'], routing: ['Routing', 'bot'], agents: ['Agents', 'cpu'],
         workers: ['Workers', 'plug'], config: ['Configuration', 'settings'] };
       const pages = {
         overview: { id: 'overview', type: 'dashboard', label: 'Overview', icon: 'layout-dashboard',
           rows: [{ widgets: [{ type: 'sysbar' }] }, { widgets: [{ type: 'drives' }] }, { widgets: [{ type: 'stats' }] }, { widgets: [{ type: 'quality', days: 7 }] }, { widgets: [{ type: 'rulings', days: 7, limit: 15 }] },
                  { minWidth: 380, widgets: [{ type: 'dispatcher' }, { type: 'activity' }] }, { widgets: [{ type: 'platforms' }] }] },
-        portal: { id: 'portal', type: 'portal', label: 'Portal', icon: 'layout-grid' },
+        portal: { id: 'portal', type: 'portal', label: 'Portals', icon: 'layout-grid' },
       };
       for (const [id, [label, icon]] of Object.entries(app)) pages[id] = { id, type: id, label, icon };
       this.layout = { brand: { title: 'Cowork', icon: 'zap', footer: 'Cowork Server' }, defaultPage: 'overview', pages,
@@ -2793,8 +2793,8 @@ class App {
   }
 
   _dshWorkspaceSwitcherHTML(active) {
-    return `<div class="dsh-ws-switch" role="tablist" aria-label="Workspace switcher">
-      <a class="dsh-ws-tab${active === 'workspaces' ? ' is-active' : ''}" role="tab" aria-selected="${active === 'workspaces'}" href="#workspaces"><i data-lucide="folder-kanban"></i><span>Workspaces</span></a>
+    return `<div class="dsh-ws-switch" role="tablist" aria-label="Section switcher">
+      <a class="dsh-ws-tab${active === 'workspaces' ? ' is-active' : ''}" role="tab" aria-selected="${active === 'workspaces'}" href="#workspaces"><i data-lucide="folder-kanban"></i><span>Projects</span></a>
       <a class="dsh-ws-tab${active === 'tasks' ? ' is-active' : ''}" role="tab" aria-selected="${active === 'tasks'}" href="#tasks"><i data-lucide="inbox"></i><span>Tasks</span></a>
       <a class="dsh-ws-tab${active === 'goals' ? ' is-active' : ''}" role="tab" aria-selected="${active === 'goals'}" href="#goals"><i data-lucide="target"></i><span>Goals</span></a>
     </div>`;
@@ -2857,11 +2857,19 @@ class App {
       this._taskWsPrefs = this._dshLoadPrefs('cowork-tasks-ws', {
         filter: '',
         sort: 'newest',
-        groupBy: 'flat',
+        groupBy: 'status',
         pinned: [],
         collapsed: {},
-        lastSelected: null
+        lastSelected: null,
+        detailCollapsed: false
       });
+      // v2 (2026-11-28): tasks group by status by default. Older prefs saved groupBy:'flat'
+      // implicitly with every write, so migrate once; later explicit choices stick.
+      if ((this._taskWsPrefs.v || 1) < 2) {
+        this._taskWsPrefs.groupBy = 'status';
+        this._taskWsPrefs.v = 2;
+        this._dshSavePrefs('cowork-tasks-ws', this._taskWsPrefs);
+      }
       if (!Array.isArray(this._taskWsPrefs.pinned)) this._taskWsPrefs.pinned = [];
       if (!this._taskWsPrefs.collapsed || typeof this._taskWsPrefs.collapsed !== 'object') this._taskWsPrefs.collapsed = {};
     }
@@ -2872,6 +2880,27 @@ class App {
     const p = this._taskPrefs();
     Object.assign(p, patch);
     this._dshSavePrefs('cowork-tasks-ws', p);
+  }
+
+  // Desktop: hide the right task-detail pane entirely so the task list fills the view.
+  // (Mobile already shows one pane at a time, so this is a no-op there.)
+  setTaskDetailCollapsed(collapsed) {
+    this._saveTaskPrefs({ detailCollapsed: !!collapsed });
+    const page = this.contentEl?.querySelector('#tasks-page');
+    if (!page) return;
+    page.classList.toggle('is-detail-collapsed', !!collapsed);
+    const expandBtn = page.querySelector('#task-detail-expand');
+    if (expandBtn) expandBtn.hidden = !collapsed;
+    if (!collapsed && !this.selectedTaskId && !this._taskComposerOpen) {
+      const first = this._sortedTasks(this._inboxTasksList || [])[0];
+      if (first && window.innerWidth > 960) this.selectInboxTask(first.id);
+    }
+  }
+
+  // Dot on the search icon when a search term or filter is active (the popover hides them).
+  _syncTaskSearchDot() {
+    const dot = this.contentEl?.querySelector('#tasks-search-dot');
+    if (dot) dot.hidden = !((this.inboxSearch || '').trim() || this.inboxFilter || this.inboxWorkspaceFilter);
   }
 
   togglePinTask(id) {
@@ -3160,6 +3189,7 @@ class App {
             <summary aria-label="More task actions"><i data-lucide="ellipsis"></i></summary>
             <div class="dsh-menu-body">${menuItems.join('')}</div>
           </details>
+          <button type="button" class="dsh-icon-btn dsh-collapse-btn" data-collapse-detail aria-label="Collapse detail panel" title="Collapse panel (list fills the view)"><i data-lucide="panel-right-close"></i></button>
           <button type="button" class="dsh-icon-btn" id="task-detail-close" aria-label="Close detail" title="Close"><i data-lucide="x"></i></button>
         </div>
       </div>
@@ -3525,6 +3555,7 @@ class App {
     if (!page || !detailPane) return this.createTaskModal(prefill);
 
     this._taskComposerOpen = true;
+    if (this._taskPrefs().detailCollapsed) this.setTaskDetailCollapsed(false);
     page.dataset.mode = 'detail';
     detailPane.classList.remove('is-empty');
     this.contentEl.querySelectorAll('.task-card.is-selected').forEach(el => {
@@ -3545,7 +3576,7 @@ class App {
     if (!this._taskComposerOpen) return;
 
     const selectedWs = prefill.workspaceId || this.inboxWorkspaceFilter || '';
-    const wsOpts = [`<option value="">No workspace (global inbox)</option>`]
+    const wsOpts = [`<option value="">No project (global inbox)</option>`]
       .concat(workspaces.map(w => `<option value="${esc(w.id)}"${w.id === selectedWs ? ' selected' : ''}>${esc(w.name)}</option>`)).join('');
 
     const methodOpts = [`<option value="">none</option>`]
@@ -3585,7 +3616,7 @@ class App {
           </div>
           <div class="dsh-inline-drawer-grid">
             <div class="dsh-inline-field">
-              <label for="nt-workspace">Workspace</label>
+              <label for="nt-workspace">Project</label>
               <select id="nt-workspace">${wsOpts}</select>
             </div>
             <div class="dsh-inline-field">
@@ -3731,10 +3762,11 @@ class App {
   }
 
   // Open a task in the right-hand DSH detail pane (or full-screen detail on mobile).
-  async selectInboxTask(id, { quiet = false } = {}) {
+  async selectInboxTask(id, { quiet = false, reveal = false } = {}) {
     const page = this.contentEl.querySelector('#tasks-page');
     const detailPane = this.contentEl.querySelector('#task-detail-pane');
     if (!page || !detailPane) return;
+    if (id && reveal && this._taskPrefs().detailCollapsed) this.setTaskDetailCollapsed(false);
     this._taskComposerOpen = false;
     if (!id) {
       this.selectedTaskId = null;
@@ -3742,8 +3774,9 @@ class App {
       if (window.location.hash.startsWith('#tasks/')) history.replaceState(null, '', '#tasks');
       page.dataset.mode = 'list';
       detailPane.classList.add('is-empty');
-      detailPane.innerHTML = `<div class="dsh-empty-detail"><i data-lucide="inbox"></i><p>Select a task to inspect its progress, outputs and actions.</p><button type="button" class="dsh-btn-primary" id="empty-new-task-btn"><i data-lucide="plus"></i><span>New task</span></button></div>`;
+      detailPane.innerHTML = `<button type="button" class="dsh-icon-btn dsh-collapse-btn" data-collapse-detail aria-label="Collapse detail panel" title="Collapse panel"><i data-lucide="panel-right-close"></i></button><div class="dsh-empty-detail"><i data-lucide="inbox"></i><p>Select a task to inspect its progress, outputs and actions.</p><button type="button" class="dsh-btn-primary" id="empty-new-task-btn"><i data-lucide="plus"></i><span>New task</span></button></div>`;
       detailPane.querySelector('#empty-new-task-btn')?.addEventListener('click', () => this.openInlineNewTask());
+      detailPane.querySelector('[data-collapse-detail]')?.addEventListener('click', () => this.setTaskDetailCollapsed(true));
       this.contentEl.querySelectorAll('.task-card.is-selected').forEach(el => {
         el.classList.remove('is-selected');
         el.setAttribute('aria-current', 'false');
@@ -3793,6 +3826,7 @@ class App {
     }
     detailPane.querySelector('#task-detail-back')?.addEventListener('click', () => this.selectInboxTask(null));
     detailPane.querySelector('#task-detail-close')?.addEventListener('click', () => this.selectInboxTask(null));
+    detailPane.querySelector('[data-collapse-detail]')?.addEventListener('click', () => this.setTaskDetailCollapsed(true));
 
     // Inline Title Rename (DSH RenameSession / GoalBar pattern)
     detailPane.querySelector('#task-inline-rename-btn')?.addEventListener('click', () => {
@@ -4022,7 +4056,7 @@ class App {
     if (!listEl) return;
     const tasks = this._sortedTasks(this._inboxTasksList || []);
     const prefs = this._taskPrefs();
-    const groupBy = prefs.groupBy || 'flat';
+    const groupBy = prefs.groupBy || 'status';
 
     if (!tasks.length) {
       listEl.innerHTML = `<div class="dsh-empty-detail"><i data-lucide="inbox"></i><p>No tasks${this.inboxFilter ? ` with status "${esc(this.inboxFilter)}"` : ''}.</p></div>`;
@@ -4103,31 +4137,53 @@ class App {
       this.selectedTaskId = null;
     }
     // Auto-select first visible task on desktop when returning to workspace with no selection
-    if (!this.selectedTaskId && !this.pendingTask && !this._taskComposerOpen && tasks.length && window.innerWidth > 960) {
+    if (!this.selectedTaskId && !this.pendingTask && !this._taskComposerOpen && tasks.length && window.innerWidth > 960 && !prefs.detailCollapsed) {
       this.selectedTaskId = this._sortedTasks(tasks)[0]?.id || null;
     }
 
-    const pills = ['', 'in-progress', 'pending', 'wait-input', 'scheduled', 'paused', 'failed', 'done'].map(f => {
-      const label = inboxPillLabel(f, status);
-      const active = this.inboxFilter === f;
-      return `<button type="button" class="dsh-filter-tab${active ? ' is-active' : ''}" data-filter="${f}" aria-pressed="${active}">${esc(label)}</button>`;
-    }).join('');
+    const statusOpts = ['', 'in-progress', 'pending', 'wait-input', 'scheduled', 'paused', 'failed', 'done'].map(f =>
+      `<option value="${f}"${this.inboxFilter === f ? ' selected' : ''}>${esc(f === '' ? inboxPillLabel(f, status).replace(/^All/, 'All statuses') : inboxPillLabel(f, status))}</option>`).join('');
+    const wsOpts = `<option value="">All projects</option><option value="unassigned"${wsFilter === 'unassigned' ? ' selected' : ''}>Unassigned</option>`
+      + (this._wsCache || []).map(w => `<option value="${esc(w.id)}"${wsFilter === w.id ? ' selected' : ''}>${esc(w.name)}</option>`).join('');
 
     const existingPage = this.contentEl.querySelector('#tasks-page');
     if (!existingPage) {
       const mode = (this.selectedTaskId || this._taskComposerOpen) ? 'detail' : 'list';
       this.contentEl.innerHTML = `
-        <div class="dsh-page" id="tasks-page" data-mode="${mode}">
+        <div class="dsh-page${prefs.detailCollapsed ? ' is-detail-collapsed' : ''}" id="tasks-page" data-mode="${mode}">
           <div class="dsh-list-pane">
             <div class="dsh-list-scroll" id="inbox-list-scroll">
               <div class="dsh-list-inner">
                 <div class="dsh-list-sticky" id="inbox-sticky">
                   <div class="dsh-page-heading">
-                    ${this._dshWorkspaceSwitcherHTML('tasks')}
+                    <h1 class="dsh-page-title">Tasks</h1>
                     <div class="dsh-heading-actions">
+                      <details class="dsh-menu" id="tasks-search-menu">
+                        <summary aria-label="Search task" title="Search task (/)"><i data-lucide="search"></i><span class="dsh-menu-dot" id="tasks-search-dot" hidden></span></summary>
+                        <div class="dsh-menu-body dsh-search-pop">
+                          <label class="dsh-search-wrap" aria-label="Search task titles">
+                            <i data-lucide="search"></i>
+                            <input id="inbox-search" class="dsh-search-input" type="search" placeholder="Search task" autocomplete="off" value="${esc(this.inboxSearch || '')}">
+                            <button type="button" class="dsh-search-clear" id="inbox-search-clear" aria-label="Clear search" ${this.inboxSearch ? '' : 'hidden'}><i data-lucide="x"></i></button>
+                          </label>
+                          <div class="dsh-menu-label">Status</div>
+                          <select id="inbox-status" class="dsh-sort-select" aria-label="Filter by status">${statusOpts}</select>
+                          <div class="dsh-menu-label">Project</div>
+                          <select id="inbox-workspace" class="dsh-sort-select" aria-label="Filter by project">${wsOpts}</select>
+                          <button type="button" class="dsh-btn-ghost" id="inbox-filters-reset">Clear search &amp; filters</button>
+                        </div>
+                      </details>
                       <details class="dsh-menu" id="tasks-view-opts">
-                        <summary aria-label="View options" title="Grouping & display options"><i data-lucide="sliders-horizontal"></i></summary>
+                        <summary aria-label="Options" title="Options"><i data-lucide="sliders-horizontal"></i></summary>
                         <div class="dsh-menu-body">
+                          <div class="dsh-menu-label">Sort by</div>
+                          <select id="inbox-sort" class="dsh-sort-select dsh-menu-select" aria-label="Sort tasks">
+                            <option value="newest"${this.inboxSort === 'newest' ? ' selected' : ''}>Newest</option>
+                            <option value="oldest"${this.inboxSort === 'oldest' ? ' selected' : ''}>Oldest</option>
+                            <option value="status"${this.inboxSort === 'status' ? ' selected' : ''}>Status</option>
+                            <option value="title"${this.inboxSort === 'title' ? ' selected' : ''}>Title A–Z</option>
+                          </select>
+                          <div class="dsh-menu-sep"></div>
                           <div class="dsh-menu-label">Group by</div>
                           <button type="button" data-task-group="flat" class="${prefs.groupBy === 'flat' ? 'is-selected-opt' : ''}">Flat list</button>
                           <button type="button" data-task-group="status" class="${prefs.groupBy === 'status' ? 'is-selected-opt' : ''}">Status</button>
@@ -4144,29 +4200,9 @@ class App {
                           </div>
                         </div>
                       </details>
-                      <button type="button" class="dsh-btn-primary" id="new-task-btn" title="New task (n)" aria-label="New task">
-                        <i data-lucide="plus"></i><span>New task</span>
-                      </button>
+                      <button type="button" class="dsh-icon-round" id="new-task-btn" title="New task (n)" aria-label="New task"><i data-lucide="plus"></i></button>
+                      <button type="button" class="dsh-icon-round" id="task-detail-expand" title="Show detail panel" aria-label="Show detail panel" ${prefs.detailCollapsed ? '' : 'hidden'}><i data-lucide="panel-right-open"></i></button>
                     </div>
-                  </div>
-                  <div class="dsh-filters" id="inbox-controls" role="group" aria-label="Filter tasks">${pills}</div>
-                  <div class="dsh-toolbar">
-                    <label class="dsh-search-wrap" aria-label="Search task titles">
-                      <i data-lucide="search"></i>
-                      <input id="inbox-search" class="dsh-search-input" type="search" placeholder="Search tasks… (/)" value="${esc(this.inboxSearch || '')}">
-                      <button type="button" class="dsh-search-clear" id="inbox-search-clear" aria-label="Clear search" ${this.inboxSearch ? '' : 'hidden'}><i data-lucide="x"></i></button>
-                    </label>
-                    <select id="inbox-workspace" class="dsh-sort-select" aria-label="Filter by workspace">
-                      <option value="">All workspaces</option>
-                      <option value="unassigned"${(this.inboxWorkspaceFilter || '') === 'unassigned' ? ' selected' : ''}>Unassigned</option>
-                      ${(this._wsCache || []).map(w => `<option value="${esc(w.id)}"${(this.inboxWorkspaceFilter || '') === w.id ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}
-                    </select>
-                    <select id="inbox-sort" class="dsh-sort-select" aria-label="Sort tasks">
-                      <option value="newest"${this.inboxSort === 'newest' ? ' selected' : ''}>Newest</option>
-                      <option value="oldest"${this.inboxSort === 'oldest' ? ' selected' : ''}>Oldest</option>
-                      <option value="status"${this.inboxSort === 'status' ? ' selected' : ''}>Status</option>
-                      <option value="title"${this.inboxSort === 'title' ? ' selected' : ''}>Title A–Z</option>
-                    </select>
                   </div>
                 </div>
                 <div id="inbox-nomatch" style="display:none;color:var(--dsw-label-tertiary);font-size:13px;padding:16px 4px">No task titles match your search.</div>
@@ -4183,17 +4219,52 @@ class App {
 
       const searchEl = this.contentEl.querySelector('#inbox-search');
       const clearBtn = this.contentEl.querySelector('#inbox-search-clear');
+      const searchMenu = this.contentEl.querySelector('#tasks-search-menu');
       searchEl?.addEventListener('input', () => {
         this.inboxSearch = searchEl.value;
         if (clearBtn) clearBtn.hidden = !searchEl.value;
         this.applyInboxSearch();
+        this._syncTaskSearchDot();
+      });
+      searchEl?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); searchMenu?.removeAttribute('open'); }
       });
       clearBtn?.addEventListener('click', () => {
         this.inboxSearch = '';
         if (searchEl) { searchEl.value = ''; searchEl.focus(); }
         clearBtn.hidden = true;
         this.applyInboxSearch();
+        this._syncTaskSearchDot();
       });
+      // Popovers behave like one menu group: opening one closes the other; focus the input on open.
+      const menus = [...this.contentEl.querySelectorAll('#tasks-search-menu, #tasks-view-opts')];
+      menus.forEach(m => m.addEventListener('toggle', () => {
+        if (!m.open) return;
+        menus.forEach(o => { if (o !== m) o.removeAttribute('open'); });
+        if (m === searchMenu) setTimeout(() => searchEl?.focus(), 0);
+      }));
+
+      const statusSel = this.contentEl.querySelector('#inbox-status');
+      statusSel?.addEventListener('change', () => {
+        this.inboxLimit = 50;
+        this.inboxFilter = statusSel.value;
+        this._saveTaskPrefs({ filter: this.inboxFilter });
+        this.renderInbox({ soft: true });
+      });
+
+      this.contentEl.querySelector('#inbox-filters-reset')?.addEventListener('click', () => {
+        this.inboxSearch = '';
+        if (searchEl) searchEl.value = '';
+        if (clearBtn) clearBtn.hidden = true;
+        this.inboxFilter = '';
+        this.inboxWorkspaceFilter = '';
+        this.inboxLimit = 50;
+        this._saveTaskPrefs({ filter: '' });
+        searchMenu?.removeAttribute('open');
+        this.renderInbox({ soft: true });
+      });
+
+      this.contentEl.querySelector('#task-detail-expand')?.addEventListener('click', () => this.setTaskDetailCollapsed(false));
 
       const wsFilterEl = this.contentEl.querySelector('#inbox-workspace');
       wsFilterEl?.addEventListener('change', () => {
@@ -4234,23 +4305,13 @@ class App {
         } catch (err) { this.toast('error', err.message); }
       });
     } else {
-      // Patch filter pills and workspace dropdown in-place without rebuilding the workspace shell
-      const controls = this.contentEl.querySelector('#inbox-controls');
-      if (controls) controls.innerHTML = pills;
+      // Patch status + workspace filter dropdowns in-place without rebuilding the workspace shell
+      const stSel = this.contentEl.querySelector('#inbox-status');
+      if (stSel) stSel.innerHTML = statusOpts;
       const wsSel = this.contentEl.querySelector('#inbox-workspace');
-      if (wsSel) {
-        wsSel.innerHTML = `<option value="">All workspaces</option><option value="unassigned"${(this.inboxWorkspaceFilter || '') === 'unassigned' ? ' selected' : ''}>Unassigned</option>`
-          + (this._wsCache || []).map(w => `<option value="${esc(w.id)}"${(this.inboxWorkspaceFilter || '') === w.id ? ' selected' : ''}>${esc(w.name)}</option>`).join('');
-      }
+      if (wsSel) wsSel.innerHTML = wsOpts;
     }
-
-    this.contentEl.querySelectorAll('#inbox-controls [data-filter]').forEach(b =>
-      b.addEventListener('click', () => {
-        this.inboxLimit = 50;
-        this.inboxFilter = b.dataset.filter;
-        this._saveTaskPrefs({ filter: this.inboxFilter });
-        this.renderInbox({ soft: true });
-      }));
+    this._syncTaskSearchDot();
 
     this.renderInboxListOnly();
 
@@ -4320,7 +4381,7 @@ class App {
       (this._inboxTasksById ||= new Map()).set(id, t);
       const idx = listArr.findIndex(x => x.id === id);
       if (idx !== -1) listArr[idx] = t; else listArr.unshift(t);
-      if ((this._taskPrefs().groupBy || 'flat') !== 'flat') {
+      if ((this._taskPrefs().groupBy || 'status') !== 'flat') {
         this.renderInboxListOnly();
       } else {
         const tpl = document.createElement('template');
@@ -4351,7 +4412,9 @@ class App {
     if (full || !this.contentEl.querySelector('.task-card')) { await this.renderInbox({ soft: true }); return; }
     const status = await statusP;
     if (status && onInbox()) {
-      this.contentEl.querySelectorAll('#inbox-controls [data-filter]').forEach(b => { b.textContent = inboxPillLabel(b.dataset.filter, status); });
+      this.contentEl.querySelectorAll('#inbox-status option').forEach(o => {
+        o.textContent = o.value === '' ? inboxPillLabel('', status).replace(/^All/, 'All statuses') : inboxPillLabel(o.value, status);
+      });
     }
     this.applyInboxSearch();
     this.ensureInboxProgressPoll();
@@ -4577,21 +4640,7 @@ class App {
           <select data-act="set-thinking" data-id="${esc(id)}" style="padding:3px 6px;background:var(--bg-tertiary);border:1px solid var(--bg-tertiary);border-radius:6px;color:inherit;font-size:0.78rem">${thinkingOptions(b.thinking || '', defaultThinking)}</select>
         </label>
       </div>`;
-    const fld = (id, ph) => `<input id="nb-${id}" placeholder="${ph}" style="padding:6px 8px;background:var(--bg-tertiary);border:1px solid var(--bg-tertiary);border-radius:8px;color:inherit;font-size:0.8rem">`;
     this.contentEl.innerHTML = `
-      <div class="card" style="margin-bottom:var(--space-lg)">
-        <div style="font-size:0.85rem;font-weight:600;margin-bottom:6px">Register / update an agent</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px">
-          ${fld('id', 'id (e.g. remote-laptop-cc-sonnet)')}
-          <select id="nb-location" style="padding:6px;background:var(--bg-tertiary);border:1px solid var(--bg-tertiary);border-radius:8px;color:inherit;font-size:0.8rem"><option value="local">local</option><option value="remote">remote</option></select>
-          <select id="nb-exec" style="padding:6px;background:var(--bg-tertiary);border:1px solid var(--bg-tertiary);border-radius:8px;color:inherit;font-size:0.8rem"><option value="claude">claude</option><option value="hermes">hermes</option><option value="agy">agy</option><option value="script">script</option></select>
-          ${fld('model', 'model id')}
-          <select id="nb-thinking" aria-label="Thinking" style="padding:6px;background:var(--bg-tertiary);border:1px solid var(--bg-tertiary);border-radius:8px;color:inherit;font-size:0.8rem">${thinkingOptions('', defaultThinking)}</select>
-          ${fld('host', 'host (remote only)')}
-          ${fld('desc', 'description')}
-        </div>
-        <button class="btn btn-primary" id="nb-save" style="margin-top:8px;font-size:0.8rem">Save agent</button>
-      </div>
       ${defaultChainCard}
       ${Object.entries(agents).map(([id, b]) => row(id, b)).join('') || '<div class="empty-state"><p>No agents registered.</p></div>'}`;
 
@@ -4607,18 +4656,6 @@ class App {
     };
     this.wireChainEditors(this.contentEl, () => [...(chains.defaultChain || [])], saveDefault);
 
-    this.contentEl.querySelector('#nb-save').addEventListener('click', async () => {
-      const g = id => this.contentEl.querySelector(`#nb-${id}`).value.trim();
-      const id = g('id'); if (!id) { this.toast('error', 'agent id required'); return; }
-      try {
-        await this.api.put(`/agents/${encodeURIComponent(id)}`, {
-          description: g('desc') || id, location: this.contentEl.querySelector('#nb-location').value,
-          exec: this.contentEl.querySelector('#nb-exec').value, model: g('model'), host: g('host') || undefined,
-          thinking: this.contentEl.querySelector('#nb-thinking').value || undefined
-        });
-        this.toast('agent saved', id); this.renderAgents();
-      } catch (e) { this.toast('error', e.message); }
-    });
     this.contentEl.querySelectorAll('[data-act="set-thinking"]').forEach(s => s.addEventListener('change', async () => {
       try {
         await this.api.patch(`/agents/${encodeURIComponent(s.dataset.id)}/thinking`, { thinking: s.value });

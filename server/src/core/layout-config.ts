@@ -57,7 +57,7 @@ const PAGE_TYPES = new Set<string>([...APP_PAGES, ...COMPOSABLE_PAGES]);
 
 /** Fallback label/icon for an app page the layout doesn't describe. */
 const APP_PAGE_DEFAULTS: Record<string, { label: string; icon: string }> = {
-  workspaces: { label: 'Workspaces', icon: 'folder-kanban' },
+  workspaces: { label: 'Projects', icon: 'folder-kanban' },
   tasks: { label: 'Tasks', icon: 'inbox' },
   recipes: { label: 'Recipes', icon: 'chef-hat' },
   calendar: { label: 'Calendar', icon: 'calendar-days' },

@@ -17,7 +17,7 @@
 }
 
 .ws-nav-head {
-  padding: 14px 14px 10px;
+  padding: 22px 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -25,35 +25,17 @@
   flex-shrink: 0;
 }
 
-.ws-nav-switch-row {
-  display: flex;
+/* Projects heading mirrors the Tasks heading: title left, Search · Options · + icons right */
+.ws-nav-head .dsh-page-heading {
+  margin-bottom: 0;
+  flex-wrap: nowrap;
   min-width: 0;
 }
-.ws-nav-switch-row .dsh-ws-switch {
-  width: 100%;
-  justify-content: space-between;
-}
-.ws-nav-switch-row .dsh-ws-tab {
-  flex: 1;
-  justify-content: center;
-  padding: 0 6px;
-}
-
-.ws-nav-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.ws-nav-head .dsh-page-title {
   min-width: 0;
-}
-.ws-nav-head-row .dsh-search-wrap {
-  flex: 1 1 0;
-  min-width: 0;
-}
-.ws-nav-head-row #ws-new-btn {
-  flex: none;
-  height: 34px;
-  padding: 0 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ws-nav-scroll {
@@ -757,6 +739,9 @@
   }
   .ws-back-btn {
     display: inline-flex;
+  }
+  .ws-nav-head {
+    padding: 14px 14px 10px;
   }
   .ws-tree-item-actions {
     display: inline-flex;
