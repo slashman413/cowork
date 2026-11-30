@@ -39,6 +39,7 @@ import { AudioOverview, AUDIO_OVERVIEW_TAG, AUDIO_OVERVIEW_FILE, readTaskSourceF
 import { normalizeRecurrence, nextRunAt } from './core/recurrence.js';
 import { Shotcraft, SHOTCRAFT_TAG, GALLERY_URL, ASPECTS as SHOTCRAFT_ASPECTS, LENGTHS as SHOTCRAFT_LENGTHS } from './core/shotcraft.js';
 import { OUTPUTS_SUBDIR } from './core/artifact-lint.js';
+import { registerInboxArtifactRoutes } from './core/inbox-artifact-route.js';
 import { sharedIntegrations, defaultAuditTargets, defaultWrapAgent } from './core/integrations.js';
 import { IntegrationJobs, DEFAULT_ADVISE_CHAIN } from './core/integration-jobs.js';
 import { auditPath, mergeReports } from './core/skill-auditor.js';
@@ -833,6 +834,8 @@ async function main() {
 
   // ── Task artifacts (persistent per-task dir; downloadable) ─────────────────
   const artifactsRoot = config.paths.artifacts;
+  // The Projects view links turn outputs/artifacts under /api/inbox/:id/artifacts/…
+  registerInboxArtifactRoutes(app, artifactsRoot);
 
   // `skipTop` names top-level entries to leave out (the artifacts listing skips
   // outputs/, which is served on its own by the /api/outputs routes).
