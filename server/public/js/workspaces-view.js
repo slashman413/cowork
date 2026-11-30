@@ -34,6 +34,50 @@
     return (SESSION_STATE_MAP[st] || SESSION_STATE_MAP.idle).label;
   }
 
+  // URL of one file a session turn produced. The server serves task files ONLY
+  // at /api/outputs/:taskId/<path> (deliverables in artifacts/<id>/outputs/) and
+  // /api/artifacts/:taskId/<path> (working files); there is no
+  // /api/inbox/:id/artifacts/... route, so links built that way got Express's
+  // "Cannot GET" page. Each path segment is encoded on its own so a nested
+  // output (screenshots/x.png) keeps its real slash — same scheme as the Tasks
+  // view's artifactChip / openMarkdownModal.
+  function turnFileUrl(taskId, file, kind) {
+    const route = kind === 'outputs' ? 'outputs' : 'artifacts';
+    const encodedPath = String(file).split('/').map(enc).join('/');
+    return `/api/${route}/${enc(taskId)}/${encodedPath}`;
+  }
+
+  // One deliverable/artifact chip under a session turn. Markdown/text, HTML and
+  // image/video/audio files open in the dashboard's in-app viewers (the
+  // document-level .md-artifact / .text-artifact / .html-artifact /
+  // .media-artifact handlers in app.js), exactly like the Tasks view; the href
+  // is a working ?inline=1 URL so middle-click / "open in new tab" and any
+  // other file type still load the file itself.
+  function turnFileChip(taskId, file, kind) {
+    const cls = kind === 'outputs' ? 'dsh-tag is-success' : 'dsh-tag';
+    const icon = kind === 'outputs' ? '📦' : '📄';
+    const href = `${turnFileUrl(taskId, file, kind)}?inline=1`;
+    const t = esc(taskId), f = esc(file), k = esc(kind);
+    let viewerCls = '', attrs = '';
+    if (/\.(md|markdown)$/i.test(file)) {
+      viewerCls = 'md-artifact';
+      attrs = `data-md-task="${t}" data-md-file="${f}" data-md-kind="${k}"`;
+    } else if (typeof TEXT_RE !== 'undefined' && TEXT_RE.test(file)) {
+      viewerCls = 'text-artifact';
+      attrs = `data-md-task="${t}" data-md-file="${f}" data-md-kind="${k}"`;
+    } else if (typeof HTML_RE !== 'undefined' && HTML_RE.test(file)) {
+      viewerCls = 'html-artifact';
+      attrs = `data-html-task="${t}" data-html-file="${f}" data-html-kind="${k}"`;
+    } else {
+      const media = typeof mediaKindFor === 'function' ? mediaKindFor(file) : null;
+      if (media) {
+        viewerCls = 'media-artifact';
+        attrs = `data-media-task="${t}" data-media-file="${f}" data-media-type="${esc(media.type)}" data-media-kind="${k}"`;
+      }
+    }
+    return `<a class="${cls}${viewerCls ? ' ' + viewerCls : ''}" ${attrs} href="${esc(href)}" target="_blank" rel="noopener">${icon} ${f}</a>`;
+  }
+
   function renderMarkdownSafe(text) {
     const raw = String(text || '');
     if (window.marked && window.DOMPurify) {
@@ -764,8 +808,8 @@
               ${turn.response ? `<div class="ws-turn-markdown">${renderMarkdownSafe(turn.response)}</div>` : ''}
               ${(turn.outputs?.length || turn.artifacts?.length) ? `
                 <div class="dsh-chips">
-                  ${(turn.outputs || []).map(f => `<a class="dsh-tag is-success" href="/api/inbox/${enc(turn.taskId)}/artifacts/outputs/${enc(f)}" target="_blank" rel="noopener">📦 ${esc(f)}</a>`).join('')}
-                  ${(turn.artifacts || []).slice(0, 6).map(f => `<a class="dsh-tag" href="/api/inbox/${enc(turn.taskId)}/artifacts/${enc(f)}" target="_blank" rel="noopener">📄 ${esc(f)}</a>`).join('')}
+                  ${(turn.outputs || []).map(f => turnFileChip(turn.taskId, f, 'outputs')).join('')}
+                  ${(turn.artifacts || []).slice(0, 6).map(f => turnFileChip(turn.taskId, f, 'artifacts')).join('')}
                 </div>` : ''}
             </div>
           </article>`;
