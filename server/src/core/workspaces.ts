@@ -823,6 +823,8 @@ export class Workspaces {
    * kept in the project but every session link (sessionId, context.sessionId/
    * sessionTitle/sessionTurnId/sessionTurnIndex) is cleared, so nothing points at
    * the deleted session. The project link (workspaceId) is left intact.
+   * A task another session's turn still references (forks share turn tasks) is
+   * never deleted; it is only unlinked from this session.
    */
   public deleteSession(
     sessionId: string,
@@ -835,6 +837,14 @@ export class Workspaces {
     const ownedIds = new Set<string>();
     for (const t of session.turns) if (t.taskId) ownedIds.add(t.taskId);
     for (const t of this.store.listTasks({ sessionId: session.id })) ownedIds.add(t.id);
+    // Forks copy turns with the SAME taskId, so a task can be shared with another
+    // session (the fork, or the source a fork came from). A shared task is never
+    // deleted — that would wipe the other session's outputs, or kill its live agent.
+    const sharedIds = new Set<string>();
+    for (const other of this.readAllSessionsRaw()) {
+      if (other.id === session.id) continue;
+      for (const t of other.turns || []) if (t.taskId && ownedIds.has(t.taskId)) sharedIds.add(t.taskId);
+    }
 
     const ws = this.getWorkspace(session.workspaceId);
     if (ws) {
@@ -849,14 +859,15 @@ export class Workspaces {
     let deletedTasks = 0;
     let detachedTasks = 0;
     for (const taskId of ownedIds) {
-      if (deleteTasks) {
+      if (deleteTasks && !sharedIds.has(taskId)) {
         if (this.store.deleteTask(taskId).deleted) deletedTasks++;
         continue;
       }
+      // Kept (option off, or shared with another session): unlink it from this session.
       const t = this.store.getTask(taskId);
       if (!t) continue;
-      // Only unlink tasks that still point at this session (a turn task re-homed
-      // elsewhere keeps its link).
+      // Only unlink tasks that still point at this session (a task stamped with
+      // another session — e.g. the fork's source — keeps its link).
       if ((t.sessionId || t.context?.sessionId) !== session.id) continue;
       delete t.sessionId;
       if (t.context) {

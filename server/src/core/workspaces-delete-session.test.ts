@@ -176,3 +176,46 @@ for (const flag of ['', '?deleteTasks=true', '?deleteTasks=false', '?deleteTasks
     });
   });
 }
+
+// ── Forks share turn tasks with their source session ──────────────────────────
+
+test('deleting a FORK (default) never deletes the source session\'s shared turn tasks, nor stops its live run', () => {
+  const env = makeEnv();
+  try {
+    const s = seed(env); // S has an in-progress turn task (childIds[0])
+    const fork = env.workspaces.forkSession(s.session.id)!;
+    assert.ok(fork.turns.some(t => t.taskId === s.childIds[0]), 'fork shares the turn task id');
+    const out = env.workspaces.deleteSession(fork.id);
+    assert.equal(out.deleted, true);
+    assert.equal(out.deletedTasks, 0, 'shared tasks are not deleted');
+    assert.deepEqual(env.deletedEvents, [], 'no taskDeleted -> source agent keeps running');
+    const shared = env.store.getTask(s.childIds[0])!;
+    assert.ok(shared, 'source turn task kept');
+    assert.equal(shared.status, 'in-progress');
+    assert.equal(shared.context?.sessionId, s.session.id, 'source link intact (task belongs to the source, not the fork)');
+    assert.ok(fs.existsSync(path.join(env.paths.artifacts, s.childIds[0])), 'source artifacts kept');
+    const src = env.workspaces.getSession(s.session.id)!;
+    assert.equal(src.status, 'working');
+    assert.equal(src.activeTaskId, s.childIds[0]);
+  } finally { env.cleanup(); }
+});
+
+test('deleting the SOURCE of a fork (default) keeps tasks the fork still references, unlinked from the deleted source', () => {
+  const env = makeEnv();
+  try {
+    const s = seed(env);
+    const fork = env.workspaces.forkSession(s.session.id)!;
+    const out = env.workspaces.deleteSession(s.session.id);
+    assert.equal(out.deleted, true);
+    // childIds[0] is a turn task shared with the fork -> kept; childIds[1] is stamped-only -> deleted.
+    assert.equal(out.deletedTasks, 1);
+    assert.equal(out.detachedTasks, 1);
+    assert.equal(env.store.getTask(s.childIds[1]), null);
+    const kept = env.store.getTask(s.childIds[0])!;
+    assert.ok(kept, 'task referenced by the fork kept');
+    for (const k of SESSION_KEYS) assert.equal(kept.context?.[k], undefined, `context.${k} cleared (source is gone)`);
+    assert.equal(env.store.listTasks({ sessionId: s.session.id }).length, 0, 'nothing points at the deleted source');
+    const f = env.workspaces.getSession(fork.id)!;
+    assert.ok(f.turns.every(t => t.status !== 'failed' || !t.taskId), 'fork turns not rewritten as failed');
+  } finally { env.cleanup(); }
+});
