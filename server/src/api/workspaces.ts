@@ -6,7 +6,7 @@
  *   GET    /workspaces/:id                    — workspace detail (sessions + tasks)
  *   PATCH  /workspaces/:id                    — update workspace settings
  *   PUT    /workspaces/:id                    — alias for PATCH
- *   DELETE /workspaces/:id                    — delete workspace (detaches tasks, deletes sessions)
+ *   DELETE /workspaces/:id                    — delete workspace + sessions; ?deleteTasks=false keeps (detaches) its tasks, default deletes them
  *   GET    /workspaces/:id/tasks              — tasks scoped to this workspace
  *   POST   /workspaces/:id/tasks              — create task inside this workspace
  *   POST   /workspaces/:id/tasks/:taskId      — attach an existing task to this workspace
@@ -67,7 +67,11 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
   router.put('/workspaces/:id', updateWorkspaceHandler);
 
   router.delete('/workspaces/:id', (req, res) => {
-    const out = workspaces.deleteWorkspace(req.params.id);
+    // Default: delete the project's tasks too. Opt out with ?deleteTasks=false
+    // (or JSON body { deleteTasks: false }) to keep them, detached, in the Inbox.
+    const raw = req.query.deleteTasks ?? req.body?.deleteTasks;
+    const deleteTasks = !(raw === false || (typeof raw === 'string' && /^(0|false|no|off)$/i.test(raw.trim())));
+    const out = workspaces.deleteWorkspace(req.params.id, { deleteTasks });
     if (!out.deleted) return res.status(404).json({ error: 'Workspace not found' });
     res.json({ ok: true, ...out });
   });
