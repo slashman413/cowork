@@ -966,7 +966,15 @@
           pre.scrollTop = pre.scrollHeight;
         }
         if (data && !data.running && data.status && data.status !== 'pending') {
-          this._wsScheduleRefresh();
+          // Refresh once per (task, status) transition. Re-scheduling on every poll
+          // turned a deleted task (status "unknown") into a render -> poll -> refresh
+          // loop roughly every 700ms; the server now closes such turns, and this
+          // guard keeps the client from looping on any stale terminal status.
+          const key = `${taskId}:${data.status}`;
+          if (this._wsProgressRefreshKey !== key) {
+            this._wsProgressRefreshKey = key;
+            this._wsScheduleRefresh();
+          }
         }
       } catch { /* best-effort poll */ }
     },
@@ -1105,6 +1113,10 @@
           `<option value="${esc(id)}"${id === (ws.defaultAgent || '') ? ' selected' : ''}>${esc(id)}</option>`)).join('');
       const selectedSkills = new Set(ws.pinnedSkills || []);
       const allSkills = this._wsPstack?.skills || [];
+      const taskCount = Number(ws.taskCount) || 0;
+      const deleteDesc = (withTasks) => withTasks
+        ? 'Deleting this project removes its sessions and permanently deletes all of its tasks and their outputs. Running tasks are stopped.'
+        : 'Deleting this project removes its sessions. Its tasks are kept in the Inbox, unlinked from the project.';
 
       mainEl.innerHTML = `
         ${this._wsHeaderHTML(ws, 'settings', `<button type="button" class="dsh-btn-primary" id="ws-set-save"><i data-lucide="check"></i><span>Save</span></button>`, 'Project Settings')}
@@ -1148,7 +1160,11 @@
 
             <div class="ws-card" style="border-color:color-mix(in srgb, var(--dsw-error) 35%, transparent)">
               <strong style="color:var(--dsw-error);font-size:13.5px">Danger Zone</strong>
-              <p style="font-size:13px;color:var(--dsw-label-secondary)">Deleting this project removes its sessions and detaches its tasks (tasks remain in the Inbox).</p>
+              <p style="font-size:13px;color:var(--dsw-label-secondary)" id="ws-set-delete-desc">${deleteDesc(true)}</p>
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+                <input type="checkbox" id="ws-set-delete-tasks" checked>
+                <span><strong>Also delete related tasks</strong>${taskCount ? ` (${taskCount} task${taskCount === 1 ? '' : 's'}, including their outputs)` : ''}</span>
+              </label>
               <div>
                 <button type="button" class="dsh-btn-ghost is-danger" id="ws-set-delete"><i data-lucide="trash-2"></i><span>Delete project</span></button>
               </div>
@@ -1190,11 +1206,22 @@
         }
       });
 
+      mainEl.querySelector('#ws-set-delete-tasks')?.addEventListener('change', (ev) => {
+        const d = mainEl.querySelector('#ws-set-delete-desc');
+        if (d) d.textContent = deleteDesc(ev.currentTarget.checked);
+      });
+
       mainEl.querySelector('#ws-set-delete')?.addEventListener('click', async () => {
-        if (!confirm(`Delete project "${ws.name}" and its sessions? Existing tasks will be detached and kept.`)) return;
+        const deleteTasks = mainEl.querySelector('#ws-set-delete-tasks')?.checked !== false;
+        const msg = deleteTasks
+          ? `Delete project "${ws.name}", its sessions and ${taskCount ? `all ${taskCount} related task${taskCount === 1 ? '' : 's'}` : 'all related tasks'}? Running tasks are stopped. This cannot be undone.`
+          : `Delete project "${ws.name}" and its sessions? Its tasks will be kept in the Inbox, unlinked from the project.`;
+        if (!confirm(msg)) return;
         try {
-          await this.api.del(`/workspaces/${enc(ws.id)}`);
-          this.toast('project deleted', ws.name);
+          const out = await this.api.del(`/workspaces/${enc(ws.id)}?deleteTasks=${deleteTasks ? 'true' : 'false'}`);
+          this.toast('project deleted', deleteTasks
+            ? `${ws.name} · ${out?.deletedTasks ?? 0} task(s) deleted`
+            : `${ws.name} · ${out?.detachedTasks ?? 0} task(s) kept in Inbox`);
           this._wsActiveId = null;
           this._wsActiveSessionId = null;
           location.hash = '#workspaces';

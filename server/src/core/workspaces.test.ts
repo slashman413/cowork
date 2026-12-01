@@ -87,9 +87,10 @@ test('Workspace CRUD persists across restarts and scopes tasks cleanly by worksp
     assert.equal(updated?.name, 'Alpha v2');
     assert.deepEqual(updated?.pinnedSkills, ['architect']);
 
-    const del = reloaded.deleteWorkspace(wsA.id);
+    const del = reloaded.deleteWorkspace(wsA.id, { deleteTasks: false });
     assert.equal(del.deleted, true);
     assert.equal(del.detachedTasks, 1);
+    assert.equal(del.deletedTasks, 0);
     assert.equal(reloaded.getWorkspace(wsA.id), null);
     assert.equal(store.getTask(tA.id)?.workspaceId, undefined);
   } finally {

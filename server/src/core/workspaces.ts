@@ -188,6 +188,10 @@ function deriveSessionStatus(session: WorkspaceSession): SessionStatus {
 }
 
 const OPEN_TASK_STATUSES = new Set(['pending', 'claimed', 'in-progress', 'wait-input', 'scheduled', 'paused']);
+const OPEN_TURN_STATUSES = new Set<SessionTurn['status']>(['pending', 'running', 'wait-input', 'paused']);
+/** Project/session links stamped on a task's context by sendMessage / createWorkspaceTask. */
+const DETACH_CONTEXT_KEYS = ['workspaceId', 'workspaceName', 'workspacePath', 'sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex'];
+const DELETED_TASK_NOTE = '_The task for this turn was deleted before it finished. Send a new message to continue the session._';
 
 export class Workspaces {
   private readonly dir: string;
@@ -317,7 +321,19 @@ export class Workspaces {
     for (const turn of session.turns) {
       if (!turn.taskId) continue;
       const task = this.store.getTask(turn.taskId);
-      if (!task) continue;
+      if (!task) {
+        // The linked task was deleted (manually, or purged). A finished turn keeps its
+        // recorded outcome; an open one must close, otherwise the session stays
+        // `working` with activeTaskId -> a missing task forever and the Projects UI
+        // loops on progress-poll -> refresh (progress reports status "unknown").
+        if (OPEN_TURN_STATUSES.has(turn.status)) {
+          turn.status = 'failed';
+          if (!turn.response) turn.response = DELETED_TASK_NOTE;
+          if (!turn.completedAt) turn.completedAt = new Date().toISOString();
+          changed = true;
+        }
+        continue;
+      }
       const nextStatus = taskStatusToTurnStatus(task);
       if (turn.status !== nextStatus) {
         turn.status = nextStatus;
@@ -552,24 +568,53 @@ export class Workspaces {
     return ws;
   }
 
-  public deleteWorkspace(id: string): { deleted: boolean; deletedSessions: number; detachedTasks: number } {
+  /**
+   * Delete a project (workspace) and its sessions.
+   *
+   * `deleteTasks` (default **true**) also deletes every task that belongs to the
+   * project — tasks scoped by workspaceId plus any task a session turn points at —
+   * through Store.deleteTask, so artifacts/inputs are removed and `taskDeleted`
+   * fires (the dispatcher kills a still-running agent). With `deleteTasks: false`
+   * the tasks are kept and fully detached: every project/session link the session
+   * runner stamped on them is cleared, so nothing points at the deleted project.
+   */
+  public deleteWorkspace(
+    id: string,
+    opts?: { deleteTasks?: boolean },
+  ): { deleted: boolean; deletedSessions: number; detachedTasks: number; deletedTasks: number } {
+    const deleteTasks = opts?.deleteTasks !== false;
     const ws = this.getWorkspace(id);
-    if (!ws) return { deleted: false, deletedSessions: 0, detachedTasks: 0 };
+    if (!ws) return { deleted: false, deletedSessions: 0, detachedTasks: 0, deletedTasks: 0 };
 
+    // Sessions go first so taskDeleted events below find no session to re-sync.
+    const turnTaskIds = new Set<string>();
     let deletedSessions = 0;
     for (const s of this.readAllSessionsRaw()) {
       if (s.workspaceId === ws.id) {
+        for (const t of s.turns) if (t.taskId) turnTaskIds.add(t.taskId);
         try { fs.rmSync(this.sessionFile(s.id), { force: true }); deletedSessions++; } catch { /* ignore */ }
       }
     }
 
+    const ownedIds = new Set<string>(this.listWorkspaceTasks(ws.id).map(t => t.id));
+    if (deleteTasks) {
+      // Turn tasks are the project's too (even one whose workspace link was lost).
+      for (const tid of turnTaskIds) ownedIds.add(tid);
+    }
+
     let detachedTasks = 0;
-    for (const t of this.listWorkspaceTasks(ws.id)) {
+    let deletedTasks = 0;
+    for (const taskId of ownedIds) {
+      if (deleteTasks) {
+        if (this.store.deleteTask(taskId).deleted) deletedTasks++;
+        continue;
+      }
+      const t = this.store.getTask(taskId);
+      if (!t) continue;
       delete t.workspaceId;
       delete t.sessionId;
       if (t.context) {
-        delete t.context.workspaceId;
-        delete t.context.sessionId;
+        for (const k of DETACH_CONTEXT_KEYS) delete t.context[k];
       }
       this.store.saveTask(t);
       detachedTasks++;
@@ -577,7 +622,7 @@ export class Workspaces {
 
     try { fs.rmSync(this.workspaceFile(ws.id), { force: true }); } catch { /* ignore */ }
     this.eventBus.emitWorkspaceUpdated(ws.id);
-    return { deleted: true, deletedSessions, detachedTasks };
+    return { deleted: true, deletedSessions, detachedTasks, deletedTasks };
   }
 
   // ── Sessions ──────────────────────────────────────────────────────────────
