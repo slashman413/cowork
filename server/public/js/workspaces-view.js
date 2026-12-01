@@ -532,10 +532,14 @@
         btn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
           const sessId = btn.dataset.wsDelSession;
-          if (!confirm('Delete this session? Its linked cowork tasks stay in the project history.')) return;
+          const choice = await this._wsConfirmDeleteSession(sessId);
+          if (!choice) return;
+          const { deleteTasks } = choice;
           try {
-            await this.api.del(`/sessions/${enc(sessId)}`);
-            this.toast('session deleted', 'Removed session');
+            const out = await this.api.del(`/sessions/${enc(sessId)}?deleteTasks=${deleteTasks ? 'true' : 'false'}`);
+            this.toast('session deleted', deleteTasks
+              ? `${out?.deletedTasks ?? 0} child task(s) deleted`
+              : `${out?.detachedTasks ?? 0} child task(s) kept in the project`);
             if (this._wsActiveSessionId === sessId) {
               location.hash = `#workspaces/${enc(this._wsActiveId || '')}/tasks`;
             } else {
@@ -543,6 +547,48 @@
             }
           } catch (err) { this.toast('error', err.message); }
         }));
+    },
+
+    /**
+     * Delete-session confirmation (dialog#ws-del-session-dialog in index.html).
+     * Resolves { deleteTasks } on confirm, null on cancel. "Also delete related
+     * child tasks" is checked by default; falls back to confirm() without <dialog>.
+     */
+    _wsConfirmDeleteSession(sessId) {
+      const dlg = document.getElementById('ws-del-session-dialog');
+      const ws = (this._wsCache || []).find(w => (w.sessions || []).some(s => s.id === sessId));
+      const sess = ws?.sessions?.find(s => s.id === sessId);
+      const descFor = (on) => on
+        ? 'The session and all of its child tasks (including their outputs) are deleted. Running tasks are stopped. This cannot be undone.'
+        : 'The session is deleted. Its child tasks are kept in this project, unlinked from the session.';
+      if (!dlg || typeof dlg.showModal !== 'function') {
+        return Promise.resolve(confirm(`Delete this session and its child tasks? ${descFor(true)}`) ? { deleteTasks: true } : null);
+      }
+      const box = dlg.querySelector('#ws-del-session-tasks');
+      const desc = dlg.querySelector('#ws-del-session-desc');
+      box.checked = true;
+      dlg.querySelector('#ws-del-session-name').textContent = sess?.title ? `"${sess.title}"` : '';
+      const countEl = dlg.querySelector('#ws-del-session-count');
+      countEl.textContent = '';
+      // Child-task count = turn tasks ∪ tasks stamped with this session (what the server deletes).
+      Promise.all([
+        this.api.get(`/sessions/${enc(sessId)}`).catch(() => null),
+        ws ? this.api.get(`/workspaces/${enc(ws.id)}/tasks?sessionId=${enc(sessId)}`).catch(() => null) : null,
+      ]).then(([full, scoped]) => {
+        const ids = new Set((full?.turns || []).map(t => t.taskId).filter(Boolean));
+        for (const t of (Array.isArray(scoped) ? scoped : scoped?.tasks || [])) ids.add(t.id);
+        if (dlg.open) countEl.textContent = `(${ids.size} task${ids.size === 1 ? '' : 's'}, including their outputs)`;
+      });
+      desc.textContent = descFor(true);
+      box.onchange = () => { desc.textContent = descFor(box.checked); };
+      return new Promise((resolve) => {
+        dlg.addEventListener('close', () => {
+          resolve(dlg.returnValue === 'confirm' ? { deleteTasks: box.checked } : null);
+        }, { once: true });
+        dlg.returnValue = '';
+        dlg.showModal();
+        dlg.querySelector('#ws-del-session-cancel')?.focus();
+      });
     },
 
     _wsHeaderHTML(ws, mode, extraRight = '', subtitle = '') {

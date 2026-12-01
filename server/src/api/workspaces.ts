@@ -16,7 +16,7 @@
  *   GET    /sessions                          — list sessions (optional `?workspaceId=`)
  *   GET    /sessions/:sessionId               — session detail with full turn transcript
  *   PATCH  /sessions/:sessionId               — update session (rename, pin, archive, reorder, skills, agent)
- *   DELETE /sessions/:sessionId               — delete session
+ *   DELETE /sessions/:sessionId               — delete session; ?deleteTasks=false keeps (unlinks) its child tasks, default deletes them
  *   POST   /sessions/:sessionId/messages      — send prompt into continuous session (auto-injects pstack skills)
  *   POST   /sessions/:sessionId/turns         — alias for /messages
  *   POST   /sessions/:sessionId/pause         — pause active turn
@@ -178,9 +178,13 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
   });
 
   router.delete('/sessions/:sessionId', (req, res) => {
-    const ok = workspaces.deleteSession(req.params.sessionId);
-    if (!ok) return res.status(404).json({ error: 'Session not found' });
-    res.json({ ok: true });
+    // Default: delete the session's child tasks too. Opt out with ?deleteTasks=false
+    // (or JSON body { deleteTasks: false }) to keep them in the project, unlinked.
+    const raw = req.query.deleteTasks ?? req.body?.deleteTasks;
+    const deleteTasks = !(raw === false || (typeof raw === 'string' && /^(0|false|no|off)$/i.test(raw.trim())));
+    const out = workspaces.deleteSession(req.params.sessionId, { deleteTasks });
+    if (!out.deleted) return res.status(404).json({ error: 'Session not found' });
+    res.json({ ok: true, ...out });
   });
 
   const sendMessageHandler = (req: any, res: any) => {

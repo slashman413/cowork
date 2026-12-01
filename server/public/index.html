@@ -59,6 +59,25 @@
 
   <div id="toast-container" class="toast-container"></div>
 
+  <!-- Projects: delete-session confirmation (wired by js/workspaces-view.js) -->
+  <dialog id="ws-del-session-dialog" class="gv-dialog ws-del-session-dialog" aria-labelledby="ws-del-session-title">
+    <form method="dialog">
+      <h3 id="ws-del-session-title">Delete session?</h3>
+      <div class="gv-dialog-body">
+        <p id="ws-del-session-name" style="color:var(--dsw-label-secondary)"></p>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer">
+          <input type="checkbox" id="ws-del-session-tasks" checked style="margin-top:3px">
+          <span><strong>Also delete related child tasks</strong> <span id="ws-del-session-count"></span></span>
+        </label>
+        <p id="ws-del-session-desc" style="font-size:13px;color:var(--dsw-label-secondary)"></p>
+      </div>
+      <div class="gv-dialog-foot">
+        <button type="submit" value="cancel" class="dsh-btn-ghost" id="ws-del-session-cancel">Cancel</button>
+        <button type="submit" value="confirm" class="dsh-btn-ghost is-danger" id="ws-del-session-confirm"><span>Delete session</span></button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="modal-container" class="modal-container hidden">
     <div class="modal-backdrop"></div>
     <div class="modal-content" id="modal-content">

@@ -191,6 +191,8 @@ const OPEN_TASK_STATUSES = new Set(['pending', 'claimed', 'in-progress', 'wait-i
 const OPEN_TURN_STATUSES = new Set<SessionTurn['status']>(['pending', 'running', 'wait-input', 'paused']);
 /** Project/session links stamped on a task's context by sendMessage / createWorkspaceTask. */
 const DETACH_CONTEXT_KEYS = ['workspaceId', 'workspaceName', 'workspacePath', 'sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex'];
+/** Session-only subset of DETACH_CONTEXT_KEYS: cleared when a session is deleted but its tasks are kept in the project. */
+const SESSION_CONTEXT_KEYS = ['sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex'];
 const DELETED_TASK_NOTE = '_The task for this turn was deleted before it finished. Send a new message to continue the session._';
 
 export class Workspaces {
@@ -811,9 +813,28 @@ export class Workspaces {
     return forked;
   }
 
-  public deleteSession(sessionId: string): boolean {
+  /**
+   * Delete a project session.
+   *
+   * `deleteTasks` (default **true**) also deletes the session's child tasks — every
+   * task a turn points at plus any task stamped with this sessionId — through
+   * Store.deleteTask, so artifacts/inputs are removed and `taskDeleted` fires (the
+   * dispatcher kills a still-running agent). With `deleteTasks: false` the tasks are
+   * kept in the project but every session link (sessionId, context.sessionId/
+   * sessionTitle/sessionTurnId/sessionTurnIndex) is cleared, so nothing points at
+   * the deleted session. The project link (workspaceId) is left intact.
+   */
+  public deleteSession(
+    sessionId: string,
+    opts?: { deleteTasks?: boolean },
+  ): { deleted: boolean; deletedTasks: number; detachedTasks: number } {
+    const deleteTasks = opts?.deleteTasks !== false;
     const session = this.getSession(sessionId);
-    if (!session) return false;
+    if (!session) return { deleted: false, deletedTasks: 0, detachedTasks: 0 };
+
+    const ownedIds = new Set<string>();
+    for (const t of session.turns) if (t.taskId) ownedIds.add(t.taskId);
+    for (const t of this.store.listTasks({ sessionId: session.id })) ownedIds.add(t.id);
 
     const ws = this.getWorkspace(session.workspaceId);
     if (ws) {
@@ -822,9 +843,31 @@ export class Workspaces {
       this.saveWorkspace(ws);
     }
 
+    // Session file goes first so the taskDeleted events below find no session to re-sync.
     try { fs.rmSync(this.sessionFile(session.id), { force: true }); } catch { /* ignore */ }
+
+    let deletedTasks = 0;
+    let detachedTasks = 0;
+    for (const taskId of ownedIds) {
+      if (deleteTasks) {
+        if (this.store.deleteTask(taskId).deleted) deletedTasks++;
+        continue;
+      }
+      const t = this.store.getTask(taskId);
+      if (!t) continue;
+      // Only unlink tasks that still point at this session (a turn task re-homed
+      // elsewhere keeps its link).
+      if ((t.sessionId || t.context?.sessionId) !== session.id) continue;
+      delete t.sessionId;
+      if (t.context) {
+        for (const k of SESSION_CONTEXT_KEYS) delete t.context[k];
+      }
+      this.store.saveTask(t);
+      detachedTasks++;
+    }
+
     this.eventBus.emitWorkspaceUpdated(session.workspaceId);
-    return true;
+    return { deleted: true, deletedTasks, detachedTasks };
   }
 
   /**
