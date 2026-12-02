@@ -5,6 +5,7 @@ exercised only through mocks; the end-to-end dry-run test uses the
 bundled fixture set so it works with zero network access.
 """
 
+import datetime as dt
 import json
 import os
 import random
@@ -417,7 +418,10 @@ def test_load_token_refreshes_expired_token(tmp_path, monkeypatch):
     on_disk = json.loads((tmp_path / "token.json").read_text(encoding="utf-8"))
     assert on_disk["access_token"] == "FRESH"
     assert on_disk.get("expiry"), "refresh must record the new expiry"
-    assert on_disk["expiry"].startswith("2026-11-")
+    # Time-independent: a fresh expiry is now + expires_in, so it must be
+    # strictly after the deliberately-stale 2026-11-01 expiry written above.
+    fresh_exp = dt.datetime.fromisoformat(on_disk["expiry"])
+    assert fresh_exp > dt.datetime.fromisoformat("2026-11-01T00:00:00+00:00")
 
 
 def test_load_token_skips_refresh_when_valid(tmp_path, monkeypatch):
