@@ -369,9 +369,18 @@ def search_videos(tok, hours, per_query=6):
         try:
             data = api("search", q, tok)
         except urllib.error.HTTPError as e:
-            # Log the failure instead of silently skipping: a daily 429
-            # (quota reset 07:00 UTC) used to degrade every run to a
-            # fixtures-only payload with zero trace.
+            if e.code == 429:
+                # Daily "Search Queries" quota exhausted: every remaining
+                # keyword will 429 too, so stop and report clearly. The
+                # run falls back to fixtures (drafts only, no posting) and
+                # live search resumes once the quota resets (~07:00 UTC).
+                print(f"[warn] search '{kw}' failed: HTTP 429 "
+                      f"Too Many Requests (daily search quota exhausted); "
+                      f"stopping remaining keywords — search quota resets "
+                      f"~07:00 UTC; run continues on fixtures",
+                      file=sys.stderr)
+                break
+            # Log other failures instead of silently skipping.
             print(f"[warn] search '{kw}' failed: HTTP {e.code} {e.reason}; "
                   f"skipping keyword", file=sys.stderr)
             continue
