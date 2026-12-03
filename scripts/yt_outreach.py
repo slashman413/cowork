@@ -368,7 +368,12 @@ def search_videos(tok, hours, per_query=6):
              "publishedAfter": since}
         try:
             data = api("search", q, tok)
-        except urllib.error.HTTPError:
+        except urllib.error.HTTPError as e:
+            # Log the failure instead of silently skipping: a daily 429
+            # (quota reset 07:00 UTC) used to degrade every run to a
+            # fixtures-only payload with zero trace.
+            print(f"[warn] search '{kw}' failed: HTTP {e.code} {e.reason}; "
+                  f"skipping keyword", file=sys.stderr)
             continue
         for it in data.get("items", []):
             vid = it.get("id", {}).get("videoId")
@@ -617,6 +622,10 @@ def main(argv=None):
         details = video_details(tok, vids) if vids else {}
         # Fallback: if live search returned nothing, use fixtures so payload is non-empty
         if not vids:
+            print("[warn] live search returned 0 videos "
+                  "(possible quota 429 / no matching videos in window); "
+                  "falling back to fixtures — drafts only, no posting",
+                  file=sys.stderr)
             raw = load_fixtures()
             details = {v["video_id"]: v for v in raw}
             vids = list(details.keys())

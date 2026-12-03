@@ -472,3 +472,19 @@ def test_refresh_token_rejects_missing_creds(tmp_path):
 
 
 
+
+
+def test_search_videos_degrades_gracefully_on_http_error(monkeypatch, capsys):
+    """A 429/quota failure degrades to an empty result with a visible warning,
+    not a crash or a silent skip (the daily 429 once made every run fall
+    back to fixtures with zero trace)."""
+    import urllib.error
+
+    def _boom(path, params=None, token=None, body=None, method="GET"):
+        raise urllib.error.HTTPError(
+            "https://www.googleapis.com/youtube/v3/search", 429,
+            "Too Many Requests", {}, None)
+
+    monkeypatch.setattr(yt_outreach, "api", _boom)
+    assert yt_outreach.search_videos({}, 48) == []
+    assert "HTTP 429" in capsys.readouterr().err
