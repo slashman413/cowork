@@ -377,7 +377,8 @@ def search_videos(tok, hours, per_query=6):
                 print(f"[warn] search '{kw}' failed: HTTP 429 "
                       f"Too Many Requests (daily search quota exhausted); "
                       f"stopping remaining keywords — search quota resets "
-                      f"~07:00 UTC; run continues on fixtures",
+                      f"at midnight Pacific (~07:00-08:00 UTC by season); "
+                      f"run continues on fixtures",
                       file=sys.stderr)
                 break
             # Log other failures instead of silently skipping.
