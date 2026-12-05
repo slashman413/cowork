@@ -18,13 +18,16 @@
 
 <br/>
 
-<a href="#quick-start">
-  <img src="assets/demo.gif" alt="Cowork Live Demo: Multi-Agent MCP Inbox & Auto-Fallback Chain" width="900px" style="border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,0.5);">
+<a href="#-run--connect-in-30-seconds">
+  <img src="assets/demo.gif" alt="Fallback-handoff demo: claude-code hits 429 quota, Cowork preserves state on disk and hands off to hermes-local" width="900px" style="border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,0.5);">
 </a>
+
+<br/>
+<sub><b>Fallback-handoff demo:</b> <code>claude-code</code> hits <code>429</code> quota → Cowork preserves brief &amp; state on disk → atomic handoff to <code>hermes-local</code> → <code>STATUS: DONE</code> (0 stalls, 0 lost context).</sub>
 
 <br/><br/>
 
-**[⚡ Quick Start](#quick-start)** •
+**[⚡ Run & Connect](#-run--connect-in-30-seconds)** •
 **[💡 Why Cowork?](#-why-cowork)** •
 **[⚔️ Competitive Comparison](#️-how-cowork-compares)** •
 **[📖 Documentation](docs/)** •
@@ -33,6 +36,60 @@
 **[⭐ Star on GitHub](https://github.com/slashman413/cowork/stargazers)**
 
 </div>
+
+---
+
+## ⚡ Run & Connect in 30 Seconds
+
+**1. Start the Cowork MCP hub** (one-line Docker container — or clone and run `deploy/install-server.sh`):
+
+```bash
+docker run -d --name cowork -p 6868:6868 -e COWORK_API_KEY=change-me -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.5
+```
+
+<sub>Omit <code>-e COWORK_API_KEY=change-me</code> to auto-generate a token printed once in <code>docker logs cowork</code>. Open <code>http://localhost:6868/?apiKey=change-me</code> for the dashboard.</sub>
+
+**2. Add `mcp.json` to your coding agent** *(omit `"headers"` against a local `127.0.0.1` Node.js hub)*:
+
+- **Claude Code** (`.mcp.json` or `~/.claude.json` — or `claude mcp add --transport http cowork http://localhost:6868/mcp --header "Authorization: Bearer change-me"`):
+```json
+{
+  "mcpServers": {
+    "cowork": {
+      "type": "http",
+      "url": "http://localhost:6868/mcp",
+      "headers": { "Authorization": "Bearer change-me" }
+    }
+  }
+}
+```
+- **Cursor** (`~/.cursor/mcp.json` or `.cursor/mcp.json`):
+```json
+{
+  "mcpServers": {
+    "cowork": {
+      "url": "http://localhost:6868/mcp",
+      "headers": { "Authorization": "Bearer ${env:COWORK_API_KEY}" }
+    }
+  }
+}
+```
+- **Cline** (`cline_mcp_settings.json`):
+```json
+{
+  "mcpServers": {
+    "cowork": {
+      "type": "streamableHttp",
+      "url": "http://localhost:6868/mcp",
+      "headers": { "Authorization": "Bearer change-me" },
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}
+```
+
+<sub>Full client recipes, <code>npx mcp-remote</code> bridges, and O(1) async <code>get_task</code> resumption → <a href="docs/mcp-setup.md">docs/mcp-setup.md</a></sub>
 
 ---
 
@@ -86,7 +143,7 @@ deploy/install-skill.sh     # 2) wire the Cowork MCP connection into your agent 
 
 Then open **http://localhost:6868** — the dashboard is live: create a task, the dispatcher
 routes it across your agent fallback chains, and results plus artifacts land back on the task
-card. Running a hub-only container instead? `docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.2`.
+card. Running a hub-only container instead? `docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.5`.
 
 <sub>Full walkthrough, manual steps and per-client wiring → [Quick Start](#quick-start) · [Connecting agents](#connecting-ai-agents) · [MCP Client Setup Guide](docs/mcp-setup.md)</sub>
 
@@ -231,7 +288,7 @@ to do it by hand.
 ### Container (hub only)
 
 ```bash
-docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.2
+docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.5
 docker logs <container>   # first start prints the generated API key once
 ```
 
