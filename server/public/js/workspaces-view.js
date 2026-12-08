@@ -78,6 +78,34 @@
     return `<a class="${cls}${viewerCls ? ' ' + viewerCls : ''}" ${attrs} href="${esc(href)}" target="_blank" rel="noopener">${icon} ${f}</a>`;
   }
 
+  const IMG_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+
+  // One file the person attached to a turn: images render as a thumbnail, any
+  // other file as a chip. Both link to the inline input URL.
+  function turnInputChip(taskId, file) {
+    const url = `/api/inputs/${enc(taskId)}/${String(file).split('/').map(enc).join('/')}?inline=1`;
+    if (IMG_EXT_RE.test(file)) {
+      return `<a class="ws-attach-thumb" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(file)}"><img src="${esc(url)}" alt="${esc(file)}" loading="lazy"></a>`;
+    }
+    return `<a class="dsh-tag" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(file)}">📎 ${esc(file)}</a>`;
+  }
+
+  // Give clipboard images a unique, descriptive name (browsers call every
+  // pasted screenshot "image.png").
+  function namePastedFile(f, i) {
+    const generic = !f.name || /^image\.(png|jpe?g|gif|webp)$/i.test(f.name);
+    if (!generic) return f;
+    const ext = (f.type && f.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '');
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+    return new File([f], `pasted-${ts}${i ? `-${i}` : ''}.${ext}`, { type: f.type || 'image/png' });
+  }
+
+  function fmtBytes(n) {
+    if (n < 1024) return `${n} B`;
+    if (n < 1048576) return `${(n / 1024).toFixed(0)} KB`;
+    return `${(n / 1048576).toFixed(1)} MB`;
+  }
+
   function renderMarkdownSafe(text) {
     const raw = String(text || '');
     if (window.marked && window.DOMPurify) {
@@ -824,6 +852,10 @@
                 <span>${esc(timeAgo(turn.createdAt))}</span>
               </div>
               <div class="ws-turn-user-text">${esc(turn.prompt)}</div>
+              ${(turn.inputs?.length && turn.taskId) ? `
+                <div class="ws-turn-attachments" aria-label="Attached files">
+                  ${turn.inputs.map(f => turnInputChip(turn.taskId, f)).join('')}
+                </div>` : ''}
             </div>
             <div class="ws-turn-agent">
               <div class="ws-turn-agent-head">
@@ -898,9 +930,12 @@
           </div>
           <div class="ws-composer-wrap">
             <form class="ws-composer" id="ws-composer-form">
-              <textarea id="ws-composer-input" class="ws-composer-input" rows="2" placeholder="${session.status === 'wait-input' ? 'Reply to answer the agent and resume…' : 'Message this continuous session… (vendored pstack skills apply automatically)'}"></textarea>
+              <div class="ws-composer-attachments" id="ws-comp-attachments" hidden></div>
+              <textarea id="ws-composer-input" class="ws-composer-input" rows="2" placeholder="${session.status === 'wait-input' ? 'Reply to answer the agent and resume… (paste or drop files to attach)' : 'Message this continuous session… paste images or drop files to attach'}"></textarea>
+              <input type="file" id="ws-comp-file" multiple hidden>
               <div class="ws-composer-bar">
                 <div class="ws-composer-controls">
+                  <button type="button" class="dsh-icon-btn ws-attach-btn" id="ws-comp-attach" title="Attach files (or paste / drag-and-drop)" aria-label="Attach files"><i data-lucide="paperclip"></i></button>
                   <select id="ws-comp-agent" class="ws-composer-select" aria-label="Session agent">${agentOpts}</select>
                   <select id="ws-comp-thinking" class="ws-composer-select" aria-label="Thinking level">${thinkingOptions(session.thinking || ws.defaultThinking || '')}</select>
                   <button type="button" class="ws-pstack-toggle${autoOn ? ' is-on' : ''}" id="ws-comp-pstack" aria-pressed="${autoOn}" title="Automatically resolve & inject vendored pstack skills for each turn">
@@ -969,17 +1004,100 @@
 
       const inputEl = mainEl.querySelector('#ws-composer-input');
       const sendBtn = mainEl.querySelector('#ws-comp-send');
+      const formEl = mainEl.querySelector('#ws-composer-form');
+      const fileEl = mainEl.querySelector('#ws-comp-file');
+      const attachEl = mainEl.querySelector('#ws-comp-attachments');
+
+      // Pending attachments + draft text live on the app (keyed by session) so a
+      // soft re-render (SSE refresh, clicking the attach button blurs the
+      // textarea) does not drop them.
+      this._wsPendingFiles = this._wsPendingFiles || {};
+      this._wsDrafts = this._wsDrafts || {};
+      const pending = () => (this._wsPendingFiles[session.id] = this._wsPendingFiles[session.id] || []);
+      if (inputEl && this._wsDrafts[session.id]) inputEl.value = this._wsDrafts[session.id];
+      inputEl?.addEventListener('input', () => { this._wsDrafts[session.id] = inputEl.value; });
+
+      const renderPending = () => {
+        if (!attachEl) return;
+        for (const u of attachEl.querySelectorAll('img[data-blob]')) URL.revokeObjectURL(u.src);
+        const files = pending();
+        attachEl.hidden = !files.length;
+        attachEl.innerHTML = files.map((f, i) => {
+          const isImg = /^image\//.test(f.type);
+          const preview = isImg
+            ? `<img data-blob="1" src="${URL.createObjectURL(f)}" alt="">`
+            : `<span class="ws-pending-icon">📎</span>`;
+          return `<div class="ws-pending-file${isImg ? ' is-image' : ''}" title="${esc(f.name)} · ${fmtBytes(f.size)}">
+              ${preview}
+              <span class="ws-pending-name">${esc(f.name)}</span>
+              <button type="button" class="ws-pending-rm" data-rm-idx="${i}" aria-label="Remove ${esc(f.name)}">×</button>
+            </div>`;
+        }).join('');
+        attachEl.querySelectorAll('[data-rm-idx]').forEach(btn => btn.addEventListener('click', () => {
+          pending().splice(Number(btn.dataset.rmIdx), 1);
+          renderPending();
+        }));
+      };
+      const addFiles = (list, { pasted = false } = {}) => {
+        const files = Array.from(list || []).filter(f => f && f.size > 0);
+        if (!files.length) return 0;
+        pending().push(...(pasted ? files.map(namePastedFile) : files));
+        renderPending();
+        return files.length;
+      };
+      renderPending();
+
+      mainEl.querySelector('#ws-comp-attach')?.addEventListener('click', () => fileEl?.click());
+      fileEl?.addEventListener('change', () => {
+        addFiles(fileEl.files);
+        fileEl.value = '';
+        inputEl?.focus();
+      });
+      // Clipboard: screenshots / copied images (and copied files) become
+      // attachments; plain-text pastes fall through to the textarea untouched.
+      inputEl?.addEventListener('paste', (ev) => {
+        const items = Array.from(ev.clipboardData?.items || []);
+        const files = items.filter(it => it.kind === 'file').map(it => it.getAsFile()).filter(Boolean);
+        if (!files.length) return;
+        ev.preventDefault();
+        const n = addFiles(files, { pasted: true });
+        if (n) this.toast('attached', `${n} file${n > 1 ? 's' : ''} from clipboard`);
+      });
+      formEl?.addEventListener('dragover', (ev) => {
+        if (Array.from(ev.dataTransfer?.types || []).includes('Files')) {
+          ev.preventDefault();
+          formEl.classList.add('is-dragover');
+        }
+      });
+      formEl?.addEventListener('dragleave', (ev) => {
+        if (!formEl.contains(ev.relatedTarget)) formEl.classList.remove('is-dragover');
+      });
+      formEl?.addEventListener('drop', (ev) => {
+        if (!ev.dataTransfer?.files?.length) return;
+        ev.preventDefault();
+        formEl.classList.remove('is-dragover');
+        addFiles(ev.dataTransfer.files);
+      });
+
       const sendPrompt = async () => {
         const prompt = (inputEl?.value || '').trim();
-        if (!prompt) return;
+        const files = pending().slice();
+        if (!prompt && !files.length) return;
+        if (sendBtn.disabled) return;
         sendBtn.disabled = true;
         try {
           const agent = mainEl.querySelector('#ws-comp-agent')?.value || undefined;
           const thinking = mainEl.querySelector('#ws-comp-thinking')?.value || undefined;
-          const out = await this.api.post(`/sessions/${enc(session.id)}/messages`, { prompt, agent, thinking });
+          const body = { prompt, agent, thinking };
+          if (files.length) body.inputs = await this.uploadInputFiles(files);
+          const out = await this.api.post(`/sessions/${enc(session.id)}/messages`, body);
           inputEl.value = '';
+          delete this._wsDrafts[session.id];
+          this._wsPendingFiles[session.id] = [];
+          renderPending();
           const skills = out?.turn?.pstackSkills || [];
-          this.toast('turn queued', skills.length ? `Auto pstack skills: ${skills.join(', ')}` : 'Sent to agent');
+          const attached = files.length ? ` · ${files.length} file${files.length > 1 ? 's' : ''} attached` : '';
+          this.toast('turn queued', (skills.length ? `Auto pstack skills: ${skills.join(', ')}` : 'Sent to agent') + attached);
           await this.renderWorkspaces({ soft: true });
         } catch (err) {
           sendBtn.disabled = false;

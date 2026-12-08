@@ -1004,6 +1004,14 @@ async function main() {
     }
     const file = store.inputFilePath(req.params.taskId, rawFile);
     if (!file) return res.status(404).json({ error: 'not found' });
+    // ?inline=1 lets the session transcript show attached images as thumbnails.
+    // Inputs are person-uploaded, so sandbox the response: an uploaded SVG/HTML
+    // opened inline cannot run script against the dashboard origin.
+    if (req.query.inline === '1') {
+      res.setHeader('Content-Security-Policy', 'sandbox');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.sendFile(file);
+    }
     res.download(file, path.basename(file), (err) => {
       if (err && !res.headersSent) {
         res.status(500).json({ error: 'download failed' });

@@ -914,7 +914,13 @@ export class Workspaces {
    * - If the active turn is parked on `wait-input` with interaction fields, answers it in place.
    */
   public sendMessage(sessionId: string, input: SendSessionMessageInput): { session: WorkspaceSession; turn: SessionTurn; task: Task } {
-    const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+    const stagedInputs = Array.isArray(input.inputs)
+      ? input.inputs.filter(i => i && typeof i.token === 'string' && i.token.trim())
+      : [];
+    // A message may be attachments only (e.g. a pasted screenshot) — give the
+    // agent a neutral instruction rather than rejecting it.
+    let prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+    if (!prompt && stagedInputs.length) prompt = 'Please review the attached file(s).';
     if (!prompt) throw new Error('prompt (non-empty string) is required');
 
     const session = this.getSession(sessionId);
@@ -931,9 +937,16 @@ export class Workspaces {
         for (const field of activeTask.interaction.fields) {
           responses[field.id] = prompt;
         }
+        // Attach files to the waiting task BEFORE resuming it so the re-run
+        // brief lists them alongside the reply.
+        const before = new Set(this.store.listInputs(activeTask.id));
+        if (stagedInputs.length) this.store.appendInputs(activeTask.id, stagedInputs);
+        const added = this.store.listInputs(activeTask.id).filter(f => !before.has(f));
         const updatedTask = this.store.submitInteraction({
           taskId: activeTask.id,
-          responses,
+          responses: added.length
+            ? Object.fromEntries(Object.entries(responses).map(([k, v]) => [k, `${v}\n\n[Attached files: ${added.join(', ')} — see the attached-files list in your brief]`]))
+            : responses,
           submittedBy: `workspace:${ws.name}`,
         });
         if (updatedTask) {
@@ -941,6 +954,7 @@ export class Workspaces {
           if (activeTurn) {
             activeTurn.prompt = `${activeTurn.prompt}\n\n[User reply]: ${prompt}`;
             activeTurn.status = 'pending';
+            if (added.length) activeTurn.inputs = [...new Set([...(activeTurn.inputs || []), ...added])];
           }
           session.status = 'working';
           session.updatedAt = new Date().toISOString();
@@ -1002,6 +1016,10 @@ export class Workspaces {
           descLines.push(`### Turn ${prev.index} — Assistant (${prev.status})`);
           descLines.push(snippetResp);
         }
+        if (prev.inputs?.length && prev.taskId) {
+          const dir = this.store.inputsPath(prev.taskId);
+          descLines.push(`Files the user attached on that turn: ${prev.inputs.map(f => dir ? `\`${path.join(dir, f)}\`` : f).join(', ')}`);
+        }
         if (prev.outputs?.length) {
           descLines.push(`Outputs produced: ${prev.outputs.join(', ')}`);
         }
@@ -1011,6 +1029,10 @@ export class Workspaces {
 
     descLines.push(`## Current Turn (#${turnIndex}) — User Request`);
     descLines.push(prompt);
+    if (stagedInputs.length) {
+      descLines.push('');
+      descLines.push(`The user attached ${stagedInputs.length} file(s) to this message (e.g. pasted screenshots or documents). Treat them as direct input to this request — open each one (images can be viewed with your file-reading tool). Their absolute paths are listed in the attached-files section of this brief.`);
+    }
 
     const turnId = uuidv4();
     const taskContext: Record<string, any> = {
@@ -1040,8 +1062,9 @@ export class Workspaces {
       context: taskContext,
       tags: ['workspace-session', `ws:${ws.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 32)}`],
     }, {
-      inputs: input.inputs,
+      inputs: stagedInputs.length ? stagedInputs : undefined,
     });
+    const attachedNames = Array.isArray(task.context?.inputFiles) ? (task.context!.inputFiles as string[]) : [];
 
     const now = new Date().toISOString();
     const turn: SessionTurn = {
@@ -1054,6 +1077,7 @@ export class Workspaces {
       thinking: chosenThinking,
       pstackSkills,
       pstackReasons,
+      ...(attachedNames.length ? { inputs: attachedNames } : {}),
       createdAt: now,
     };
 
