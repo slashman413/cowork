@@ -912,6 +912,8 @@ export interface SessionTurn {
   response?: string;
   artifacts?: string[];
   outputs?: string[];
+  /** Files the person attached to this turn (stored names under inputs/<taskId>/). */
+  inputs?: string[];
   createdAt: string;
   completedAt?: string;
 }
