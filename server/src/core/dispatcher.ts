@@ -1713,11 +1713,14 @@ export class Dispatcher {
   private conventionsCache: string | null = null;
   private claudeProfile = new ClaudeProfile();
   private conventions(): string {
-    if (this.conventionsCache !== null) return this.conventionsCache;
-    const file = join(this.config.paths.artifacts, '..', 'CONVENTIONS.md');
-    try { this.conventionsCache = readFileSync(file, 'utf-8').trim(); }
-    catch { this.conventionsCache = ''; }
-    return this.conventionsCache;
+    if (this.conventionsCache === null) {
+      const file = join(this.config.paths.artifacts, '..', 'CONVENTIONS.md');
+      try { this.conventionsCache = readFileSync(file, 'utf-8').trim(); }
+      catch { this.conventionsCache = ''; }
+    }
+    // §6 names the local agents of *this* server, read from the live config on
+    // every prompt, so the rule never points at an agent this host doesn't have.
+    return renderConventions(this.conventionsCache, this.config.orchestration.agents);
   }
 
   private buildPrompt(task: Task, plan: { persona: string; division?: string; isRoster: boolean; exec?: string; agentId?: string }): string {
@@ -3310,4 +3313,18 @@ export async function classifyCliFailure(
     }
   }
   return { failReason, rateLimited, agyDiag };
+}
+
+/** Fill the `{{LOCAL_AGENTS}}` placeholder in CONVENTIONS.md with the enabled
+ *  `local-*` agents in the live config (script agents excluded, since they
+ *  can't take free-form tasks). The `local-` prefix names the machine. */
+export function renderConventions(
+  text: string,
+  agents: Record<string, { exec?: string; disabled?: boolean }> | undefined,
+): string {
+  if (!text.includes('{{LOCAL_AGENTS}}')) return text;
+  const ids = Object.entries(agents || {})
+    .filter(([id, a]) => id.startsWith('local-') && !a?.disabled && a?.exec !== 'script')
+    .map(([id]) => '`' + id + '`');
+  return text.split('{{LOCAL_AGENTS}}').join(ids.length ? ids.join(', ') : '(none configured)');
 }

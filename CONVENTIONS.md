@@ -117,23 +117,26 @@ lines. At T-5 min of your timebox, write `progress.md` and return partial result
   status) and let the CEO decide. (Added 2026-10-05 after the daily repository review
   archived 66 repos without approval.)
 
-## 6. Credential tasks MUST use a local agent (Inc 6 rule)
+## 6. Credential / local-filesystem tasks MUST run on a local agent (Inc 6 rule)
 
-Any task that needs access to the **local filesystem** — especially credentials under
-`~/.priv/` (Cloudflare, Gumroad, Twitter/X, YouTube, Git tokens, Mautic, NAS) or
-any `/home/wayne/` path — must run on a **local agent** (`local-hermes-qwen3.8-27b`).
+Any task that needs the **local filesystem of this host** (credentials under
+`~/.priv/`, files under `$HOME`, installing tools, `systemd --user` units, local
+services) must run on a **`local-*` agent**. The prefix names the machine:
+every `local-*` agent runs on this host, including `local-codex-*`, which the
+local codex client claims. **Any** enabled `local-*` agent qualifies. No single
+agent is required.
 
-- **Remote agents on other machines (e.g. `remote-ai-code-gen-cc-opus-4-8`) cannot
-  access `/home/wayne/`.** A credential task routed to one will fail or vanish.
-  If you are a remote agent and the task requires `~/.priv/` or local files, do NOT
-  fake it — report the routing error and stop (see rule 4).
-- The `local-`/`remote-` prefix names the machine: `local-*` agents (including
-  `local-codex-*`) run on this host, `remote-*` agents run on another machine.
-  Still pin credential tasks to the local agent above.
-- When dispatching, pin the agent: `context: {"agent": "local-hermes-qwen3.8-27b"}`. Set the thinking level
-  separately with `context.thinking` (`low|medium|high|xhigh|max`, default `medium`); name a persona with `context.persona`.
-  Old ids (`local-ha-qwen3-8-27b`, …) still resolve, but use the canonical one.
-- Full rule + incident history: `/home/wayne/.hermes/cowork-routing-rules.md`.
+- Local agents configured on this server: {{LOCAL_AGENTS}}
+- **If your agent id starts with `local-`, you are on the right machine.** Do not
+  refuse, block, or ask for re-routing on §6 grounds. Do the work.
+- `remote-*` agents run on another machine and cannot see this host's `$HOME`.
+  If you are one and the task needs local files or credentials, do NOT fake it.
+  Report the routing error and stop (see rule 4).
+- When dispatching a credential task, pin one of the local agents listed above:
+  `context: {"agent": "<local-agent-id>"}`. Set the thinking level separately
+  with `context.thinking` (`low|medium|high|xhigh|max`, default `medium`). Name
+  a persona with `context.persona`. Never pin an agent id that is not in the
+  list above.
 
 ## 7. Create tasks ONLY on the local server (strict)
 
