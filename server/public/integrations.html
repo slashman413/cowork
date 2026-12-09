@@ -6,7 +6,7 @@
     GET    /api/integrations                         registry + paths + local agents + advise chain + active jobs
     POST   /api/integrations   {repo,install?,force?,advise?}  fetch → detect → audit (→ built-in install) (→ ask the advisor)
     POST   /api/integrations/:id/advise     {notes?}         AI install advice: a task on the advise chain
-                                                             (local-agy-gemini-3.8-flash → local-dsh-qwen3-8-27b, thinking high)
+                                                             (integrations.adviseChain, else every runnable local agent; thinking high)
     POST   /api/integrations/:id/install-job {force?,usePlan?}  built-in install + the AI plan's steps, as a job
     POST   /api/integrations/:id/uninstall-job               undo the plan steps + built-in removal, as a job
     POST   /api/integrations/:id/remove-job                  uninstall (if installed), then purge the clone

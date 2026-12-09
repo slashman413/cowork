@@ -203,8 +203,9 @@ export function defaultClientSkillDirs(): string[] {
  *  clone lives under the operator's home, remote agents can't reach it). */
 export function defaultWrapAgent(configured: string | undefined, localAgents: string[]): string | undefined {
   if (configured && localAgents.includes(configured)) return configured;
-  const preferred = ['local-cc-sonnet-5-5', 'local-cc-opus-5-5', 'local-agy-claude-sonnet-5-5', 'local-hermes-qwen3.8-27b'];
-  return preferred.find(b => localAgents.includes(b)) || localAgents[0];
+  // No per-host ids: prefer a Claude Code agent (sonnet-class first), else the
+  // first local agent (callers pass them best-first, see runnableLocalAgents).
+  return localAgents.find(b => /-cc-.*sonnet/.test(b)) || localAgents.find(b => /-cc-/.test(b)) || localAgents[0];
 }
 
 /** What `npm run audit-skills` scans with no arguments. */

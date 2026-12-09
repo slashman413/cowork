@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import type { VideoStudioConfig } from '../types.js';
+import type { AgentOffer } from './agent-availability.js';
 
 /**
  * Video Studio — the server side of /video-studio.html.
@@ -24,8 +25,10 @@ export const VIDEO_STUDIO_TAG = 'video-studio';
 export const DEFAULT_VIDEO_STUDIO: Required<VideoStudioConfig> = {
   libDir: '~/lemo-opuscar',
   myStylesDir: '~/lemo-my-styles',
-  defaultAgent: 'local-cc-sonnet-5-5',
-  agents: ['local-cc-sonnet-5-5', 'local-cc-opus-5-5'],
+  // No built-in agent ids (they differ per host): unset = the server offers every
+  // runnable local agent (core/agent-availability.ts offeredAgents).
+  defaultAgent: '',
+  agents: [],
   renderSlots: 1,
 };
 
@@ -88,7 +91,12 @@ export class VideoStudio {
   private cache: { key: string; styles: StudioStyle[] } | null = null;
   readonly cfg: Required<VideoStudioConfig>;
 
-  constructor(cfg?: VideoStudioConfig) { this.cfg = resolveStudioConfig(cfg); }
+  constructor(cfg?: VideoStudioConfig, private readonly offer?: AgentOffer) { this.cfg = resolveStudioConfig(cfg); }
+
+  /** Agents the brief form offers right now, and the pre-selected one. */
+  agentChoice(): { agents: string[]; defaultAgent: string } {
+    return this.offer ? this.offer() : { agents: this.cfg.agents, defaultAgent: this.cfg.defaultAgent };
+  }
 
   private get catalogFile() { return path.join(this.cfg.libDir, 'styleboard', 'catalog.json'); }
 
@@ -169,7 +177,9 @@ export class VideoStudio {
     const seconds = LENGTHS.includes(Number(b.seconds)) ? Number(b.seconds) : 45;
     const aspect = (Object.keys(ASPECTS) as FilmBrief['aspect'][]).includes(b.aspect) ? b.aspect : '16:9';
     const voice = ['none', 'en', 'zh'].includes(b.voice) ? b.voice : 'none';
-    const agent = this.cfg.agents.includes(b.agent) ? b.agent : this.cfg.defaultAgent;
+    const choice = this.agentChoice();
+    const agent = choice.agents.includes(b.agent) ? b.agent : choice.defaultAgent;
+    if (!agent) throw new Error('no agent available — no runnable local agent on this host');
     return {
       slug, topic, seconds, aspect, voice, agent,
       voiceHint: str(b.voiceHint).trim().slice(0, 200) || undefined,

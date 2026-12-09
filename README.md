@@ -688,12 +688,40 @@ can reference. The **Agents** view lists every registered agent — its platform
 | `remote-ai-code-gen-cc-*` | remote | Claude Code on the ai-code-gen machine |
 | `remote-<host>-cc-sonnet-5-5` | remote | Claude Code on another machine |
 
-This table is an example. Read the live set with `GET /api/agents`.
+This table is an example from one host. Read the live set with `GET /api/agents`.
+
+### Deploying on a new host — no hard-coded agents
+
+Which agents exist differs per machine, so **nothing in the server or the
+`config.json` template names a host-specific agent**. Every place that needs an
+agent resolves it against what THIS host can run (`server/src/core/agent-availability.ts`):
+
+- **First boot auto-detect.** When no registered local agent can run here (fresh
+  install, or a config copied from a machine with other CLIs), the server registers
+  one agent per model CLI on `PATH` — `claude` → `local-cc-default` (account default),
+  `local-cc-opus`, `local-cc-sonnet` (claude's version-free aliases); `codex` →
+  `local-codex-default`; `agy` → `local-agy-default`; `hermes` → `local-hermes-default`;
+  `ollama` → `local-ollama-<model>` per pulled chat model — and fills the empty
+  `defaultChain` / `orchestrator` / `generalist` chains with them. Chains you filled
+  are left alone. Turn it off with `orchestration.autoDetectAgents: false`.
+- **Unrunnable rungs are skipped.** A chain rung that is not registered, or a local
+  agent whose CLI is not installed, is skipped (logged once) instead of parking the
+  task or failing every attempt with `ENOENT`. If nothing in a general chain can
+  run, the dispatcher uses every runnable local agent. A task pinned to an
+  uninstalled local agent runs on its chain instead.
+- **Defaults pick from what is installed.** Router/classifier, LLM verifier, brief
+  sharpener, spec judges, install advisor and the Video Studio / Shotcraft / Audio
+  Overview agent pickers use their configured agents when they can run here, else
+  the runnable local agents (claude, codex, agy, hermes, dsh, ollama order).
+- **Per-host tuning stays in `~/.cowork/config.json`**: `tiers`, `verifier.spec.judges`,
+  `sharpener.agent`, `integrations.adviseChain`, `classifier.exec/model`. The boot log
+  warns about any configured local agent whose CLI is missing.
 
 
 Agent ids carry the **model version** (`local-cc-opus-5-5`, not `local-cc-opus`) so the
 model an agent runs is readable from its id; only `-default` agents, which follow the
-account default, are unversioned.
+account default, and auto-detected agents on a model alias (`local-cc-opus` = claude's
+`opus` alias, always the latest Opus) are unversioned.
 
 **Naming convention — the prefix names the machine, `location` names the runner.**
 The `local-`/`remote-` id prefix says **which machine the agent executes on**:

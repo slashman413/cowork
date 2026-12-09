@@ -28,6 +28,7 @@
 import { spawn } from 'node:child_process';
 import type { AgentConfig, Config, RoleConfig, Task } from '../types.js';
 import { buildLesson, appendLesson } from './lessons.js';
+import { agentRunnableHere, runnableLocalAgents } from './agent-availability.js';
 import { METHOD_PLAYBOOKS, isKnownPlaybook } from './methods.js';
 
 export const SHARPEN_CORE_PARAGRAPH =
@@ -68,7 +69,7 @@ export function isGateOrReviewOrVerifierOrEvalTask(task: Task): boolean {
   if (ctx.verifier || fromAgent === 'verifier' || fromAgent === 'spec-verifier') return true;
 
   // Eval task
-  if (ctx.agent === 'local-script-eval-harness') return true;
+  if (ctx.agent === 'local-script-eval-harness') return true;   // the repo's own eval agent (config.json template)
   if (ctx.workflowId === 'eval-prompt-change') return true;
   if (fromAgent === 'eval-harness') return true;
   if (typeof ctx.stepKey === 'string' && ctx.stepKey.toLowerCase().startsWith('eval')) return true;
@@ -183,34 +184,14 @@ export function selectSharpenerAgent(cfg: Config): { agentId: string; agent: Age
   const orch = cfg.orchestration || {};
   const agents = orch.agents || {};
 
-  // Configured override
-  const configured = orch.sharpener?.agent;
-  if (configured && agents[configured] && !agents[configured].disabled && agents[configured].location === 'local') {
-    return { agentId: configured, agent: agents[configured] };
+  // Configured override, then the mechanical tier, then any runnable local agent
+  // (best-first). Every candidate must be able to run on THIS host.
+  const candidates = [orch.sharpener?.agent || '', ...(orch.tiers?.mechanical || [])];
+  for (const id of candidates) {
+    if (id && agents[id]?.exec !== 'script' && agentRunnableHere(cfg, id)) return { agentId: id, agent: agents[id] };
   }
-
-  // Mechanical tier from config (e.g. local-dsh-qwen3-8-27b, local-agy-gemini-3.8-flash)
-  const mechanical = orch.tiers?.mechanical || [];
-  for (const id of mechanical) {
-    const b = agents[id];
-    if (b && !b.disabled && b.location === 'local' && b.exec) {
-      return { agentId: id, agent: b };
-    }
-  }
-
-  // Fallback to local-agy-gemini-3.8-flash or any enabled local agent
-  const fallback = 'local-agy-gemini-3.8-flash';
-  if (agents[fallback] && !agents[fallback].disabled && agents[fallback].location === 'local') {
-    return { agentId: fallback, agent: agents[fallback] };
-  }
-
-  for (const [id, b] of Object.entries(agents)) {
-    if (!b.disabled && b.location === 'local' && b.exec) {
-      return { agentId: id, agent: b };
-    }
-  }
-
-  return null;
+  const [any] = runnableLocalAgents(cfg);
+  return any ? { agentId: any, agent: agents[any] } : null;
 }
 
 /** Construct command argv for one-shot execution of the sharpener agent. */

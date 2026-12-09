@@ -61,8 +61,8 @@ export interface RoleConfig {
 
 /**
  * An "agent" is a concrete execution identity — a specific model on a specific
- * platform at a specific location. Aliased (e.g. `local-ha-qwen35b`,
- * `remote-aicodegen-cc-fable`) so the orchestrator can target one directly via
+ * platform at a specific location. Aliased (e.g. `local-cc-opus`,
+ * `remote-<host>-cc-default`) so the orchestrator can target one directly via
  * a task's `context.agent`. LOCAL agents are spawned by the dispatcher; REMOTE
  * agents are left in the inbox for that remote MCP client to claim itself.
  */
@@ -114,6 +114,8 @@ export interface AgentConfig {
    *  Unset = automatic: small models (≤70B params, e.g. qwen3.8-27b) get a
    *  router-picked persona, larger ones run the bare brief. 'always' / 'never' override. */
   personaRouting?: 'always' | 'never';
+  /** True when seeded by the server from a CLI found on PATH (core/agent-availability.ts). */
+  autoDetected?: boolean;
 }
 
 /** Environment capability manifest for an agent (WF-3 §B-I). All fields are
@@ -299,7 +301,9 @@ export interface ClassifierConfig {
   /** When true, the dispatcher uses an LLM to assign a role to any pending
    *  task that has no role/tag/skill match, so free-text tasks never stall. */
   enabled: boolean;
-  exec: 'claude' | 'hermes' | 'agy' | 'codex' | 'dsh' | 'ollama';
+  /** CLI the router runs on. Unset (or its CLI not installed here) = the first
+   *  runnable local agent of the orchestrator / default chain. */
+  exec?: 'claude' | 'hermes' | 'agy' | 'codex' | 'dsh' | 'ollama';
   model: string;
   /** Role used when the LLM's answer doesn't match a configured role. */
   fallbackRole: string;
@@ -352,6 +356,10 @@ export interface OrchestrationConfig {
    *  AGENT_ID_ALIASES (config.ts). Lets a renamed agent keep resolving for tasks
    *  and clients that still use the old id. */
   agentAliases?: Record<string, string>;
+  /** Fresh-host bootstrap (core/agent-availability.ts seedDetectedAgents): when no
+   *  runnable local agent is registered, register one per model CLI on PATH and
+   *  fill the empty chains with them. Default true; false = never auto-register. */
+  autoDetectAgents?: boolean;
   /** Special (non-roster) executor agents: orchestrator (router/decomposer),
    *  video (LTX pipeline), generalist (fallback). Each has its own agent chain. */
   roleChains: Record<string, RoleChainConfig>;
@@ -642,8 +650,8 @@ export interface IntegrationsConfig {
   defaults?: string[];
   /** Run first-run provisioning at boot (default true). */
   provisionDefaults?: boolean;
-  /** Install-advisor agents in fallback order (local agents only). Default
-   *  local-agy-gemini-3.8-flash → local-dsh-qwen3-8-27b. */
+  /** Install-advisor agents in fallback order (local agents only). Unset = every
+   *  runnable local agent on this host (core/agent-availability.ts). */
   adviseChain?: string[];
   /** Thinking level for the advisor run (default high). */
   adviseThinking?: string;
@@ -652,9 +660,9 @@ export interface IntegrationsConfig {
 export interface ShotcraftConfig {
   /** video-shotcraft skill clone (default ~/.agents/skills/video-shotcraft). */
   skillDir?: string;
-  /** Agent pre-selected on the form (default local-cc-opus-5-5). */
+  /** Agent pre-selected on the form (default: first offered agent). */
   defaultAgent?: string;
-  /** Agents offered on the form; anything else posted falls back to defaultAgent. */
+  /** Agents offered on the form (filtered to agents usable on this host; unset/none usable = every runnable local agent). Anything else posted falls back to defaultAgent. */
   agents?: string[];
 }
 
@@ -663,9 +671,9 @@ export interface VideoStudioConfig {
   libDir?: string;
   /** The user's own styles (default ~/lemo-my-styles). */
   myStylesDir?: string;
-  /** Agent pre-selected on the brief form (default local-cc-sonnet-5-5). */
+  /** Agent pre-selected on the brief form (default: first offered agent). */
   defaultAgent?: string;
-  /** Agents offered on the form; anything else posted falls back to defaultAgent. */
+  /** Agents offered on the form (filtered to agents usable on this host; unset/none usable = every runnable local agent). Anything else posted falls back to defaultAgent. */
   agents?: string[];
   /** RENDER_SLOTS the brief tells the agent to export (machine-wide full renders). */
   renderSlots?: number;

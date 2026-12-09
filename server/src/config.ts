@@ -6,6 +6,7 @@ import os from 'os';
 import { fileURLToPath } from 'url';
 import type { Config } from './types.js';
 import { DEFAULT_INTEGRATIONS_ROOT } from './core/integrations.js';
+import { seedDetectedAgents, unrunnableLocalAgents } from './core/agent-availability.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -78,10 +79,11 @@ const defaultConfig: Config = {
     defaultThinking: 'medium',
     roles: {},
     agents: {},
+    // No exec/model: the router runs on the first runnable local agent of the
+    // orchestrator / default chain (Dispatcher.routerModel), whatever this host has.
     classifier: {
       enabled: false,
-      exec: 'hermes',
-      model: 'qwen3.8-27b',
+      model: '',
       fallbackRole: 'generalist',
       timeoutMs: 300000
     },
@@ -91,10 +93,10 @@ const defaultConfig: Config = {
       enabled: false,
       maxAttempts: 3
     },
+    // No agent: selectSharpenerAgent picks the mechanical tier, else any runnable local agent.
     sharpener: {
       enabled: true,
-      mode: 'shadow',
-      agent: 'local-agy-gemini-3.8-flash'
+      mode: 'shadow'
     }
   }
 };
@@ -115,23 +117,18 @@ export const PS_DEFAULTS = {
       'opening-a-pr': 'shadow', 'babysit': 'shadow'
     } as Record<string, 'shadow' | 'on'>
   },
-  tiers: {
-    mechanical: ['local-dsh-qwen3-8-27b', 'local-agy-gemini-3.8-flash', 'local-agy-gemini-3.8-flash'],
-    standard: ['local-agy-gemini-4-argon', 'local-agy-claude-opus-5-5'],
-    judgment: ['local-cc-opus-5-5', 'remote-ai-code-gen-cc-opus-5-5']
-  } as Record<string, string[]>,
+  // Tiers and judges name agents, and which agents exist is per host — so no
+  // built-in ids. Empty tiers = every tier-tagged task uses the default chain;
+  // empty judges = the spec verifier picks any registered local agent of
+  // another model family (Dispatcher.specJudgeFallbackPool).
+  tiers: {} as Record<string, string[]>,
   spec: {
     enabled: true,
     mode: 'shadow' as const,
     maxFalseRejectRate: 0.1,
     minDecisiveVerdicts: 30,
     timeoutMs: 300000,
-    judges: {
-      claude: ['local-agy-gemini-4-argon', 'local-agy-gemini-3.8-flash'],
-      gemini: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
-      qwen: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
-      default: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5']
-    }
+    judges: {} as Record<string, string[]>
   },
   panel: { enabled: true, size: 2, judgmentTier: false },
   prAutomation: {
@@ -154,7 +151,7 @@ export function applyPsDefaults(orch: Config['orchestration']): string[] {
   const filled: string[] = [];
   if (!orch.methods) { orch.methods = structuredClone(PS_DEFAULTS.methods); filled.push('methods'); }
   else orch.methods = { ...PS_DEFAULTS.methods, ...orch.methods, cards: { ...PS_DEFAULTS.methods.cards, ...(orch.methods.cards || {}) } };
-  if (!orch.tiers || !Object.keys(orch.tiers).length) { orch.tiers = structuredClone(PS_DEFAULTS.tiers); filled.push('tiers'); }
+  if (!orch.tiers) { orch.tiers = structuredClone(PS_DEFAULTS.tiers); filled.push('tiers'); }
   orch.verifier = orch.verifier || { enabled: true };
   if (!orch.verifier.spec) { orch.verifier.spec = structuredClone(PS_DEFAULTS.spec); filled.push('verifier.spec'); }
   if (!orch.verifier.panel) { orch.verifier.panel = { ...PS_DEFAULTS.panel }; filled.push('verifier.panel'); }
@@ -254,11 +251,7 @@ export function loadConfig(): Config {
         ...defaultConfig.orchestration.autoAnswer!,
         ...(loadedConfig.orchestration?.autoAnswer || {})
       },
-      sharpener: loadedConfig.orchestration?.sharpener || {
-        enabled: true,
-        mode: 'shadow',
-        agent: 'local-agy-gemini-3.8-flash'
-      }
+      sharpener: loadedConfig.orchestration?.sharpener || { ...defaultConfig.orchestration.sharpener! }
     }
   };
 
@@ -277,6 +270,18 @@ export function loadConfig(): Config {
   // keys and every chain — and write the result back once so the on-disk config
   // converges on the canonical ids. Idempotent: a clean config changes nothing.
   if (migrateAgentAliases(config).length) persistRegistries(config);
+
+  // Fresh host (or a config copied from a host with other CLIs): no registered
+  // local agent can run here → register one per model CLI on PATH and fill the
+  // empty chains, so the server dispatches out of the box. Then name any local
+  // agent whose CLI is missing; the dispatcher skips those rungs.
+  const seeded = seedDetectedAgents(config);
+  if (seeded.length) {
+    console.log(`[agents] no runnable local agent was registered; auto-detected and registered: ${seeded.join(', ')} (set orchestration.autoDetectAgents=false to disable)`);
+    persistRegistries(config);
+  }
+  const missing = unrunnableLocalAgents(config);
+  if (missing.length) console.warn(`[agents] CLI not found on PATH for local agent(s) ${missing.join(', ')}: they are skipped in every chain until it is installed (or disable/remove them).`);
 
   // COWORK_API_KEY env var overrides config (keeps the secret out of git)
   if (process.env.COWORK_API_KEY) {

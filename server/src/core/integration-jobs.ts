@@ -19,7 +19,8 @@ import type { Task } from '../types.js';
  *                 streamed log the page polls (GET /api/integrations/jobs/:id).
  */
 
-export const DEFAULT_ADVISE_CHAIN = ['local-agy-gemini-3.8-flash', 'local-dsh-qwen3-8-27b'];
+/** No built-in advisor ids: unset `integrations.adviseChain` = every runnable local agent (see index.ts). */
+export const DEFAULT_ADVISE_CHAIN: string[] = [];
 export const DEFAULT_ADVISE_THINKING = 'high';
 const PENDING_STALL_MS = 10 * 60_000;
 const RUNNING_STALL_MS = 30 * 60_000;
@@ -74,7 +75,7 @@ export class IntegrationJobs {
     const chain = this.adviseChain();
     const now = new Date().toISOString();
     if (!chain.length) {
-      return this.int.patch(id, x => { x.advice = { status: 'failed', chain: [], attempt: 0, requestedAt: now, updatedAt: now, history: [], error: `no advisor agent available — configure integrations.adviseChain (default ${DEFAULT_ADVISE_CHAIN.join(' → ')}) with local agents` }; });
+      return this.int.patch(id, x => { x.advice = { status: 'failed', chain: [], attempt: 0, requestedAt: now, updatedAt: now, history: [], error: 'no advisor agent available — no runnable local agent on this host (install a model CLI, or set integrations.adviseChain to local agents)' }; });
     }
     const advice: AdviceState = { status: 'pending', chain, attempt: 0, requestedAt: now, updatedAt: now, history: [], thinking: this.opts.thinking?.() || DEFAULT_ADVISE_THINKING };
     this.dispatch(e, advice, opts.notes);

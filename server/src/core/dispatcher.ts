@@ -12,6 +12,7 @@ import { isFailedTask } from './store.js';
 import type { Goals } from './goals.js';
 import { FIGURE_IT_OUT_RULES, hashArm, runUnblockCheck } from './goals.js';
 import { buildAchieverPrompt } from './achiever-prompt.js';
+import { agentBinaryPresent, agentRunnableHere, execAvailable, runnableLocalAgents, GENERAL_ROLES } from './agent-availability.js';
 import { verifyOutput, isRateLimitFailure, isCliRateLimitSignal, buildVerifierPrompt, shouldLlmVerify, parseLlmVerdict, parseSpecVerdict, selectSpecJudges, explainSpecJudgeSkips, DEFAULT_SPEC_JUDGES, extractEvidenceBlock, detectInputRequest, detectBackgroundWait, unaccountedFailedDeps, parseStatusFooter, type StatusFooter, type VerifyVerdict, type VerifierArtifact, type SpecVerdictRecord, type InputOptions, type InputRequest, type BackgroundOptions, type BackgroundWait } from './result-verifier.js';
 import { buildLesson, appendLesson, type LessonPanel } from './lessons.js';
 import { buildPanelReviewerPrompt, buildLeadJudgmentPrompt, parseLeadJudgment } from './review-panel.js';
@@ -231,7 +232,8 @@ export class Dispatcher {
     // time). Running one tick immediately releases any already-due scheduled tasks
     // straight away. Deferred to the next microtask so `start()` finishes first.
     queueMicrotask(() => this.tick());
-    const clsMsg = orch.classifier?.enabled ? `classifier ${orch.classifier.model}` : 'classifier off';
+    const router = this.routerModel();
+    const clsMsg = orch.classifier?.enabled ? `classifier ${router.exec ? `${router.exec}${router.model ? `/${router.model}` : ''}` : 'none runnable (keyword routing)'}` : 'classifier off';
     console.log(`Dispatcher: started (agents: ${roleNames.join(', ')}; max ${orch.maxConcurrent} concurrent; ${clsMsg}; staleClaim ${orch.staleClaimMs ?? 0}ms)`);
   }
 
@@ -288,12 +290,32 @@ export class Dispatcher {
       if (tier) raw = mergeTierChain(this.tierList(tier, ctx), raw);
     }
     // Canonicalise every rung (AGENT_ID_ALIASES) and strip disabled agents so the dispatcher never schedules them.
+    // Also strip rungs that cannot run on THIS host: an id that is not registered
+    // (a chain copied from another machine) used to park the task forever, and a
+    // local agent whose CLI is not installed failed every attempt with ENOENT.
     const out: string[] = [];
     for (const rawId of raw) {
       const id = canonicalAgentId(this.config, rawId);
-      if (!agents[id]?.disabled && !out.includes(id)) out.push(id);
+      if (out.includes(id) || agents[id]?.disabled) continue;
+      if (!agents[id] || !agentBinaryPresent(agents[id])) { this.noteUnusableRung(id, agents[id] ? 'CLI not installed on this host' : 'not registered'); continue; }
+      out.push(id);
+    }
+    // Nothing configured can run here (fresh host, or every rung names another
+    // machine's agents): fall back to every runnable local agent rather than skip
+    // the task forever. Special roles other than the general ones keep their own
+    // (empty) chain — `video` must not turn into "any LLM".
+    if (!out.length && (!this.isSpecial(persona) || (GENERAL_ROLES as readonly string[]).includes(persona))) {
+      return runnableLocalAgents(this.config);
     }
     return out;
+  }
+
+  /** Log an unusable chain rung once per id per process (not every tick). */
+  private unusableNoted = new Set<string>();
+  private noteUnusableRung(id: string, why: string): void {
+    if (this.unusableNoted.has(id)) return;
+    this.unusableNoted.add(id);
+    console.warn(`Dispatcher: skipping chain rung ${id} (${why})`);
   }
 
   /** Agents of a tier. `review` = a different family than context.reviewOf
@@ -429,7 +451,7 @@ export class Dispatcher {
    * preferred rung is a LOCAL agent that is SATURATED (at its maxConcurrent) do we
    * scan the rest of the chain and hand the overflow to the local rung with the most
    * spare capacity. That is what stops one reliable workhorse agent (e.g.
-   * `local-ha-qwen3-8-27b`) from absorbing every concurrent task while its
+   * shared local model server) from absorbing every concurrent task while its
    * peers sit idle.
    *
    * Remote rungs and unrunnable/missing agents are left to the caller's existing
@@ -769,7 +791,10 @@ export class Dispatcher {
     //     A disabled agent pin is treated as absent so the task falls through.
     // Canonicalised so a task pinned to a retired agent id before a rename still runs on it.
     const ctxAgent = typeof task.context?.agent === 'string' ? canonicalAgentId(this.config, task.context.agent) : undefined;
-    if (ctxAgent && agents[ctxAgent] && !agents[ctxAgent].disabled && !task.context?.agentAuto) {
+    // A pin to a local agent whose CLI is not installed on this host (a task written
+    // for another machine) is treated like a disabled one: run it on the chain instead
+    // of failing every retry with ENOENT.
+    if (ctxAgent && agents[ctxAgent] && !agents[ctxAgent].disabled && agentBinaryPresent(agents[ctxAgent]) && !task.context?.agentAuto) {
       // A small-model pin with no persona yet: route first so the router picks a
       // persona (the pin stays); the next tick runs it on the pinned agent.
       if (!personaName && wantsPersonaRouting(agents[ctxAgent])) return { action: 'route' };
@@ -824,7 +849,7 @@ export class Dispatcher {
       const b = agents[id];
       return `  - ${id} [${b.location}]: ${b.description}`;
     });
-    return `Optionally target a specific AGENT (a model on a specific instance) by adding "agent":"<id>" to a subtask's context — e.g. {"role":"engineer","agent":"remote-aicodegen-cc-fable"}. LOCAL agents run here automatically; REMOTE agents are left in the inbox for that machine's client to claim. Available agents:\n${lines.join('\n')}`;
+    return `Optionally target a specific AGENT (a model on a specific instance) by adding "agent":"<id>" to a subtask's context — e.g. {"role":"engineer","agent":"${ids[0]}"}. LOCAL agents run here automatically; REMOTE agents are left in the inbox for that machine's client to claim. Available agents:\n${lines.join('\n')}`;
   }
 
   /**
@@ -884,15 +909,19 @@ export class Dispatcher {
   private routerModel(): { exec: string; model: string } {
     const orch = this.config.orchestration;
     const cls = orch.classifier;
-    if (cls?.exec) return { exec: cls.exec, model: cls.model || '' };
-    for (const id of [...(orch.roleChains.orchestrator?.agents || []), ...(orch.defaultChain || [])]) {
+    // A classifier exec whose CLI is not installed here (a config copied from
+    // another host) is ignored rather than failing every routing call.
+    if (cls?.exec && execAvailable(cls.exec)) return { exec: cls.exec, model: cls.model || '' };
+    const chain = [...(orch.roleChains.orchestrator?.agents || []), ...(orch.defaultChain || [])].map(id => canonicalAgentId(this.config, id));
+    for (const id of [...chain, ...runnableLocalAgents(this.config)]) {
       const b = orch.agents?.[id];
-      if (b?.location === 'local' && b.exec) return { exec: b.exec, model: b.model || '' };
+      if (b && b.exec !== 'script' && agentRunnableHere(this.config, id)) return { exec: b.exec!, model: b.model || '' };
     }
-    return { exec: 'hermes', model: '' };
+    return { exec: '', model: '' };   // nothing runnable: callers fall back (keyword routing / generalist)
   }
   private askRouter(prompt: string, timeoutMs: number): Promise<string> {
     const { exec, model } = this.routerModel();
+    if (!exec) return Promise.resolve('');
     const argv = this.buildArgv({ exec: exec as RoleConfig['exec'], model }, prompt);
     return new Promise((resolve) => {
       try {
@@ -1213,13 +1242,14 @@ export class Dispatcher {
     const agents = orch.agents || {};
     const runnable = (ids: string[]) => ids.map(id => canonicalAgentId(this.config, id)).filter(id => {
       const b = agents[id];
-      return b?.location === 'local' && b.exec && !b.disabled;
+      return b?.location === 'local' && b.exec && !b.disabled && agentBinaryPresent(b);
     }).map(id => ({ id, exec: agents[id].exec as string, model: agents[id].model || '' }));
     const pinned = runnable(chain || []);
     if (pinned.length) return pinned;
     const router = this.routerModel();
-    if (chain?.length) return [router];   // pinned to agents that cannot run here
-    return [...runnable(orch.defaultChain || []).filter(b => b.exec === 'claude').slice(0, 1), router];
+    const routerList = router.exec ? [router] : [];
+    if (chain?.length) return routerList;   // pinned to agents that cannot run here
+    return [...runnable(orch.defaultChain || []).filter(b => b.exec === 'claude').slice(0, 1), ...routerList];
   }
 
   /**
@@ -1641,7 +1671,7 @@ export class Dispatcher {
     const orch = this.config.orchestration;
     for (const id of chain || []) {
       const b = orch.agents?.[id];
-      if (b?.location === 'local' && b.exec && !b.disabled) return { exec: b.exec, model: b.model || '' };
+      if (b?.location === 'local' && b.exec && !b.disabled && agentBinaryPresent(b)) return { exec: b.exec, model: b.model || '' };
     }
     return this.routerModel();
   }
@@ -1974,7 +2004,9 @@ export class Dispatcher {
       case 'claude': {
         const lean = fullProfile || this.config.orchestration.claudeProfile === 'full' ? []
           : this.claudeProfile.args(taskText, this.config.orchestration.claudeMcp);
-        return ['claude', '-p', prompt, '--model', roleCfg.model,
+        // An empty model = the account default (`cc-default` agents): omit the flag
+        // instead of passing `--model ''`.
+        return ['claude', '-p', prompt, ...(roleCfg.model ? ['--model', roleCfg.model] : []),
           ...thinkingArgs('claude', this.thinkingFor(roleCfg.thinking)), '--dangerously-skip-permissions', ...lean];
       }
       case 'hermes':
@@ -2409,6 +2441,9 @@ export class Dispatcher {
     const pool = [
       ...(tiers.judgment || []), ...(tiers.standard || []), ...(tiers.mechanical || []),
       ...Object.values(judges).flatMap(v => (Array.isArray(v) ? v : [])),
+      // Last resort on a host whose tiers/judges are unset: any local agent here
+      // (the selector still requires a different model family than the executor).
+      ...runnableLocalAgents(this.config),
     ];
     return pool.filter((id, i) => id && pool.indexOf(id) === i);
   }
@@ -2494,7 +2529,10 @@ export class Dispatcher {
     if (!cfg?.llm?.enabled || !shouldLlmVerify(task, cfg.llm.priorities)) return { ok: true };
     try {
       const prompt = buildVerifierPrompt(task, text, { artifacts: this.collectArtifactsWithSizes(task) });
-      const argv = this.judgeArgv({ exec: (cfg.llm.exec || 'hermes') as RoleConfig['exec'], model: cfg.llm.model || '' }, prompt);
+      // The configured verifier CLI when it is installed here, else the router's agent.
+      const judge = cfg.llm.exec && execAvailable(cfg.llm.exec) ? { exec: cfg.llm.exec, model: cfg.llm.model || '' } : this.routerModel();
+      if (!judge.exec) return { ok: true };   // nothing runnable here: fail open, as on any verifier error
+      const argv = this.judgeArgv({ exec: judge.exec as RoleConfig['exec'], model: judge.model }, prompt);
       const scratch = mkdtempSync(join(tmpdir(), 'cowork-verifier-'));
       const reply = await new Promise<string>((resolve) => {
         const child = spawn(argv[0], argv.slice(1), { cwd: scratch, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });

@@ -608,19 +608,18 @@ export function parseSpecVerdict(
 }
 
 /**
- * Default cross-family judge chains by executor model family (CEO ruling 2026-10-20, P1-1):
- *   - claude (`local-cc-*`, `local-agy-claude-*`, `remote-*-cc-*`) → Gemini judge:
- *     `local-agy-gemini-4-argon`, fallback `local-agy-gemini-3.8-flash`
- *   - gemini or qwen3.8-27b (`local-agy-gemini-*`, `local-dsh-qwen3-8-27b`, `local-hermes-qwen3.8-27b`)
- *     → opus-class judge: `local-agy-claude-opus-5-5`, fallback `local-cc-opus-5-5`
- *   - anything else (gpt-oss, codex, deepseek, other) → opus-class judge (RULING).
+ * Built-in cross-family judge chains by executor model family (CEO ruling 2026-10-20, P1-1):
+ * Gemini judges Claude output; an opus-class Claude judges Gemini / qwen / anything else.
+ *
+ * Deliberately EMPTY: which agents exist is per host, so the chains live in
+ * `orchestration.verifier.spec.judges` of each server's config (e.g.
+ * `{"claude": ["local-agy-gemini-4-argon"], "default": ["local-cc-opus"]}`).
+ * With no configured chain the selector uses the caller's `fallbackPool` (the
+ * dispatcher passes the tiers, then every runnable local agent), keeping only
+ * agents of a different family than the executor.
  */
 export const DEFAULT_SPEC_JUDGES: Readonly<Record<string, readonly string[]>> = {
-  claude: ['local-agy-gemini-4-argon', 'local-agy-gemini-3.8-flash'],
-  gemini: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
-  qwen: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
-  'qwen3.8-27b': ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
-  default: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
+  claude: [], gemini: [], qwen: [], default: [],
 };
 
 /** True when a task is small enough (result < 2 KB and ≤ 2 criteria) to try the cheaper fallback judge first. */
@@ -668,8 +667,10 @@ function configuredJudgeChain(executorAgentId: string, opts: SelectSpecJudgeOpti
   const family = agentFamily(opts.agents?.[executorAgentId], executorAgentId);
   const cfg = opts.judges;
   if (family === 'claude') return cfg?.claude?.length ? cfg.claude : DEFAULT_SPEC_JUDGES.claude;
-  if (family === 'gemini') return cfg?.gemini?.length ? cfg.gemini : DEFAULT_SPEC_JUDGES.gemini;
-  if (family === 'qwen') return (cfg?.qwen?.length ? cfg.qwen : cfg?.['qwen3.8-27b']?.length ? cfg['qwen3.8-27b'] : undefined) ?? DEFAULT_SPEC_JUDGES.qwen;
+  // gemini / qwen with no chain of their own take the `default` (opus-class) chain:
+  // same ruling, and a host that set only `default` should not fall to nothing.
+  if (family === 'gemini') return cfg?.gemini?.length ? cfg.gemini : cfg?.default?.length ? cfg.default : DEFAULT_SPEC_JUDGES.gemini;
+  if (family === 'qwen') return (cfg?.qwen?.length ? cfg.qwen : cfg?.['qwen3.8-27b']?.length ? cfg['qwen3.8-27b'] : cfg?.default?.length ? cfg.default : undefined) ?? DEFAULT_SPEC_JUDGES.qwen;
   return (cfg?.[family]?.length ? cfg[family]! : cfg?.default?.length ? cfg.default : undefined) ?? DEFAULT_SPEC_JUDGES.default;
 }
 

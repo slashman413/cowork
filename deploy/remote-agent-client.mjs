@@ -12,21 +12,21 @@
 // Override the auto default with any of (first that is set wins):
 //
 //   Preset — one flag, standard model set for a platform:
-//     PRESET=claude  HOST=aicodegen          # → deploy/presets/claude.json:
-//       remote-aicodegen-cc-opus (claude-opus-4-8), -cc-sonnet (claude-sonnet-5),
-//       -cc-fable (claude-fable-5), -cc-default (account default)
-//     PRESET=hermes  HOST=box2               # → qwen35b
+//     PRESET=claude  HOST=mybox              # → deploy/presets/claude.json:
+//       remote-mybox-cc-opus / -cc-sonnet / -cc-fable (claude's version-free
+//       aliases: always the latest model of that family), -cc-default (account default)
+//     PRESET=hermes  HOST=box2               # → remote-box2-hermes-default (hermes' configured model)
 //     (AGENTS_FILE=/path/to/list.json also works; {HOST} is substituted.)
 //
 //   Multiple explicit — one client, several models:
-//     AGENTS='[{"id":"remote-aicodegen-cc-opus","model":"claude-opus-4-8"},
-//              {"id":"remote-aicodegen-cc-sonnet","model":"claude-sonnet-5"},
-//              {"id":"remote-aicodegen-cc-fable","model":"claude-fable-5"}]'
+//     AGENTS='[{"id":"remote-mybox-cc-opus","model":"claude-opus-4-8"},
+//              {"id":"remote-mybox-cc-sonnet","model":"claude-sonnet-5"},
+//              {"id":"remote-mybox-cc-fable","model":"claude-fable-5"}]'
 //     EXEC=claude            # default exec for agents that don't set their own
-//     HOST=aicodegen         # default host label
+//     HOST=mybox             # default host label
 //
 //   Single (simplest):
-//     AGENT_ID=remote-aicodegen-cc-fable  EXEC=claude  MODEL=claude-fable-5
+//     AGENT_ID=remote-mybox-cc-fable  EXEC=claude  MODEL=claude-fable-5
 //
 //   COWORK_URL       cowork server base, e.g. https://<cowork-host>:6868   (required)
 //   COWORK_API_KEY   bearer token if the server sets server.apiKey       (optional)
