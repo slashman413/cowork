@@ -196,7 +196,9 @@ One self-hosted **Cowork hub** (MCP server + dark web dashboard + task inbox, pl
 JSON on disk — no database) sits between all your agent clients and the machines that
 run the work. Every task is routed in two stages (division → persona) and then executes
 top-to-bottom along an **agent fallback chain**: local executors on the hub machine,
-or remote machines that claim tasks through the `remote-agent-client`:
+or remote machines that claim tasks through the `remote-agent-client`.
+
+> **Deep Dive:** [Solving MCP Tool Timeouts with Async Task Queues & Agent Fallback Chains](docs/walkthrough-mcp-timeout-fallback-chains.md) — a code-level walkthrough of how Cowork avoids MCP timeout limits and routes around rate-limited or offline agents.
 
 ```mermaid
 flowchart LR
@@ -679,7 +681,7 @@ can reference. The **Agents** view lists every registered agent — its platform
 |-------|----------|------|
 | `local-hermes-qwen3.8-27b` | local | Hermes on that model |
 | `local-dsh-qwen3-8-27b` | local | DeepSeek Harness (`dsh`) on that model |
-| `local-cc-opus-5-5` / `-sonnet-5-5` / `-fable-5-1` | local | Claude Code on that model |
+| `local-cc-opus-5-5` / `-sonnet-5-5` / `-fable-5-2` | local | Claude Code on that model |
 | `local-agy-*` / `local-comfy-ltx` | local | Antigravity/Gemini / ComfyUI-LTX video |
 | `local-codex-gpt-6-luna` / `-gpt-5-6-terra` / `-gpt-5-6-luna` / `-default` | remote | Codex on this host, claimed by the codex client |
 | `local-script-eval-harness` | local | The `eval-prompt-change` harness (`exec: script`) |
