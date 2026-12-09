@@ -15,6 +15,7 @@ import { sharedIntegrations, defaultAuditTargets } from '../core/integrations.js
 import { auditPath, mergeReports, formatSummary } from '../core/skill-auditor.js';
 import { sharpenInBackground } from '../core/sharpener.js';
 import { applyPstackCommand } from '../core/playbooks.js';
+import { liveConventions } from '../core/conventions.js';
 
 // Stateless streamable-HTTP pattern: build a fresh McpServer + transport per
 // request. Sharing one McpServer across concurrent transports cross-wires
@@ -359,7 +360,11 @@ function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: G
       try {
         const task = store.claimTask({ taskId: args.task_id, workerId: args.agent_id });
         if (!task) throw new Error('Task not found');
-        return { content: [{ type: 'text', text: JSON.stringify(withLegacyPin(clientTaskView(config, task))) }] };
+        // The server's current operating rules, rendered for its live agents.
+        // Pull clients prepend this instead of a CONVENTIONS.md copy they read
+        // at startup, which went stale and pinned work to an absent agent.
+        const conventions = liveConventions(config);
+        return { content: [{ type: 'text', text: JSON.stringify({ ...withLegacyPin(clientTaskView(config, task)), ...(conventions ? { conventions } : {}) }) }] };
       } catch (e: any) {
         return { content: [{ type: 'text', text: e.message }], isError: true };
       }

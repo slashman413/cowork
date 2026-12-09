@@ -45,10 +45,18 @@ import { dirname, join } from 'node:path';
 import os from 'node:os';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-// Operating rules every executing agent must follow (repo root CONVENTIONS.md).
-// Prepended to every prompt so a remote agent runs under the same rules as a local one.
-let CONVENTIONS = '';
-try { CONVENTIONS = readFileSync(join(HERE, '..', 'CONVENTIONS.md'), 'utf8').trim(); } catch { /* optional */ }
+// Operating rules every executing agent must follow, prepended to every prompt so a
+// remote agent runs under the same rules as a local one. The server sends its live,
+// rendered copy on claim_task (task.conventions). Without it (older server), read the
+// repo's CONVENTIONS.md fresh per task: a copy cached at startup went stale and kept
+// pinning §6 credential work to an agent the server no longer had (task 641d0fb2).
+function conventionsFor(task, file = join(HERE, '..', 'CONVENTIONS.md')) {
+  if (typeof task?.conventions === 'string' && task.conventions.trim()) return task.conventions.trim();
+  let text = '';
+  try { text = readFileSync(file, 'utf8').trim(); } catch { return ''; }
+  // No server agent list to hand: drop the line rather than leave the raw placeholder.
+  return text.split('\n').filter(l => !l.includes('{{LOCAL_AGENTS}}')).join('\n');
+}
 
 const URL_BASE = need('COWORK_URL').replace(/\/$/, '');
 const API_KEY = process.env.COWORK_API_KEY || '';
@@ -574,6 +582,7 @@ function buildPrompt(task, artDir, inputInfo) {
   const ctx = task.context || {};
   const persona = ctx.personaPrompt;   // the persona's full .md (stamped by the dispatcher)
   const role = ctx.persona || ctx.role || 'agent';
+  const CONVENTIONS = conventionsFor(task);
   const lines = persona
     ? [...(CONVENTIONS ? [CONVENTIONS, ``, `---`, ``] : []), persona, ``, `---`, ``, `You have been assigned the following task. Work autonomously and produce your final deliverable as plain text (markdown allowed).`, ``,
        `# Task: ${task.title}`, ``, task.description, ``]
