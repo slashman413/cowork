@@ -33,6 +33,7 @@
 //   POLL_MS          inbox poll interval                                 (default 5000)
 //   MAX_CONCURRENT   tasks in parallel across all agents                 (default 1)
 //   TASK_TIMEOUT_MS  per-task wall clock                                 (default 3000000)
+//   RECONNECT_STALL_MS  silence after a 'Reconnecting... n/m' line → kill (default 600000, 0=off)
 //   AGENT_NAME       display name in Active Agents                       (default HOST/host)
 //
 // Node 18+ (global fetch). No npm install. Run: `node remote-agent-client.mjs`.
@@ -56,6 +57,9 @@ const HOST = process.env.HOST || os.hostname();
 const POLL_MS = +(process.env.POLL_MS || 5000);
 const MAX_CONCURRENT = +(process.env.MAX_CONCURRENT || 1);
 const TASK_TIMEOUT_MS = +(process.env.TASK_TIMEOUT_MS || 3000000);
+// Silence allowed after a "Reconnecting... n/m" line before a run is declared hung (0 = off).
+const RECONNECT_STALL_MS = +(process.env.RECONNECT_STALL_MS ?? 600000);
+const RECONNECT_LINE_RE = /reconnecting\.*\s*\d+\s*\/\s*\d+/i;
 
 // Resolve the agent list. Precedence:
 //   PRESET → AGENTS_FILE → AGENTS → AGENT_ID → AUTO-DETECT (default).
@@ -653,11 +657,26 @@ function runModel(agent, prompt, artDir, ctx) {
   return new Promise((resolve) => {
     const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, COWORK_ARTIFACTS_DIR: artDir, COWORK_OUTPUTS_DIR: join(artDir, 'outputs') } });
     let out = '', err = '';
-    const timer = setTimeout(() => { child.kill('SIGTERM'); resolve({ ok: false, text: `TIMEOUT\n${out}\n${err}` }); }, TASK_TIMEOUT_MS);
-    child.stdout.on('data', d => out += d); child.stderr.on('data', d => err += d);
-    child.on('error', e => { clearTimeout(timer); resolve({ ok: false, text: `SPAWN ERROR: ${e.message}` }); });
+    let stallTimer = null;
+    const timer = setTimeout(() => { clearTimeout(stallTimer); child.kill('SIGTERM'); resolve({ ok: false, text: `TIMEOUT\n${out}\n${err}` }); }, TASK_TIMEOUT_MS);
+    // Reconnect-stall watchdog (mirrors server/src/core/reconnect-stall.ts): codex
+    // printed "ERROR: Reconnecting... 2/5" and then hung silently until the 50-min
+    // TIMEOUT. Silence after a reconnect line = hung retry → end the run early.
+    const watch = (s) => {
+      const lines = String(s).split(/\r?\n/).filter(l => l.trim());
+      if (!lines.length) return;
+      clearTimeout(stallTimer); stallTimer = null;
+      const last = lines[lines.length - 1];
+      if (RECONNECT_STALL_MS <= 0 || !RECONNECT_LINE_RE.test(last)) return;
+      stallTimer = setTimeout(() => {
+        clearTimeout(timer); child.kill('SIGTERM');
+        resolve({ ok: false, text: `STALLED: no output for ${Math.round(RECONNECT_STALL_MS / 1000)}s after "${last.trim()}" — the agent's model connection hung mid-retry\n${out}\n${err}` });
+      }, RECONNECT_STALL_MS);
+    };
+    child.stdout.on('data', d => { out += d; watch(d); }); child.stderr.on('data', d => { err += d; watch(stripAnsi(String(d))); });
+    child.on('error', e => { clearTimeout(timer); clearTimeout(stallTimer); resolve({ ok: false, text: `SPAWN ERROR: ${e.message}` }); });
     child.on('close', code => {
-      clearTimeout(timer);
+      clearTimeout(timer); clearTimeout(stallTimer);
       const clean = stripAnsi(out).trim();
       resolve({ ok: code === 0 && !!clean, text: clean || stripAnsi(err).trim() || `exit ${code}` });
     });

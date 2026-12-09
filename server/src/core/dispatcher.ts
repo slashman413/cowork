@@ -37,6 +37,7 @@ import { lintArtifacts, lintReason, resolveSloplint, OUTPUTS_SUBDIR } from './ar
 import { listArtifactFiles } from './artifact-list.js';
 import { isAgyModelRejection, diagnoseAgyModelFailure, listAgyModels } from './agy-models.js';
 import { dshFailureReason } from './dsh-failure.js';
+import { createReconnectStallWatchdog, DEFAULT_RECONNECT_STALL_MS } from './reconnect-stall.js';
 
 /** Remove ANSI CSI/OSC escape sequences and lone carriage returns. */
 // eslint-disable-next-line no-control-regex
@@ -3010,21 +3011,35 @@ export class Dispatcher {
         // The task may have been deleted between claim and spawn.
         if (this.cancelled.has(task.id)) void killProcessTree(child.pid, { graceMs: orch.killGraceMs ?? 5000 });
         const timer = setTimeout(() => {
+          stall.stop();
           void killProcessTree(child.pid, { graceMs: orch.killGraceMs ?? 5000 });
           resolve({ ok: false, text: `TIMEOUT after ${orch.taskTimeoutMs}ms\n${answer()}\n${err}`, stderr: err });
         }, orch.taskTimeoutMs);
+        // A CLI that printed a "Reconnecting... n/m" retry notice and then went
+        // silent is hung on its model connection — codex once sat like that for the
+        // whole 50-min taskTimeoutMs without a single model response. End it after
+        // reconnectStallMs so the task hands over now (see reconnect-stall.ts).
+        const stall = createReconnectStallWatchdog(orch.reconnectStallMs ?? DEFAULT_RECONNECT_STALL_MS, (reason) => {
+          clearTimeout(timer);
+          logProgress(`\n[${new Date().toISOString()}] ✖ ${reason}\n`);
+          void killProcessTree(child.pid, { graceMs: orch.killGraceMs ?? 5000 });
+          resolve({ ok: false, text: `${reason}\n${answer()}\n${err}`, stderr: err });
+        });
         child.stdout.on('data', (d) => {
           const s = d.toString();
+          stall.feed(s);
           if (renderer) logProgress(stripAnsi(renderer.feed(s)));
           else { out += s; logProgress(stripAnsi(s)); }
         });
-        child.stderr.on('data', (d) => { const s = d.toString(); err += s; logProgress(stripAnsi(s)); });
+        child.stderr.on('data', (d) => { const s = d.toString(); stall.feed(stripAnsi(s)); err += s; logProgress(stripAnsi(s)); });
         child.on('error', (e) => {
           clearTimeout(timer);
+          stall.stop();
           resolve({ ok: false, text: `SPAWN ERROR: ${e.message}` });
         });
         child.on('close', (code) => {
           clearTimeout(timer);
+          stall.stop();
           if (renderer) { logProgress(stripAnsi(renderer.flush())); out = renderer.finalText(); }
           this.recordRunUsage(task.id, plan.agentId, renderer?.usage() ?? this.readHermesUsage(hermesUsageFile), memoryAB ? (memoryOff ? 'memory-off' : 'memory-on') : undefined);
           // Strip ANSI/terminal control sequences some CLIs emit even to a pipe

@@ -334,6 +334,10 @@ export interface OrchestrationConfig {
   /** Grace between SIGTERM and SIGKILL when an agent's process tree is killed
    *  (task deleted / timed out). Default 5000. */
   killGraceMs?: number;
+  /** Silence allowed after an agent prints a "Reconnecting... n/m" retry line
+   *  (codex) before the run is declared hung and killed. Default 600000 (10 min);
+   *  0 disables. See core/reconnect-stall.ts. */
+  reconnectStallMs?: number;
   defaultRole: string;
   /** The global default agent fallback chain (ordered agent ids). Used by any
    *  roster-agent task whose division has no override. Drag-sortable in the UI. */
