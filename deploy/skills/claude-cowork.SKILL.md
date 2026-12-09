@@ -145,8 +145,8 @@ When *you* are the agent running a dispatched task:
 5. **Stay inside the task.** One task, one deliverable; no side quests, no new cowork
    tasks unless the brief asks you to decompose.
 6. **Credential/local-filesystem tasks must run on a local agent.** Anything touching
-   `~/.priv/` or other `$HOME/...` paths — pin `context: {"agent": "local-hermes-qwen3.8-27b"}`
-   (or another `local-*`). `remote-*` agents on other machines cannot see this filesystem;
+   `~/.priv/` or other `$HOME/...` paths — pin any enabled `local-*` agent this server
+   actually has (CONVENTIONS §6 lists them; `GET /api/agents` for the live set). `remote-*` agents on other machines cannot see this filesystem;
    if you are one and the task needs it, report the routing error and stop.
 
 ## Agents, chains, and the verifier

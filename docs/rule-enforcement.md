@@ -34,7 +34,7 @@ Levels: **Enforced** = a code path blocks or corrects the violation ·
 | 5 | Don't create cowork tasks unless the brief asks | Nothing checks it (task-create API has no parent/brief gate) | **Unenforced** |
 | 5 | Don't install system packages / change machine state | Nothing checks it | **Unenforced** |
 | 5 | Never archive / unarchive / delete / change visibility of a git repo or disable a workflow without CEO approval | Nothing in cowork checks it (prose + incident note only) | **Unenforced** |
-| 6 | Credential / local-filesystem tasks run on `local-hermes-qwen3.8-27b` | WF-3 agent `env` manifests are recorded (`registerAgent`), but the router-side `requires` filter is **not wired** yet. Only a manual `context.agent` pin works. | **Unenforced** |
+| 6 | Credential / local-filesystem tasks run on a `local-*` agent (the injected §6 lists this server's live local agents) | WF-3 agent `env` manifests are recorded (`registerAgent`), but the router-side `requires` filter is **not wired** yet. Only a manual `context.agent` pin works. | **Unenforced** |
 | 6 | A remote agent without access reports a routing error, not a fake result | Result verifier + spec verifier (shadow) | Partial |
 
 **Count (2026-10-20):** 21 rules: 5 Enforced, 9 Partial, 6 Unenforced (§3 ×2,
