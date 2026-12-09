@@ -38,6 +38,8 @@ import { listArtifactFiles } from './artifact-list.js';
 import { isAgyModelRejection, diagnoseAgyModelFailure, listAgyModels } from './agy-models.js';
 import { dshFailureReason } from './dsh-failure.js';
 import { createReconnectStallWatchdog, DEFAULT_RECONNECT_STALL_MS } from './reconnect-stall.js';
+import { liveConventions } from './conventions.js';
+export { renderConventions } from './conventions.js';
 
 /** Remove ANSI CSI/OSC escape sequences and lone carriage returns. */
 // eslint-disable-next-line no-control-regex
@@ -1710,17 +1712,11 @@ export class Dispatcher {
   /** The operating rules every executing agent must follow (CONVENTIONS.md at the
    *  repo root). Read once and cached — injected into every dispatched prompt so a
    *  agent cannot run without them. */
-  private conventionsCache: string | null = null;
   private claudeProfile = new ClaudeProfile();
+  /** CONVENTIONS.md read fresh and §6 rendered from the live config on every
+   *  prompt, so an edit takes effect without a restart. */
   private conventions(): string {
-    if (this.conventionsCache === null) {
-      const file = join(this.config.paths.artifacts, '..', 'CONVENTIONS.md');
-      try { this.conventionsCache = readFileSync(file, 'utf-8').trim(); }
-      catch { this.conventionsCache = ''; }
-    }
-    // §6 names the local agents of *this* server, read from the live config on
-    // every prompt, so the rule never points at an agent this host doesn't have.
-    return renderConventions(this.conventionsCache, this.config.orchestration.agents);
+    return liveConventions(this.config);
   }
 
   private buildPrompt(task: Task, plan: { persona: string; division?: string; isRoster: boolean; exec?: string; agentId?: string }): string {
@@ -3313,18 +3309,4 @@ export async function classifyCliFailure(
     }
   }
   return { failReason, rateLimited, agyDiag };
-}
-
-/** Fill the `{{LOCAL_AGENTS}}` placeholder in CONVENTIONS.md with the enabled
- *  `local-*` agents in the live config (script agents excluded, since they
- *  can't take free-form tasks). The `local-` prefix names the machine. */
-export function renderConventions(
-  text: string,
-  agents: Record<string, { exec?: string; disabled?: boolean }> | undefined,
-): string {
-  if (!text.includes('{{LOCAL_AGENTS}}')) return text;
-  const ids = Object.entries(agents || {})
-    .filter(([id, a]) => id.startsWith('local-') && !a?.disabled && a?.exec !== 'script')
-    .map(([id]) => '`' + id + '`');
-  return text.split('{{LOCAL_AGENTS}}').join(ids.length ? ids.join(', ') : '(none configured)');
 }
