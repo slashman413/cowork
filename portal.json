@@ -1,133 +1,38 @@
 {
-  "$comment": "Portal launcher catalog — default services of the DGX Spark host. Live copy: ~/.cowork/portal.json (override with COWORK_PORTAL), seeded from this file on first run and hot-reloaded on save. Per service: url (required; http(s)://… or a /path on the dashboard), label, description, icon (lucide name), category, enabled, order, accent (#hex), probe (health-check URL, or false), unit + controllable (systemd --user lifecycle buttons; also needs serviceControl.enabled in config.json). localhost URLs are rewritten to the dashboard's host for remote viewers.",
+  "$comment": "Portal launcher catalog — services of SW1-ai-code-gen (192.168.200.31). Live copy: ~/.cowork/portal.json (override with COWORK_PORTAL), seeded from this file on first run and hot-reloaded on save. Per service: url (required; http(s)://… or a /path on the dashboard), label, description, icon (lucide name), category, enabled, order, accent (#hex), probe (health-check URL, or false), unit + controllable (systemd --user lifecycle buttons; also needs serviceControl.enabled in config.json). localhost URLs are rewritten to the dashboard's host for remote viewers.",
   "accent": "#2563EB",
   "categories": [
     "Knowledge",
     "Dev",
-    "Files",
-    "Multimedia",
-    "Services",
-    "Marketing",
-    "Design",
-    "Remote"
+    "Services"
   ],
   "services": {
-    "videostudio": {
-      "url": "/video-studio.html",
-      "label": "Video Studio 影片工作室",
-      "description": "Code-rendered films: pick one of 59 lemo-opuscar styles, write a brief, a Claude agent directs and renders the MP4.",
-      "icon": "clapperboard",
-      "category": "Multimedia",
-      "enabled": true,
-      "probe": false
-    },
-    "audiooverview": {
-      "url": "/audio-overview.html",
-      "label": "Audio Overview 語音導讀",
-      "description": "Turn a task output, an Obsidian note or pasted text into a narrated or two-host audio overview (edge-tts).",
-      "icon": "headphones",
-      "category": "Multimedia",
-      "enabled": true,
-      "probe": false
-    },
-    "shotcraft": {
-      "url": "/shotcraft.html",
-      "label": "Shotcraft 鏡頭工坊",
-      "description": "Cinematic product videos with the video-shotcraft skill: pick shots from 124 recipe cards, then create a task, schedule or goal.",
-      "icon": "film",
-      "category": "Multimedia",
-      "enabled": true,
-      "probe": false
-    },
     "obsidian": {
       "url": "/obsidian.html",
       "label": "Obsidian Vault",
-      "description": "Shared knowledge base — search and read the team vault in a web viewer.",
+      "description": "Shared knowledge base (vault ~/obsidian on SW1-ai-code-gen) — search and read the team vault in a web viewer.",
       "icon": "book-open",
       "category": "Knowledge",
       "enabled": true
     },
-    "integrations": {
-      "url": "/integrations.html",
-      "label": "Integrations",
-      "description": "Turn a git / open-source repo into a cowork capability: fetch, security-audit, then install as an agent skill or a sandboxed portal plugin (or have an agent wrap a CLI/MCP server as a skill).",
-      "icon": "puzzle",
+    "dsh-web": {
+      "url": "https://192.168.200.31:3082/",
+      "label": "DeepSeek Harness (qwen3.8-27b)",
+      "description": "dsh web UI: DeepSeek agent harness driven by qwen3.8-27b on the on-prem vLLM gateway (192.168.200.122), thinking on by default (reasoning effort high; switchable off/low/medium/high in the model picker). systemd unit dsh-web.service (dsh web on 127.0.0.1:3080). The card opens the HTTPS gateway on :3082, which admits browsers signed in to this dashboard and runs the dsh token login for them.",
+      "icon": "bot",
       "category": "Dev",
       "enabled": true,
-      "probe": false
-    },
-    "mautic": {
-      "url": "http://localhost:8081",
-      "label": "Mautic",
-      "description": "Marketing automation — campaigns, email, contacts.",
-      "icon": "megaphone",
-      "category": "Marketing",
-      "enabled": true
-    },
-    "filebrowser": {
-      "url": "http://localhost:8082",
-      "label": "Filebrowser",
-      "description": "Web file manager for host files.",
-      "icon": "folder",
-      "category": "Files",
-      "enabled": true
-    },
-    "forgejo": {
-      "url": "http://localhost:3001",
-      "label": "Forgejo",
-      "description": "Self-hosted Git server — repos, issues, pull requests.",
-      "icon": "git-fork",
-      "category": "Dev",
-      "enabled": true
-    },
-    "sglang38": {
-      "url": "http://localhost:8001/v1",
-      "label": "SGLang (Qwen3.8-27B)",
-      "description": "Local SGLang OpenAI-compatible inference server — Qwen3.8-27B NVFP4 + DFlash2, :8001.",
-      "icon": "cpu",
-      "category": "Services",
-      "enabled": true,
-      "order": 101
-    },
-    "comfyui": {
-      "url": "http://localhost:8188",
-      "label": "ComfyUI",
-      "description": "Local ComfyUI node-based image / audio generation server.",
-      "icon": "image",
-      "category": "Multimedia",
-      "enabled": true
+      "probe": "http://127.0.0.1:3081/health"
     },
     "firecrawl": {
-      "url": "http://localhost:3002",
+      "url": "https://192.168.200.31:3003/",
       "label": "Firecrawl",
-      "description": "Web scraping / crawling API for LLM pipelines.",
+      "description": "Self-hosted Firecrawl web scraping / crawling API for LLM pipelines (/v2/scrape, /v2/crawl, /v2/map, /v2/search). systemd unit firecrawl.service (docker compose, API on 127.0.0.1:3002); the card opens the HTTPS key gate on :3003 (firecrawl-gate.service), which admits browsers signed in to this dashboard and API clients sending Authorization: Bearer <cowork apiKey>.",
       "icon": "flame",
       "category": "Services",
       "enabled": true,
-      "order": 100
-    },
-    "sunshine": {
-      "url": "https://localhost:47990",
-      "label": "Sunshine",
-      "description": "Self-hosted game stream and remote desktop host for Moonlight.",
-      "icon": "sun",
-      "category": "Remote",
-      "enabled": true,
-      "probe": "http://localhost:47989/serverinfo",
-      "unit": "sunshine.service",
-      "controllable": true
-    },
-    "linelogin": {
-      "url": "/line-login.html",
-      "label": "LINE Login 創作者登入",
-      "description": "LINE Creators Market 互動登入：即時掃描 QR Code 與輸入 4 位數認證碼，管理貼圖創作者 Session。",
-      "icon": "message-circle",
-      "category": "Services",
-      "enabled": true,
-      "order": 45,
-      "accent": "#06C755",
-      "probe": false,
-      "unit": "line-login.service"
+      "order": 100,
+      "probe": "http://127.0.0.1:3002/"
     }
   }
 }
