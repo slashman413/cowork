@@ -56,10 +56,10 @@
     "remoteGraceMs": 20000,
     "classifier": {
       "enabled": true,
-      "exec": "hermes",
-      "model": "qwen3.8-27b",
+      "model": "",
       "fallbackRole": "generalist",
-      "timeoutMs": 300000
+      "timeoutMs": 300000,
+      "_comment": "exec/model unset = the router runs on the first runnable local agent of the orchestrator/default chain. Set both to pin it."
     },
     "verifier": {
       "_comment": "Rejects soft failures that exit 0 (rate-limit/quota/overloaded/empty replies) so they hand over to the next fallback agent instead of being marked done. failPatterns are merged with the built-ins. Enable llm for an extra LLM quality gate that judges genuine task completion.",
@@ -69,12 +69,13 @@
       "llm": {
         "enabled": true,
         "exec": "claude",
-        "model": "claude-sonnet-5-5",
+        "model": "sonnet",
         "timeoutMs": 120000,
         "priorities": [
           "high",
           "urgent"
-        ]
+        ],
+        "_comment": "Falls back to the router's agent when this exec is not installed on the host."
       },
       "maxBackgroundDeferrals": 120,
       "spec": {
@@ -83,25 +84,9 @@
         "enforceAfter": "2026-10-27T02:10:00.000Z",
         "maxFalseRejectRate": 0.1,
         "timeoutMs": 300000,
-        "judges": {
-          "claude": [
-            "local-agy-gemini-4-argon",
-            "local-agy-gemini-3.8-flash"
-          ],
-          "gemini": [
-            "local-agy-claude-opus-5-5",
-            "local-cc-opus-5-5"
-          ],
-          "qwen": [
-            "local-agy-claude-opus-5-5",
-            "local-cc-opus-5-5"
-          ],
-          "default": [
-            "local-agy-claude-opus-5-5",
-            "local-cc-opus-5-5"
-          ]
-        },
-        "minDecisiveVerdicts": 30
+        "judges": {},
+        "minDecisiveVerdicts": 30,
+        "_judges_comment": "Per-host cross-family judge chains, e.g. {\"claude\": [\"local-agy-default\"], \"default\": [\"local-cc-opus\"]}. Empty = any runnable local agent of another model family than the executor."
       },
       "panel": {
         "_comment": "PS-2 multi-family review panel. enabled=false forces every gate back to one reviewer. Gates opt in with gate.panel (build-and-ship build + final-review use 2). judgmentTier=true also runs the panel+lead in the spec verifier for tier:judgment tasks (off until the eval gate passes).",
@@ -112,8 +97,7 @@
     },
     "sharpener": {
       "enabled": true,
-      "mode": "shadow",
-      "agent": "local-agy-gemini-3.8-flash"
+      "mode": "shadow"
     },
     "methods": {
       "enabled": true,
@@ -136,67 +120,18 @@
     },
     "staleClaimMs": 600000,
     "hardClaimMs": 5400000,
-    "defaultChain": [
-      "local-hermes-qwen3.8-27b",
-      "local-cc-opus-5-5"
-    ],
+    "defaultChain": [],
     "roleChains": {
       "orchestrator": {
         "description": "Decompose a CEO idea into role-tagged subtasks and dispatch them",
-        "agents": [
-          "local-hermes-qwen3.8-27b",
-          "local-cc-fable-5-1"
-        ]
+        "agents": []
       },
       "generalist": {
         "description": "Fallback when the router can't classify or an agent fails through its chain",
-        "agents": [
-          "local-hermes-qwen3.8-27b",
-          "local-cc-sonnet-5-5"
-        ]
-      },
-      "video": {
-        "description": "Short vertical promo/shorts video via the ComfyUI LTX pipeline",
-        "agents": [
-          "local-comfy-ltx"
-        ]
+        "agents": []
       }
     },
     "agents": {
-      "local-hermes-qwen3.8-27b": {
-        "description": "Local Hermes agent on Qwen3.8-27B",
-        "location": "local",
-        "exec": "hermes",
-        "model": "qwen3.8-27b",
-        "maxConcurrent": 3
-      },
-      "local-cc-opus-5-5": {
-        "description": "Local Claude Code using Opus 5.5",
-        "location": "local",
-        "exec": "claude",
-        "model": "claude-opus-5-5",
-        "maxConcurrent": 2
-      },
-      "local-cc-sonnet-5-5": {
-        "description": "Local Claude Code using Sonnet 5.5",
-        "location": "local",
-        "exec": "claude",
-        "model": "claude-sonnet-5-5"
-      },
-      "local-cc-fable-5-1": {
-        "description": "Local Claude Code using Fable 5.1",
-        "location": "local",
-        "exec": "claude",
-        "model": "claude-fable-5-1"
-      },
-      "local-comfy-ltx": {
-        "description": "Local ComfyUI LTX video pipeline (short vertical promo)",
-        "location": "local",
-        "exec": "script",
-        "command": [
-          "./deploy/video-pipeline.sh"
-        ]
-      },
       "local-script-eval-harness": {
         "description": "Eval harness (P2-1) — runs the eval-prompt-change procedure only. Do not route other tasks here.",
         "location": "local",
@@ -216,19 +151,10 @@
         "host": "your-remote-host"
       }
     },
-    "tiers": {
-      "mechanical": [
-        "local-dsh-qwen3-8-27b",
-        "local-agy-gemini-3.8-flash"
-      ],
-      "standard": [
-        "local-agy-gemini-4-argon",
-        "local-agy-claude-opus-5-5"
-      ],
-      "judgment": [
-        "local-cc-opus-5-5",
-        "remote-ai-code-gen-cc-opus-5-5"
-      ]
-    }
+    "tiers": {},
+    "_agents_comment": "No host-specific agents ship here. On first boot the server registers one local agent per model CLI it finds on PATH (claude -> local-cc-default / local-cc-opus / local-cc-sonnet, codex -> local-codex-default, agy -> local-agy-default, hermes -> local-hermes-default, ollama -> local-ollama-<model>) and fills the empty chains below with them (orchestration.autoDetectAgents=false turns this off). Remote agents register themselves via register_agent (JOIN-AS-AN-AGENT.md). Chain rungs a host cannot run (unregistered, or CLI not installed) are skipped.",
+    "autoDetectAgents": true,
+    "_roleChains_comment": "Empty orchestrator/generalist chains are filled with the auto-detected agents on first boot. Add specialised roles per host, e.g. \"video\": {\"description\": \"...\", \"agents\": [\"local-comfy-ltx\"]} with a matching exec:script agent running ./deploy/video-pipeline.sh.",
+    "_tiers_comment": "Optional per-host agent lists by kind of work: {\"mechanical\": [...], \"standard\": [...], \"judgment\": [...]}. Empty = tier-tagged tasks use the default chain."
   }
 }

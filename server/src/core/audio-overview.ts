@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import type { AgentOffer } from './agent-availability.js';
 
 /**
  * Audio Overview 語音導讀 — the server side of /audio-overview.html.
@@ -43,17 +44,19 @@ export interface AudioBrief {
   notes?: string;
 }
 
-export const DEFAULT_AO = {
-  defaultAgent: 'local-cc-sonnet-5-5',
-  agents: ['local-cc-sonnet-5-5', 'local-cc-opus-5-5'],
+/** No built-in agent ids (they differ per host); index.ts wires the live choice. */
+export const DEFAULT_AO: { defaultAgent: string; agents: string[] } = {
+  defaultAgent: '',
+  agents: [],
 };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 export class AudioOverview {
-  constructor(private cfg: { defaultAgent: string; agents: string[] } = DEFAULT_AO) {}
-  get defaultAgent() { return this.cfg.defaultAgent; }
-  get agents() { return this.cfg.agents; }
+  constructor(private cfg: { defaultAgent: string; agents: string[] } = DEFAULT_AO, private readonly offer?: AgentOffer) {}
+  private choice() { return this.offer ? this.offer() : this.cfg; }
+  get defaultAgent() { return this.choice().defaultAgent; }
+  get agents() { return this.choice().agents; }
 
   /** Validate + normalise the page's form. Throws with a user-facing message. */
   parseBrief(body: any): AudioBrief {
@@ -76,7 +79,7 @@ export class AudioOverview {
       style: b.style === 'dialogue' ? 'dialogue' : 'narrator',
       lang: b.lang === 'en' ? 'en' : 'zh-TW',
       length: b.length === 'medium' ? 'medium' : 'short',
-      agent: this.cfg.agents.includes(b.agent) ? b.agent : this.cfg.defaultAgent,
+      agent: this.agents.includes(b.agent) ? b.agent : this.defaultAgent,
       source,
       notes: str(b.notes).trim().slice(0, 1000) || undefined,
     };

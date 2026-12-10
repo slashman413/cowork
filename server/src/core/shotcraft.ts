@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import type { ShotcraftConfig } from '../types.js';
+import type { AgentOffer } from './agent-availability.js';
 
 /**
  * Shotcraft — the server side of /shotcraft.html, a shortcut for the
@@ -25,8 +26,9 @@ export const GALLERY_URL = 'https://vincentwei1021.github.io/video-shotcraft/';
 
 export const DEFAULT_SHOTCRAFT: Required<ShotcraftConfig> = {
   skillDir: '~/.agents/skills/video-shotcraft',
-  defaultAgent: 'local-cc-opus-5-5',
-  agents: ['local-cc-opus-5-5', 'local-cc-sonnet-5-5'],
+  // No built-in agent ids (they differ per host): unset = every runnable local agent.
+  defaultAgent: '',
+  agents: [],
 };
 
 export type ShotcraftMode = 'auto' | 'guided' | 'template' | 'shot' | 'ask';
@@ -88,7 +90,19 @@ export class Shotcraft {
   private cache: { mtime: number; cards: ShotCard[]; categories: Record<string, { zh: string; en: string }> } | null = null;
   readonly cfg: Required<ShotcraftConfig>;
 
-  constructor(cfg?: ShotcraftConfig) { this.cfg = resolveShotcraftConfig(cfg); }
+  constructor(cfg?: ShotcraftConfig, private readonly offer?: AgentOffer) { this.cfg = resolveShotcraftConfig(cfg); }
+
+  /** Agents the form offers right now, and the pre-selected one. */
+  agentChoice(): { agents: string[]; defaultAgent: string } {
+    return this.offer ? this.offer() : { agents: this.cfg.agents, defaultAgent: this.cfg.defaultAgent };
+  }
+
+  private pickAgent(asked: unknown): string {
+    const choice = this.agentChoice();
+    const agent = choice.agents.includes(String(asked)) ? String(asked) : choice.defaultAgent;
+    if (!agent) throw new Error('no agent available — no runnable local agent on this host');
+    return agent;
+  }
 
   private get libraryFile() { return path.join(this.cfg.skillDir, 'gallery', 'api', 'library.json'); }
   private get bgmDir() { return path.join(this.cfg.skillDir, 'assets', 'audio', 'bgm'); }
@@ -190,7 +204,7 @@ export class Shotcraft {
       music,
       jianying: b.jianying === true,
       autoAnswer: b.autoAnswer === true,
-      agent: this.cfg.agents.includes(b.agent) ? b.agent : this.cfg.defaultAgent,
+      agent: this.pickAgent(b.agent),
       notes: str(b.notes).trim().slice(0, 2000) || undefined,
     };
   }

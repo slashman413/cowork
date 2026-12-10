@@ -42,6 +42,7 @@ import { OUTPUTS_SUBDIR } from './core/artifact-lint.js';
 import { registerInboxArtifactRoutes } from './core/inbox-artifact-route.js';
 import { sharedIntegrations, defaultAuditTargets, defaultWrapAgent } from './core/integrations.js';
 import { IntegrationJobs, DEFAULT_ADVISE_CHAIN } from './core/integration-jobs.js';
+import { offeredAgents, preferAvailable, runnableLocalAgents } from './core/agent-availability.js';
 import { auditPath, mergeReports } from './core/skill-auditor.js';
 import { AUTH_COOKIE, KeylessLog, keyMatches, readCookie, resolveApiKey } from './core/auth.js';
 import { ClientGuard } from './core/client-guard.js';
@@ -544,11 +545,11 @@ async function main() {
   // ── Video Studio: lemo-opuscar style catalog + film briefs ─────────────────
   // The page (/video-studio.html) lists the styles, posts a brief, and watches
   // tasks tagged "video-studio". A film is a normal task; see core/video-studio.ts.
-  const studio = new VideoStudio(config.videoStudio);
+  const studio = new VideoStudio(config.videoStudio, () => offeredAgents(config, config.videoStudio?.agents, config.videoStudio?.defaultAgent));
   app.get('/api/video-studio', (_req, res) => {
     res.json({
       available: studio.available(), libDir: studio.cfg.libDir, libVersion: studio.libVersion(),
-      defaultAgent: studio.cfg.defaultAgent, agents: studio.cfg.agents, aspects: ASPECTS, tag: VIDEO_STUDIO_TAG,
+      ...studio.agentChoice(), aspects: ASPECTS, tag: VIDEO_STUDIO_TAG,
     });
   });
   app.get('/api/video-studio/styles', (_req, res) => {
@@ -580,7 +581,7 @@ async function main() {
   // ── Audio Overview 語音導讀: source → narration script → edge-tts mp3 ──────
   // The page (/audio-overview.html) posts a source + options and watches tasks
   // tagged "audio-overview"; the audio is a normal task, see core/audio-overview.ts.
-  const audioOverview = new AudioOverview({ defaultAgent: studio.cfg.defaultAgent, agents: studio.cfg.agents });
+  const audioOverview = new AudioOverview(undefined, () => studio.agentChoice());
   app.get('/api/audio-overview', (_req, res) => {
     const vault = getObsidianVault(config.obsidian);
     res.json({
@@ -618,11 +619,11 @@ async function main() {
   // ── Shotcraft: shortcut for the video-shotcraft agent skill ────────────────
   // The page (/shotcraft.html) picks shot cards + settings and creates a task,
   // recurring task, goal or workflow template from one brief; see core/shotcraft.ts.
-  const shotcraft = new Shotcraft(config.shotcraft);
+  const shotcraft = new Shotcraft(config.shotcraft, () => offeredAgents(config, config.shotcraft?.agents, config.shotcraft?.defaultAgent));
   app.get('/api/shotcraft', (_req, res) => {
     res.json({
       available: shotcraft.available(), skillDir: shotcraft.cfg.skillDir, version: shotcraft.version(),
-      defaultAgent: shotcraft.cfg.defaultAgent, agents: shotcraft.cfg.agents, aspects: SHOTCRAFT_ASPECTS,
+      ...shotcraft.agentChoice(), aspects: SHOTCRAFT_ASPECTS,
       lengths: SHOTCRAFT_LENGTHS, bgm: shotcraft.bgm(), tag: SHOTCRAFT_TAG, galleryUrl: GALLERY_URL,
     });
   });
@@ -680,8 +681,8 @@ async function main() {
   // static skill audit (core/skill-auditor.ts).
   const integrations = sharedIntegrations(config.integrations);
   const intEnabled = () => config.integrations?.enabled !== false;
-  const localAgents = () => Object.entries(config.orchestration.agents || {})
-    .filter(([, b]) => b.location === 'local').map(([id]) => id);
+  // Local agents that can actually run on this host (enabled, CLI installed, not a script pipeline), best-first.
+  const localAgents = () => runnableLocalAgents(config);
   const wrapAgentDefault = () => defaultWrapAgent(config.integrations?.wrapAgent, localAgents());
   app.use('/api/integrations', (_req, res, next) => {
     if (!intEnabled()) return res.status(404).json({ error: 'integrations are disabled (config integrations.enabled=false)' });
@@ -689,9 +690,10 @@ async function main() {
   });
   // Install advisor + install/uninstall jobs (core/integration-jobs.ts).
   const intJobs = new IntegrationJobs(integrations, store, {
-    chain: () => (config.integrations?.adviseChain?.length ? config.integrations.adviseChain : DEFAULT_ADVISE_CHAIN).map(a => canonicalAgentId(config, a)),
+    // Configured advisors that can run here, else every runnable local agent.
+    chain: () => preferAvailable(config, (config.integrations?.adviseChain?.length ? config.integrations.adviseChain : DEFAULT_ADVISE_CHAIN).map(a => canonicalAgentId(config, a))),
     thinking: () => config.integrations?.adviseThinking,
-    localAgents: () => localAgents().filter(a => !config.orchestration.agents?.[a]?.disabled),
+    localAgents,
     owner: () => path.resolve(config.paths.inbox),
   });
   if (intEnabled()) setInterval(() => intJobs.tick(), 20_000).unref();

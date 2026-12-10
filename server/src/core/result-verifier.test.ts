@@ -471,6 +471,28 @@ test('parseSpecVerdict: all UNVERIFIABLE or crash/empty output returns UNVERIFIA
   assert.equal(garbled.crashed, true);
 });
 
+/** The judge chains the ai-code-gen host configures (orchestration.verifier.spec.judges). */
+const HOST_JUDGES = {
+  claude: ['local-agy-gemini-4-argon', 'local-agy-gemini-3.8-flash'],
+  gemini: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
+  qwen: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
+  default: ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5'],
+};
+
+test('DEFAULT_SPEC_JUDGES names no agent (judges are per-host config)', () => {
+  for (const [family, chain] of Object.entries(DEFAULT_SPEC_JUDGES)) assert.deepEqual([...chain], [], family);
+});
+
+test('selectSpecJudge: with no configured chain, an other-family agent from the fallback pool judges', () => {
+  const agents: Record<string, any> = {
+    'local-cc-default': { location: 'local', exec: 'claude', model: '' },
+    'local-codex-default': { location: 'local', exec: 'codex', model: '' },
+  };
+  const pool = ['local-cc-default', 'local-codex-default'];
+  assert.equal(selectSpecJudge('local-cc-default', { agents, fallbackPool: pool }), 'local-codex-default');
+  assert.equal(selectSpecJudge('local-codex-default', { agents, fallbackPool: pool }), 'local-cc-default');
+});
+
 test('selectSpecJudge: cross-family judge selection matrix + cooldown/disabled skip + small-task fallback', () => {
   const agents: Record<string, any> = {
     'local-cc-opus-5-5': { location: 'local', exec: 'claude', model: 'claude-opus-5-5' },
@@ -482,7 +504,9 @@ test('selectSpecJudge: cross-family judge selection matrix + cooldown/disabled s
     'local-hermes-qwen3.8-27b': { location: 'local', exec: 'hermes', model: 'qwen3.8-27b' },
     'local-codex-gpt-5-4': { location: 'remote', exec: 'codex', model: 'gpt-5.4' },
   };
-  const judges = DEFAULT_SPEC_JUDGES as any;
+  // A host's configured judge chains (the built-in DEFAULT_SPEC_JUDGES are empty:
+  // which agents exist is per host).
+  const judges = HOST_JUDGES as any;
 
   // Claude executors (local-cc-*, local-agy-claude-*, remote-*-cc-*) -> Gemini Argon, then Flash
   assert.deepEqual(selectSpecJudges('local-cc-opus-5-5', { agents, judges }), [
@@ -606,10 +630,10 @@ test('selectSpecJudges: other-family fallbackPool extends the configured chain o
     'local-dsh-qwen': { location: 'local', exec: 'dsh', model: 'qwen3.8-27b' },
   };
   const pool = ['local-cc-opus-5-5', 'local-agy-gemini-4-argon', 'local-dsh-qwen'];
-  assert.deepEqual(selectSpecJudges('exec', { agents, fallbackPool: pool }),
+  assert.deepEqual(selectSpecJudges('exec', { agents, judges: HOST_JUDGES, fallbackPool: pool }),
     ['local-agy-claude-opus-5-5', 'local-cc-opus-5-5', 'local-dsh-qwen']);
   const cooling = new Set(['local-agy-claude-opus-5-5', 'local-cc-opus-5-5']);
-  assert.deepEqual(selectSpecJudges('exec', { agents, fallbackPool: pool, isCooling: id => cooling.has(id) }), ['local-dsh-qwen']);
+  assert.deepEqual(selectSpecJudges('exec', { agents, judges: HOST_JUDGES, fallbackPool: pool, isCooling: id => cooling.has(id) }), ['local-dsh-qwen']);
   assert.deepEqual(selectSpecJudges('exec', { agents, isCooling: id => cooling.has(id) }), [], 'no pool → none, as before');
 });
 
@@ -621,7 +645,7 @@ test('explainSpecJudgeSkips: names every candidate and why it is unusable', () =
     'remote-x': { location: 'remote', exec: 'claude', model: 'claude-opus-5-5' },
   };
   const skips = explainSpecJudgeSkips('exec', {
-    agents, isCooling: id => id === 'local-agy-claude-opus-5-5',
+    agents, judges: HOST_JUDGES, isCooling: id => id === 'local-agy-claude-opus-5-5',
     fallbackPool: ['local-agy-gemini-4-argon', 'remote-x'],
   });
   assert.deepEqual(skips, [

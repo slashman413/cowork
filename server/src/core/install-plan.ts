@@ -6,8 +6,8 @@ import { spawn } from 'child_process';
 /**
  * AI install plans for integrations (ADR-014 follow-up).
  *
- * After Fetch & audit, an advisor agent (default chain: local-agy-gemini-3.8-flash
- * → local-dsh-qwen3-8-27b, thinking high) reads the clone and writes an
+ * After Fetch & audit, an advisor agent (integrations.adviseChain, else every
+ * runnable local agent; thinking high) reads the clone and writes an
  * `install-plan.json`: whether the repo can be installed into the user profile,
  * the exact commands, where things land, and how to undo it. Nothing in the plan
  * runs until a person presses Install and confirms the commands in the dialog.
