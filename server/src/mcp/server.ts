@@ -202,7 +202,10 @@ function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: G
           groupNote: z.string().optional(),
           title: z.string().optional(),
           disabledNote: z.string().optional()
-        })).max(12)
+        })).max(12),
+        // Explicit "rate limits unavailable" reason (e.g. codex behind a provider
+        // that sends no quota headers) — shown instead of meters, never faked.
+        unavailable: z.string().optional()
       })).optional()
     },
     async (args) => {
@@ -230,7 +233,8 @@ function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: G
                 ...(w.groupNote ? { groupNote: w.groupNote.slice(0, 300) } : {}),
                 ...(w.title ? { title: w.title.slice(0, 64) } : {}),
                 ...(w.disabledNote ? { disabledNote: w.disabledNote.slice(0, 200) } : {})
-              }))
+              })),
+              ...(u.unavailable ? { unavailable: u.unavailable.slice(0, 200) } : {})
             });
           }
         }
