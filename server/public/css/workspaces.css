@@ -338,6 +338,68 @@
   min-width: 0;
 }
 
+/* Session rename (sidebar tree item + session header) */
+.ws-session-heading-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.ws-session-heading-wrap:has(.is-renaming) {
+  flex: 1 1 auto;
+  max-width: 420px;
+}
+.ws-session-heading.is-renameable {
+  cursor: text;
+  border-radius: 6px;
+  padding: 2px 4px;
+}
+.ws-session-heading.is-renameable:hover {
+  background: var(--dsw-hover-bg);
+}
+.ws-session-heading.is-renaming {
+  flex: 1 1 auto;
+  padding: 0;
+}
+.ws-session-heading.is-renaming:hover {
+  background: transparent;
+}
+.ws-sess-rename-btn {
+  flex: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.ws-session-heading-wrap:hover .ws-sess-rename-btn,
+.ws-sess-rename-btn:focus-visible {
+  opacity: 1;
+}
+.ws-session-heading.is-renaming + .ws-sess-rename-btn {
+  display: none;
+}
+@media (hover: none) {
+  .ws-sess-rename-btn { opacity: 1; }
+}
+.ws-rename-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: var(--dsw-label-primary);
+  background: var(--dsw-bg-layer-1);
+  border: 1px solid var(--dsw-business);
+  border-radius: 6px;
+  padding: 2px 6px;
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-business) 22%, transparent);
+}
+.ws-tree-item-title.is-renaming {
+  overflow: visible;
+}
+.ws-tree-item:has(.ws-tree-item-title.is-renaming) .ws-tree-item-actions {
+  display: none;
+}
+
 .ws-header-right {
   display: flex;
   align-items: center;

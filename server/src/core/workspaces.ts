@@ -721,8 +721,13 @@ export class Workspaces {
     const session = this.getSession(sessionId);
     if (!session) return null;
 
-    if (typeof patch.title === 'string' && patch.title.trim()) {
-      session.title = patch.title.trim().slice(0, 120);
+    if (patch.title !== undefined) {
+      // Rename: collapse whitespace/newlines to a single line; reject blank names
+      // instead of silently keeping the old one so the UI can surface the error.
+      if (typeof patch.title !== 'string') throw new Error('title must be a string');
+      const title = patch.title.replace(/\s+/g, ' ').trim();
+      if (!title) throw new Error('title cannot be empty');
+      session.title = title.slice(0, 120);
     }
     if (typeof patch.pinned === 'boolean') session.pinned = patch.pinned;
     if (typeof patch.archived === 'boolean') {
