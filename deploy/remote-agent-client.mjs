@@ -43,6 +43,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, rmSync, 
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
+import { createProgressRelay } from './progress-relay.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // Operating rules every executing agent must follow, prepended to every prompt so a
@@ -646,7 +647,7 @@ const agySlug = (model, level) => {
   return `${model}-${level}`;
 };
 
-function runModel(agent, prompt, artDir, ctx) {
+function runModel(agent, prompt, artDir, ctx, onOutput = () => {}) {
   // Hermes fronts a local model whose own config decides reasoning, so it only gets a flag when a level was asked for.
   const asked = askedThinking(agent, ctx);
   const thinking = asked || 'medium';
@@ -682,7 +683,10 @@ function runModel(agent, prompt, artDir, ctx) {
         resolve({ ok: false, text: `STALLED: no output for ${Math.round(RECONNECT_STALL_MS / 1000)}s after "${last.trim()}" — the agent's model connection hung mid-retry\n${out}\n${err}` });
       }, RECONNECT_STALL_MS);
     };
-    child.stdout.on('data', d => { out += d; watch(d); }); child.stderr.on('data', d => { err += d; watch(stripAnsi(String(d))); });
+    // Every chunk also goes to onOutput (the live progress relay): codex exec prints
+    // its activity only on stderr and its answer on stdout at exit, so without this
+    // the dashboard saw nothing until the run ended.
+    child.stdout.on('data', d => { out += d; onOutput(d); watch(d); }); child.stderr.on('data', d => { err += d; onOutput(d); watch(stripAnsi(String(d))); });
     child.on('error', e => { clearTimeout(timer); clearTimeout(stallTimer); resolve({ ok: false, text: `SPAWN ERROR: ${e.message}` }); });
     child.on('close', code => {
       clearTimeout(timer); clearTimeout(stallTimer);
@@ -749,7 +753,23 @@ async function handle(task, workerId) {
     await tool('heartbeat', { agent_id: workerId, status: 'working', current_task: task.title });
     const inputInfo = await downloadInputs(task.id);
     if (inputInfo.files.length) console.log(`[${AGENT_NAME}] downloaded ${inputInfo.files.length} input file(s) for ${task.id}`);
-    const { ok, text } = await runModel(agent, buildPrompt(task, artDir, inputInfo), artDir, task.context);
+    // Live progress: mirror the run's output into the server's artifacts/<id>/progress.log
+    // (what GET /api/inbox/:id/progress tails), like the local dispatcher does.
+    const relay = createProgressRelay({
+      file: join(artDir, 'progress.log'),
+      header: `[${new Date().toISOString()}] ▶ ${agent.id} (${agent.exec}:${agent.model || 'default'}) started\n   task: ${task.title}\n\n`,
+      upload: async (buf) => {
+        const res = await fetch(`${URL_BASE}/api/artifacts/${encodeURIComponent(task.id)}/progress.log`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream', ...(API_KEY ? { Authorization: `Bearer ${API_KEY}` } : {}) },
+          body: buf
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      }
+    });
+    let ok, text;
+    try { ({ ok, text } = await runModel(agent, buildPrompt(task, artDir, inputInfo), artDir, task.context, d => relay.write(d))); }
+    finally { await relay.stop(); }
     // Persist the FULL transcript as result.md so it survives as a downloadable
     // artifact — the task result itself is truncated to a summary. (The local
     // dispatcher does the same; without this a long remote answer would be lost.)
