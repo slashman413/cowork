@@ -252,9 +252,15 @@ function findRateLimits(obj, depth = 0) {
   return null;
 }
 
+// Codex reports rate_limits with primary/secondary = null when its provider sends
+// no quota headers (e.g. a custom model_provider / proxy). That is surfaced as an
+// explicit `{ unavailable }` state instead of silently reporting nothing.
+const CODEX_RL_UNAVAILABLE = 'Codex reports no rate-limit windows for this account/provider (primary and secondary are null)';
+const CODEX_RL_NONE_YET = 'No Codex session has recorded a rate-limit snapshot yet';
 function probeCodexUsage() {
   // Codex CLI stamps a rate_limits snapshot into its session rollout jsonl;
-  // read the newest one (no network, no credentials).
+  // read the newest one (no network, no credentials). Returns windows[], or
+  // { unavailable: reason } when the newest snapshot carries no windows.
   const rootDir = join(os.homedir(), '.codex', 'sessions');
   const files = [];
   const walk = (dir, depth) => {
@@ -273,7 +279,11 @@ function probeCodexUsage() {
         if (!lines[i].includes('"rate_limits"')) continue;
         const ev = JSON.parse(lines[i]);
         const rl = findRateLimits(ev);
-        if (!rl) continue;
+        if (!rl) {
+          // The newest snapshot is an empty one → Codex itself has no numbers.
+          if (/"rate_limits"\s*:\s*\{/.test(lines[i])) return { unavailable: CODEX_RL_UNAVAILABLE };
+          continue;
+        }
         const atMs = ev.timestamp ? new Date(ev.timestamp).getTime() : m;
         const windows = [];
         for (const key of ['primary', 'secondary']) {
@@ -287,7 +297,7 @@ function probeCodexUsage() {
       }
     } catch { /* unreadable → next file */ }
   }
-  return null;
+  return files.length ? { unavailable: CODEX_RL_NONE_YET } : null;
 }
 
 // Google installed-app OAuth clients for refreshing Antigravity/Gemini tokens,
@@ -535,6 +545,11 @@ async function refreshUsage() {
     catch { /* fail-soft */ }
     if (!windows) continue;
     const now = new Date().toISOString();
+    if (!Array.isArray(windows)) {
+      // Explicit "rate limits unavailable" state (codex without quota headers).
+      if (typeof windows.unavailable === 'string') for (const id of ids) next[id] = { exec, windows: [], unavailable: windows.unavailable, at: now };
+      continue;
+    }
     for (const id of ids) {
       const b = AGENT[id];
       const model = b?.model ? `${b.model} ${id}` : id;

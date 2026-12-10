@@ -76,7 +76,7 @@ function usageMeters(agentIds, usage) {
   const byExec = new Map();
   for (const id of agentIds || []) {
     const u = usage?.[id];
-    if (!u?.windows?.length) continue;
+    if (!u?.windows?.length && !u?.unavailable) continue;   // explicit 'unavailable' still shows
     const existing = byExec.get(u.exec);
     if (!existing) {
       byExec.set(u.exec, { u: { ...u, windows: [...(u.windows || [])] } });
@@ -116,7 +116,7 @@ function localAgentCards(localAgents, usage) {
   const byExec = new Map();
   for (const id of localAgents || []) {
     const u = usage?.[id];
-    if (!u?.windows?.length) continue;
+    if (!u?.windows?.length && !u?.unavailable) continue;   // explicit 'unavailable' still shows
     const existing = byExec.get(u.exec);
     if (!existing) {
       byExec.set(u.exec, { u: { ...u, windows: [...(u.windows || [])] }, names: [shortAgent(id)] });
@@ -156,6 +156,14 @@ const WINDOW_NAMES = { '5h': '5-hour', '7d': 'weekly', credits: 'credits' };
 // "Weekly / Five Hour Limit Remaining" layout; every other exec (claude/codex)
 // keeps the compact used-percent rows.
 function usageExecBody(exec, u) {
+  // The agent's CLI was asked but has no quota numbers (e.g. codex behind a
+  // provider that sends no rate-limit headers): say so instead of a fake meter.
+  if (!(u.windows || []).length && u.unavailable) {
+    return `<div class="usage-row usage-unavailable" title="${esc(u.unavailable)}">
+      <span class="usage-window">limits</span>
+      <span class="usage-reset" style="color:var(--text-muted)">unavailable — ${esc(u.unavailable)}</span>
+    </div>`;
+  }
   if (exec === 'agy' && (u.windows || []).some(w => w.group || w.remainingPct != null || w.disabledNote)) {
     return agyGroupedBody(u);
   }
