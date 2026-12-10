@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Configurable integrations directory via `paths.integrations` (#59).
 - Lean-run MCP tool deny-list (`claudeMcp.deny`) and `verification-before-completion` dispatch targeting (#61).
 - Size-fit popup viewer for `.html` artifacts in the Web Dashboard (#62).
+- Rename Project Sessions inline from the Projects sidebar (pencil / double-click) or the session header; `PATCH /sessions/:id` now rejects blank titles with `400`.
 
 ### Changed
 - Added explicit Anthropic disambiguation and standardized the **Cowork MCP** display title across `README.md` and `server.json`.

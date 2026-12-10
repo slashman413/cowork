@@ -163,7 +163,9 @@
       if (!Array.isArray(workspaces)) return;
       this._wsCache = workspaces;
       const treeEl = this.contentEl?.querySelector('#ws-tree-root');
-      if (treeEl) {
+      // Skip the tree while a session name is being edited inline there, so a
+      // live refresh does not wipe the rename input mid-typing.
+      if (treeEl && !treeEl.querySelector('.ws-rename-input')) {
         treeEl.innerHTML = this._wsTreeHTML(workspaces);
         this._wsBindTree(treeEl);
         createIcons(treeEl);
@@ -442,7 +444,7 @@
                   return `<div class="ws-tree-item${sel ? ' is-selected' : ''}" data-ws-open-session="${esc(ws.id)}:${esc(s.id)}">
                     <span class="dsh-dot" data-state="${esc(sessionStateDot(s.status))}" title="${esc(sessionStateLabel(s.status))}"></span>
                     <div class="ws-tree-item-body">
-                      <div class="ws-tree-item-title">${s.pinned ? '📌 ' : ''}${esc(s.title)}</div>
+                      <div class="ws-tree-item-title" data-ws-rename-title="${esc(s.id)}" title="${esc(s.title)} — double-click to rename">${s.pinned ? '📌 ' : ''}${esc(s.title)}</div>
                       <div class="ws-tree-item-meta">
                         <span>${s.turnCount || 0} turn${s.turnCount === 1 ? '' : 's'}</span>
                         <span>·</span>
@@ -451,6 +453,7 @@
                     </div>
                     <div class="ws-tree-item-actions">
                       <button type="button" class="ws-mini-btn${s.pinned ? ' is-pinned' : ''}" data-ws-pin-session="${esc(s.id)}:${s.pinned ? '0' : '1'}" title="${s.pinned ? 'Unpin' : 'Pin session'}" aria-label="Pin session"><i data-lucide="pin"></i></button>
+                      <button type="button" class="ws-mini-btn" data-ws-rename-session="${esc(s.id)}" title="Rename session" aria-label="Rename session"><i data-lucide="pencil"></i></button>
                       <button type="button" class="ws-mini-btn" data-ws-fork-session="${esc(s.id)}" title="Fork session" aria-label="Fork session"><i data-lucide="git-branch"></i></button>
                       <button type="button" class="ws-mini-btn is-danger" data-ws-del-session="${esc(s.id)}" title="Delete session" aria-label="Delete session"><i data-lucide="trash-2"></i></button>
                     </div>
@@ -543,6 +546,29 @@
           } catch (err) { this.toast('error', err.message); }
         }));
 
+      const findSession = (sessId) => {
+        for (const w of (this._wsCache || [])) {
+          const hit = (w.sessions || []).find(x => x.id === sessId);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const startTreeRename = (sessId) => {
+        const titleEl = treeEl.querySelector(`[data-ws-rename-title="${CSS.escape(sessId)}"]`);
+        if (titleEl) this._wsInlineRename(titleEl, sessId, findSession(sessId)?.title || '');
+      };
+      treeEl.querySelectorAll('[data-ws-rename-session]').forEach(btn =>
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          startTreeRename(btn.dataset.wsRenameSession);
+        }));
+      treeEl.querySelectorAll('[data-ws-rename-title]').forEach(el =>
+        el.addEventListener('dblclick', (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+          startTreeRename(el.dataset.wsRenameTitle);
+        }));
+
       treeEl.querySelectorAll('[data-ws-fork-session]').forEach(btn =>
         btn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
@@ -575,6 +601,70 @@
             }
           } catch (err) { this.toast('error', err.message); }
         }));
+    },
+
+    /**
+     * Inline session rename: swaps `el`'s content for a text input. Enter or
+     * blur saves (PATCH /sessions/:id { title }), Escape cancels. A blank or
+     * unchanged name restores the old title without a request.
+     */
+    _wsInlineRename(el, sessId, current) {
+      if (!el || el.querySelector('.ws-rename-input')) return;
+      const original = el.innerHTML;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'ws-rename-input';
+      input.value = current;
+      input.maxLength = 120;
+      input.setAttribute('aria-label', 'Session name');
+      input.spellcheck = false;
+      el.innerHTML = '';
+      el.appendChild(input);
+      el.classList.add('is-renaming');
+      input.focus();
+      input.select();
+
+      let done = false;
+      const restore = () => {
+        el.innerHTML = original;
+        el.classList.remove('is-renaming');
+        createIcons(el);
+        // Live refreshes skip the tree while editing; catch up on any we missed.
+        this._wsScheduleRefresh();
+      };
+      const finish = async (save) => {
+        if (done) return;
+        done = true;
+        const next = input.value.replace(/\s+/g, ' ').trim();
+        if (!save || next === current) return restore();
+        if (!next) {
+          restore();
+          this.toast('rename cancelled', 'Session name cannot be empty');
+          return;
+        }
+        input.disabled = true;
+        try {
+          const updated = await this.api.patch(`/sessions/${enc(sessId)}`, { title: next });
+          for (const w of (this._wsCache || [])) {
+            const hit = (w.sessions || []).find(x => x.id === sessId);
+            if (hit) hit.title = updated.title;
+          }
+          if (this._wsCurrentSession?.id === sessId) this._wsCurrentSession.title = updated.title;
+          this.toast('session renamed', updated.title);
+          await this.renderWorkspaces({ soft: true });
+        } catch (err) {
+          restore();
+          this.toast('error', err.message);
+        }
+      };
+      input.addEventListener('keydown', (ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+      });
+      input.addEventListener('blur', () => finish(true));
+      input.addEventListener('click', (ev) => ev.stopPropagation());
+      input.addEventListener('dblclick', (ev) => ev.stopPropagation());
     },
 
     /**
@@ -630,7 +720,9 @@
               <i data-lucide="arrow-left"></i><span>Projects</span>
             </button>
             <select id="ws-header-switch" class="ws-ws-select" aria-label="Switch project">${wsOpts}</select>
-            ${subtitle ? `<span class="ws-session-heading" title="${esc(subtitle)}">${esc(subtitle)}</span>` : ''}
+            ${subtitle ? (mode === 'session'
+              ? `<span class="ws-session-heading-wrap"><span class="ws-session-heading is-renameable" id="ws-sess-title" title="${esc(subtitle)} — double-click to rename">${esc(subtitle)}</span><button type="button" class="ws-mini-btn ws-sess-rename-btn" id="ws-sess-rename" title="Rename session" aria-label="Rename session"><i data-lucide="pencil"></i></button></span>`
+              : `<span class="ws-session-heading" title="${esc(subtitle)}">${esc(subtitle)}</span>`) : ''}
           </div>
           <div class="ws-header-right">
             <div class="ws-mode-tabs" role="tablist" aria-label="Project view">
@@ -957,6 +1049,11 @@
       // Scroll to latest turn
       const scrollEl = mainEl.querySelector('#ws-turns-scroll');
       if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+
+      const headTitleEl = mainEl.querySelector('#ws-sess-title');
+      const startHeadRename = () => this._wsInlineRename(headTitleEl, session.id, session.title);
+      headTitleEl?.addEventListener('dblclick', startHeadRename);
+      mainEl.querySelector('#ws-sess-rename')?.addEventListener('click', startHeadRename);
 
       mainEl.querySelector('#ws-sess-pause')?.addEventListener('click', async () => {
         try {
