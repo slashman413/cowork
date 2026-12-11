@@ -46,7 +46,7 @@
 **1. Start the Cowork MCP hub** (one-line Docker container — or clone and run `deploy/install-server.sh`):
 
 ```bash
-docker run -d --name cowork -p 6868:6868 -e COWORK_API_KEY=change-me -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.5
+docker run -d --name cowork -p 6868:6868 -e COWORK_API_KEY=change-me -v cowork-data:/data ghcr.io/slashman413/cowork:2.0
 ```
 
 <sub>Omit <code>-e COWORK_API_KEY=change-me</code> to auto-generate a token printed once in <code>docker logs cowork</code>. Open <code>http://localhost:6868/?apiKey=change-me</code> for the dashboard.</sub>
@@ -145,7 +145,7 @@ deploy/install-skill.sh     # 2) wire the Cowork MCP connection into your agent 
 
 Then open **http://localhost:6868** — the dashboard is live: create a task, the dispatcher
 routes it across your agent fallback chains, and results plus artifacts land back on the task
-card. Running a hub-only container instead? `docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.5`.
+card. Running a hub-only container instead? `docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:2.0`.
 
 <sub>Full walkthrough, manual steps and per-client wiring → [Quick Start](#quick-start) · [Connecting agents](#connecting-ai-agents) · [MCP Client Setup Guide](docs/mcp-setup.md)</sub>
 
@@ -292,7 +292,7 @@ to do it by hand.
 ### Container (hub only)
 
 ```bash
-docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.5
+docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:2.0
 docker logs <container>   # first start prints the generated API key once
 ```
 
