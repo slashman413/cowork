@@ -1,3 +1,5 @@
+[![Listed in Awesome MCP Servers](https://sagargupta.online/awesome-mcp-servers/badge.svg)](https://github.com/Sagargupta16/awesome-mcp-servers)
+
 <div align="center">
 
 # 🤝 Cowork MCP — Self-Hosted Multi-Agent Task Queue & MCP Control Plane
