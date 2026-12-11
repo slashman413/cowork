@@ -98,6 +98,10 @@ export function createRecipeRouter(recipes: Recipes, store: Store): Router {
         scheduledAt: typeof body.scheduledAt === 'string' ? body.scheduledAt : undefined,
         recurrence: body.recurrence ?? undefined,
       });
+      // v2 (V2-UI R7): preferences instead of a lock — prefer the good-run agent, never pin it.
+      const cont = typeof body.continuedFromAgent === 'string' && body.continuedFromAgent.trim() ? body.continuedFromAgent.trim() : '';
+      const prefer = body.prefer && typeof body.prefer === 'object' && !Array.isArray(body.prefer) ? body.prefer : undefined;
+      if (cont || prefer) (params as any).context = { ...((params as any).context || {}), ...(cont ? { continuedFromAgent: cont } : {}), ...(prefer ? { prefer } : {}) };
       const skip = Array.isArray(body.skipInputs) ? body.skipInputs.map(String) : [];
       const staged = [...recipes.stageInputs(r, skip), ...(Array.isArray(body.inputs) ? body.inputs : [])];
       const task = store.createTask(params, { inputs: staged });

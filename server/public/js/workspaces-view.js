@@ -798,7 +798,7 @@
     },
 
     _wsRenderNewWorkspace(mainEl) {
-      const agentOpts = [`<option value="">Auto — route via agent chain</option>`]
+      const agentOpts = [`<option value="">🤖 Auto — Cowork picks the best available agent</option>`]
         .concat(selectableAgentIds(this._wsAgents || {}).map(id => `<option value="${esc(id)}">${esc(id)}</option>`)).join('');
 
       mainEl.innerHTML = `
@@ -829,8 +829,8 @@
               </div>
               <div class="dsh-inline-drawer-grid">
                 <div class="dsh-inline-field">
-                  <label for="ws-f-agent">Default agent</label>
-                  <select id="ws-f-agent">${agentOpts}</select>
+                  <label for="ws-f-agent">Preferred agent (optional)</label>
+                  <select id="ws-f-agent" data-routing-auto="compact">${agentOpts}</select>
                 </div>
                 <div class="dsh-inline-field">
                   <label for="ws-f-thinking">Default thinking</label>
@@ -1006,9 +1006,9 @@
         <button type="button" class="dsh-icon-btn" id="ws-sess-fork" title="Fork session" aria-label="Fork session"><i data-lucide="git-branch"></i></button>
         <button type="button" class="dsh-icon-btn" id="ws-sess-new" title="New session" aria-label="New session"><i data-lucide="plus"></i></button>`;
 
-      const agentOpts = [`<option value="">Auto agent</option>`]
+      const agentOpts = [`<option value="">🤖 Auto</option>`]
         .concat(selectableAgentIds(this._wsAgents || {}).map(id =>
-          `<option value="${esc(id)}"${id === (session.agent || ws.defaultAgent || '') ? ' selected' : ''}>${esc(shortAgent(id))}</option>`)).join('');
+          `<option value="${esc(id)}">${esc(shortAgent(id))}</option>`)).join('');
 
       const autoOn = session.autoPstackSkills !== false && ws.pstackAutoSkills !== false;
 
@@ -1028,7 +1028,7 @@
               <div class="ws-composer-bar">
                 <div class="ws-composer-controls">
                   <button type="button" class="dsh-icon-btn ws-attach-btn" id="ws-comp-attach" title="Attach files (or paste / drag-and-drop)" aria-label="Attach files"><i data-lucide="paperclip"></i></button>
-                  <select id="ws-comp-agent" class="ws-composer-select" aria-label="Session agent">${agentOpts}</select>
+                  <select id="ws-comp-agent" class="ws-composer-select" aria-label="Session agent" data-routing-auto data-continue-from="${esc(session.agent || ws.defaultAgent || '')}">${agentOpts}</select>
                   <select id="ws-comp-thinking" class="ws-composer-select" aria-label="Thinking level">${thinkingOptions(session.thinking || ws.defaultThinking || '')}</select>
                   <button type="button" class="ws-pstack-toggle${autoOn ? ' is-on' : ''}" id="ws-comp-pstack" aria-pressed="${autoOn}" title="Automatically resolve & inject vendored pstack skills for each turn">
                     <i data-lucide="sparkles"></i><span>pstack: ${autoOn ? 'auto' : 'manual'}</span>
@@ -1183,9 +1183,11 @@
         if (sendBtn.disabled) return;
         sendBtn.disabled = true;
         try {
-          const agent = mainEl.querySelector('#ws-comp-agent')?.value || undefined;
+          const routing = window.CoworkRouting ? window.CoworkRouting.readControl(mainEl, 'ws-comp-agent') : { agent: mainEl.querySelector('#ws-comp-agent')?.value };
+          const agent = routing.agent || undefined;
           const thinking = mainEl.querySelector('#ws-comp-thinking')?.value || undefined;
           const body = { prompt, agent, thinking };
+          if (!agent) { body.auto = true; if (routing.continuedFromAgent) body.continuedFromAgent = routing.continuedFromAgent; if (routing.prefer) body.prefer = routing.prefer; }
           if (files.length) body.inputs = await this.uploadInputFiles(files);
           const out = await this.api.post(`/sessions/${enc(session.id)}/messages`, body);
           inputEl.value = '';
@@ -1246,7 +1248,7 @@
         ['', 'All'], ['in-progress', 'Working'], ['pending', 'Pending'],
         ['wait-input', 'Waiting'], ['done', 'Done'], ['failed', 'Failed'],
       ];
-      const agentOpts = [`<option value="">Auto agent</option>`]
+      const agentOpts = [`<option value="">🤖 Auto</option>`]
         .concat(selectableAgentIds(this._wsAgents || {}).map(id =>
           `<option value="${esc(id)}"${id === (ws.defaultAgent || '') ? ' selected' : ''}>${esc(shortAgent(id))}</option>`)).join('');
 
@@ -1277,7 +1279,7 @@
                 </div>
                 <div class="dsh-inline-field">
                   <label for="ws-qt-agent">Agent</label>
-                  <select id="ws-qt-agent">${agentOpts}</select>
+                  <select id="ws-qt-agent" data-routing-auto>${agentOpts}</select>
                 </div>
               </div>
               <div class="dsh-inline-drawer-foot">
@@ -1351,12 +1353,13 @@
         submitBtn.disabled = true;
         errEl.textContent = '';
         try {
-          const agent = mainEl.querySelector('#ws-qt-agent').value || undefined;
+          const routing = window.CoworkRouting ? window.CoworkRouting.readControl(mainEl, 'ws-qt-agent') : { agent: mainEl.querySelector('#ws-qt-agent').value };
+          const agent = routing.agent || undefined;
           await this.api.post(`/workspaces/${enc(ws.id)}/tasks`, {
             title,
             description,
             priority: mainEl.querySelector('#ws-qt-priority').value,
-            context: agent ? { agent } : {},
+            context: window.CoworkRouting ? window.CoworkRouting.applyToContext({}, routing) : (agent ? { agent } : {}),
           });
           this._wsTaskFormOpen = false;
           this.toast('task created', `Scoped to ${ws.name}`);
@@ -1369,7 +1372,7 @@
     },
 
     _wsRenderSettings(mainEl, ws) {
-      const agentOpts = [`<option value="">Auto — route via agent chain</option>`]
+      const agentOpts = [`<option value="">🤖 Auto — Cowork picks the best available agent</option>`]
         .concat(selectableAgentIds(this._wsAgents || {}).map(id =>
           `<option value="${esc(id)}"${id === (ws.defaultAgent || '') ? ' selected' : ''}>${esc(id)}</option>`)).join('');
       const selectedSkills = new Set(ws.pinnedSkills || []);

@@ -49,6 +49,20 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
   /** rerun / reassign / continue take an optional { thinking } for the coming run. */
   const withThinking = (task: any, body: any) =>
     task && typeof body?.thinking === 'string' ? store.updateTask(task.id, { thinking: body.thinking }) ?? task : task;
+  /** v2 (V2-UI R2): rerun / reassign / continue bodies may carry routing PREFERENCES instead of
+   *  a pin: `prefer` ({local, family, avoid[]}) and `continuedFromAgent` (soft affinity). */
+  const withRouting = (task: any, body: any) => {
+    if (!task) return task;
+    const prefer = body?.prefer && typeof body.prefer === 'object' && !Array.isArray(body.prefer) ? body.prefer : undefined;
+    const cont = typeof body?.continuedFromAgent === 'string' && body.continuedFromAgent.trim() ? body.continuedFromAgent.trim() : undefined;
+    if (!prefer && !cont) return task;
+    const fresh = store.getTask(task.id);
+    if (!fresh) return task;
+    fresh.context = { ...(fresh.context || {}), ...(prefer ? { prefer } : {}), ...(cont ? { continuedFromAgent: cont } : {}) };
+    delete (fresh.context as any).requirements; // re-derive with the new preferences
+    store.saveTask(fresh);
+    return fresh;
+  };
 
   router.get('/workers', (req, res) => {
     res.json(store.getActiveWorkers({
@@ -264,7 +278,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       if (!legacyPinGate(store, agent, res)) return;
       const scheduledAt = typeof req.body?.scheduledAt === 'string' ? req.body.scheduledAt
         : typeof req.body?.scheduled_at === 'string' ? req.body.scheduled_at : undefined;
-      const task = withThinking(store.rerunTask(req.params.id, agent, { scheduledAt }), req.body);
+      const task = withRouting(withThinking(store.rerunTask(req.params.id, agent, { scheduledAt }), req.body), req.body);
       if (!task) return res.status(404).json({ error: 'Task not found or not in a re-runnable (failed) state' });
       res.json(task);
     } catch (e: any) {
@@ -279,7 +293,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
     try {
       const agent = typeof req.body?.agent === 'string' ? req.body.agent : '';
       if (!legacyPinGate(store, agent, res)) return;
-      const task = withThinking(store.reassignTask(req.params.id, agent), req.body);
+      const task = withRouting(withThinking(store.reassignTask(req.params.id, agent), req.body), req.body);
       if (!task) return res.status(409).json({ error: 'Task not found or already started — only pending/scheduled tasks can be reassigned (re-run a failed one instead)' });
       res.json(task);
     } catch (e: any) {
@@ -388,8 +402,14 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       if ('recurrence' in b) {
         patch.recurrence = (b.recurrence === null || b.recurrence === '') ? null : b.recurrence;
       }
-      const task = store.updateTask(req.params.id, patch);
-      if (!task) return res.status(404).json({ error: 'Task not found' });
+      const updated = store.updateTask(req.params.id, patch);
+      if (!updated) return res.status(404).json({ error: 'Task not found' });
+      // v2 preferences (V2-UI R2): '' / null clears them; an object sets them.
+      const task = 'prefer' in c
+        ? (c.prefer && typeof c.prefer === 'object' && !Array.isArray(c.prefer)
+          ? withRouting(updated, { prefer: c.prefer })
+          : (() => { const t = store.getTask(updated.id); if (t?.context?.prefer) { delete t.context.prefer; delete t.context.requirements; store.saveTask(t); } return t || updated; })())
+        : updated;
       res.json(task);
     } catch (e: any) {
       res.status(400).json({ error: e.message });
@@ -412,7 +432,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       const inputs = Array.isArray(req.body?.inputs) ? req.body.inputs : undefined;
       const scheduledAt = typeof req.body?.scheduledAt === 'string' ? req.body.scheduledAt
         : typeof req.body?.scheduled_at === 'string' ? req.body.scheduled_at : undefined;
-      const task = withThinking(store.continueTask(req.params.id, agent, { prompt, inputs, scheduledAt }), req.body);
+      const task = withRouting(withThinking(store.continueTask(req.params.id, agent, { prompt, inputs, scheduledAt }), req.body), req.body);
       if (!task) return res.status(400).json({ error: 'Task not found or not in a continuable (finished-success) state' });
       res.status(201).json(task);
     } catch (e: any) {

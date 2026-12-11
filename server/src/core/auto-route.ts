@@ -17,7 +17,7 @@ import type { AgentConfig, Config, Task } from '../types.js';
 import {
   planRoute, requirementsFor, resolveModel, wantsPersona, recordOutcome,
   type Capability, type CapabilityRegistry, type ObservedStats, type RouteDecision,
-  type RouteOutcome, type TaskRequirements, type ModelFamily, CAPABILITIES,
+  type RouteOutcome, type TaskRequirements, type ModelFamily, type RouteConstraint, type RouteAffinity, CAPABILITIES,
 } from './capabilities.js';
 import type { Budget } from './work-roles.js';
 
@@ -236,12 +236,33 @@ export function requirementsForTask(
   if (isRequirements(ctx.requirements)) return ctx.requirements;
   const role = roleForContext(reg, ctx, persona);
   const budget = (config.orchestration as any)?.workRoles?.budget as Budget | undefined;
+  const pref = preferFromContext(ctx);
+  const affinity: RouteAffinity = {
+    ...(typeof ctx.continuedFromAgent === 'string' && ctx.continuedFromAgent ? { continueFromAgent: ctx.continuedFromAgent } : {}),
+    ...pref.affinity,
+  };
   return requirementsFor(reg, role, {
     source: ctx.workRole ? 'router' : 'internal',
     budget,
-    constraints: reviewConstraint(reg, config, ctx.reviewOf),
-    ...(typeof ctx.continuedFromAgent === 'string' ? { affinity: { continueFromAgent: ctx.continuedFromAgent } } : {}),
+    constraints: [...reviewConstraint(reg, config, ctx.reviewOf), ...pref.constraints],
+    ...(Object.keys(affinity).length ? { affinity } : {}),
   });
+}
+
+const PREFER_FAMILIES = ['claude', 'gemini', 'openai', 'qwen', 'deepseek'];
+
+/** v2 dashboard preferences (V2-UI R2): `context.prefer = { local?, family?, avoid?[] }` →
+ *  hard constraints (location / exclude) + a soft family affinity. Never an agent pin. */
+export function preferFromContext(ctx: Record<string, any> = {}): { constraints: RouteConstraint[]; affinity: RouteAffinity } {
+  const p = ctx.prefer && typeof ctx.prefer === 'object' && !Array.isArray(ctx.prefer) ? ctx.prefer : {};
+  const constraints: RouteConstraint[] = [];
+  const affinity: RouteAffinity = {};
+  if (p.local === true) constraints.push({ kind: 'location', value: 'local' });
+  const avoid = Array.isArray(p.avoid) ? p.avoid.filter((a: unknown) => typeof a === 'string' && a.trim()) : [];
+  if (avoid.length) constraints.push({ kind: 'exclude', agents: avoid });
+  const fam = p.family === 'gpt' ? 'openai' : p.family;
+  if (typeof fam === 'string' && PREFER_FAMILIES.includes(fam)) affinity.preferFamily = fam as ModelFamily;
+  return { constraints, affinity };
 }
 
 /** A legacy pin becomes constraints + affinity, never an agent id:

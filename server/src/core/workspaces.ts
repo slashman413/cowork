@@ -98,6 +98,11 @@ export interface SendSessionMessageInput {
   skills?: string[];
   priority?: Task['priority'];
   isResume?: boolean;
+  /** v2 (V2-UI R8): true = no pin; the session's last agent becomes a soft preference
+   *  (context.continuedFromAgent) and `prefer` adds {local, family, avoid[]}. */
+  auto?: boolean;
+  continuedFromAgent?: string;
+  prefer?: { local?: boolean; family?: string; avoid?: string[] };
 }
 
 const VALID_ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -977,7 +982,11 @@ export class Workspaces {
       session.title = deriveSessionTitleFromPrompt(prompt);
     }
 
-    const chosenAgent = (typeof input.agent === 'string' && input.agent.trim())
+    const autoRoute = input.auto === true && !(typeof input.agent === 'string' && input.agent.trim());
+    const preferAgent = autoRoute
+      ? ((typeof input.continuedFromAgent === 'string' && input.continuedFromAgent.trim()) || '')
+      : '';
+    const chosenAgent = autoRoute ? undefined : (typeof input.agent === 'string' && input.agent.trim())
       ? input.agent.trim()
       : (session.agent || ws.defaultAgent);
     const chosenThinking = (typeof input.thinking === 'string' && input.thinking.trim())
@@ -1053,6 +1062,8 @@ export class Workspaces {
       pstackSkillReasons: pstackReasons,
       ...(session.lastTaskId ? { continuedFrom: session.lastTaskId } : {}),
       ...(chosenAgent ? { agent: chosenAgent } : {}),
+      ...(preferAgent ? { continuedFromAgent: preferAgent } : {}),
+      ...(autoRoute && input.prefer && typeof input.prefer === 'object' && !Array.isArray(input.prefer) ? { prefer: input.prefer } : {}),
       ...(chosenThinking ? { thinking: chosenThinking } : {}),
     };
 

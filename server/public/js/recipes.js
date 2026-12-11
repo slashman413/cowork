@@ -92,11 +92,11 @@
    * router chooses one per run. `extra` adds the agent that made the good run
    * when it is no longer in the registry, so a saved pin is never silently lost.
    */
-  const runSetupHTML = (prefix, ids, { agent = '', thinking = '', goodAgent = '', autoLabel = 'Auto (router picks)' } = {}) => {
+  const runSetupHTML = (prefix, ids, { agent = '', thinking = '', goodAgent = '', preferAgent = '', autoLabel = '🤖 Auto' } = {}) => {
     const list = [['', autoLabel], ...(agent && !ids.includes(agent) ? [[agent, agent]] : []), ...ids.map((b) => [b, b])];
     const agentOpts = list.map(([v, l]) => `<option value="${esc(v)}"${v === agent ? ' selected' : ''}>${esc(l)}${v && v === goodAgent ? ' · made the good run' : ''}</option>`).join('');
     return `<div class="rcp-row rcp-row-wrap">
-      <label class="rcp-field rcp-grow"><span>Agent</span><select id="${prefix}-agent" class="rcp-in">${agentOpts}</select></label>
+      <label class="rcp-field rcp-grow"><span>Agent</span><select id="${prefix}-agent" class="rcp-in" data-routing-auto data-continue-from="${esc(preferAgent || goodAgent || '')}">${agentOpts}</select></label>
       <label class="rcp-field rcp-grow"><span>Thinking</span><select id="${prefix}-thinking" class="rcp-in">${thinkingOptions(thinking)}</select></label>
     </div>`;
   };
@@ -214,7 +214,7 @@
       };
       const agentDefault = r.carry.agentMode === 'lock' ? (r.carry.agent || '') : '';
       const setup = runSetupHTML('rcp-run', r.carry.agent && !ids.includes(r.carry.agent) ? [r.carry.agent, ...ids] : ids,
-        { agent: agentDefault, thinking: r.carry.thinking || '', goodAgent: r.origin ? r.carry.agent : '' });
+        { agent: agentDefault, thinking: r.carry.thinking || '', goodAgent: r.origin ? r.carry.agent : '', preferAgent: r.carry.agent || '' });
       const { content, close } = this._rcpModal(`
         <div class="rcp-modal-head"><span class="rcp-icon"><i data-lucide="${esc(r.icon)}"></i></span>
           <div><h3>${esc(r.name)}</h3><p class="rcp-modal-sub">${esc(r.purpose || 'Fill in the fields and run.')}</p></div></div>
@@ -239,7 +239,10 @@
         for (const f of r.fields) values[f.key] = content.querySelector(`#rcp-v-${f.key}`).value;
         // Thinking is always sent: the picker starts on the recipe's level, so
         // "Default" here explicitly means the agent's own default for this run.
-        const body = { values, agent: content.querySelector('#rcp-run-agent').value, thinking: content.querySelector('#rcp-run-thinking').value };
+        const routing = window.CoworkRouting ? window.CoworkRouting.readControl(content, 'rcp-run-agent') : { agent: content.querySelector('#rcp-run-agent').value };
+        const body = { values, agent: routing.agent || '', thinking: content.querySelector('#rcp-run-thinking').value };
+        if (routing.continuedFromAgent) body.continuedFromAgent = routing.continuedFromAgent;
+        if (routing.prefer) body.prefer = routing.prefer;
         const extra = content.querySelector('#rcp-extra').value.trim();
         if (extra) body.extra = extra;
         const at = content.querySelector('#rcp-at').value;
@@ -274,7 +277,7 @@
         : '<p class="rcp-note">No runs yet. Press Run to make the first one.</p>';
       const carry = r.carry;
       const facts = [
-        ['Agent', carry.agent ? `${carry.agent} (${carry.agentMode === 'lock' ? 'always' : 'suggested'})` : 'router picks'],
+        ['Agent', carry.agent ? `${carry.agent} (${carry.agentMode === 'lock' ? 'always — being phased out' : 'preferred'})` : 'Auto'],
         ['Thinking', carry.thinking || 'agent default'],
         ['Tier', carry.tier], ['Timebox', carry.timeboxMin ? `${carry.timeboxMin} min` : null],
         ['Input files', carry.inputs.length ? carry.inputs.join(', ') : null],
@@ -366,7 +369,7 @@
           <div class="rcp-row rcp-row-wrap">
             <label class="rcp-field rcp-timebox"><span>Timebox <em>(minutes, optional)</em></span><input id="rcp-e-timebox" class="rcp-in" type="number" min="1" step="1" inputmode="numeric" placeholder="none" value="${d.carry.timeboxMin || ''}"></label>
           </div>
-          <label class="rcp-switch" id="rcp-lock-row"><input type="checkbox" id="rcp-lock"${d.carry.agentMode === 'lock' ? ' checked' : ''}><span>Always use the selected agent<br><em>Off: the router picks an agent each run (can be cheaper), and the selected agent is one tap away on the Run sheet.</em></span></label>
+          <label class="rcp-switch" id="rcp-lock-row"><input type="checkbox" id="rcp-lock"${d.carry.agentMode === 'lock' ? ' checked' : ''}><span>Always use the selected agent (being phased out)<br><em>Off (recommended): Cowork picks the agent each run and prefers the selected one; an exact agent is one tap away on the Run sheet.</em></span></label>
           ${carryRows.length ? `<div class="rcp-carry">${carryRows.map(([k, l, v]) => `
             <label class="rcp-check"><input type="checkbox" data-keep="${k}" checked><span><b>${l}</b> <span class="rcp-muted">${esc(v)}</span></span></label>`).join('')}</div>` : ''}
 
