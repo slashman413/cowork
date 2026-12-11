@@ -13,6 +13,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 [![MCP Compatible](https://img.shields.io/badge/MCP-Streamable%20HTTP-8A2BE2?style=for-the-badge&logo=anthropic)](https://modelcontextprotocol.io)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=for-the-badge)](https://github.com/slashman413/cowork/pulls)
+[![Emerging in Awesome AI Agents](https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da?style=for-the-badge)](https://github.com/NipunaRanasinghe/awesome-ai-agents/blob/main/EMERGING.md)
 
 [![slashman413/cowork MCP server](https://glama.ai/mcp/servers/slashman413/cowork/badges/score.svg)](https://glama.ai/mcp/servers/slashman413/cowork)
 
