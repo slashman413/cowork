@@ -145,3 +145,13 @@ test('store serves the template until a live file exists, then hot-reloads it', 
   assert.equal(v2.errors.length, 1);
   assert.match(v2.errors[0], /layout\.json/);
 });
+
+test('repo layout.json footer version matches server/package.json version', () => {
+  // The sidebar footer is a hand-written string; v2.0.0 shipped with it still
+  // saying v1.0.0. Fail the build on the next version bump if it drifts again.
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(path.dirname(LAYOUT_TEMPLATE), 'server/package.json'), 'utf-8'));
+  const v = normalizeLayout(JSON.parse(fs.readFileSync(LAYOUT_TEMPLATE, 'utf-8')), LAYOUT_TEMPLATE);
+  const m = v.brand.footer.match(/v(\d+\.\d+\.\d+)/);
+  assert.ok(m, `footer "${v.brand.footer}" should carry a vX.Y.Z version`);
+  assert.equal(m![1], pkg.version);
+});
