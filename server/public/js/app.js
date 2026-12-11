@@ -3137,16 +3137,8 @@ class App {
     const chain = failedAgents.map(f => ({ agent: f.agent, reason: f.reason || 'failed', ok: false }));
     const lastFailed = failedAgents.length ? failedAgents[failedAgents.length - 1].agent : null;
     if (agentLabel && agentLabel !== lastFailed) chain.push({ agent: agentLabel, ok: !failed, final: true });
-    const chainHtml = chain.length > 1 || (chain.length === 1 && !chain[0].ok) ? `<div class="dsh-section">
-      <div class="dsh-section-label">Agent chain</div>
-      <div style="display:flex;flex-direction:column;gap:5px">
-        ${chain.map((r, i) => `<div style="display:flex;align-items:center;gap:8px;font-size:12.5px">
-          <span style="width:14px;text-align:right;color:var(--dsw-label-caption);font-variant-numeric:tabular-nums">${i + 1}</span>
-          <span class="dsh-tag${r.ok ? ' is-success' : (r.final ? ' is-business' : ' is-error')}">${r.ok ? '✓' : (r.final ? '●' : '✗')} ${esc(r.agent)}</span>
-          ${r.reason ? `<span style="color:var(--dsw-label-tertiary)">${esc(r.reason)}</span>` : ''}
-        </div>`).join('')}
-      </div>
-    </div>` : '';
+    // v2.0 (R1): one "Routing" section — planned order, trial/below-bar/pin badges, scores.
+    const chainHtml = window.CoworkRouting ? window.CoworkRouting.sectionHTML(t, chain) : '';
 
     const hasAcceptance = Array.isArray(c.acceptance) && c.acceptance.length > 0;
     const acceptanceHtml = hasAcceptance ? `<div class="dsh-section">
@@ -4559,6 +4551,9 @@ class App {
       this.api.get('/roles-config'), this.api.get('/agents'), this.api.get('/chains'),
       this.api.get('/integrations/defaults').catch(() => null)
     ]);
+    // v2.0 (R5): with automatic routing on, these chains are only the fallback.
+    const routingSt = window.CoworkRouting ? await window.CoworkRouting.status().catch(() => null) : null;
+    const autoOn = routingSt?.mode === 'on';
     const tiers = chains.tiers || {};
     const TIERS = [
       ['mechanical', 'Mechanical', 'Lookups, formatting, simple edits.'],
@@ -4593,10 +4588,11 @@ class App {
       + chainEditor(tiers[t], agents, 'tier:' + t))).join('');
 
     const personaNote = card(head('Personas', integ ? badge(`${integ.personas} installed`, '#7C3AED') : '')
-      + `<p style="font-size:0.8rem;color:var(--text-muted);margin:4px 0">Personas come from installed persona-pack integrations (default: <code>msitarzewski/agency-agents</code>). The router reads each task brief and picks the matching persona automatically (LLM router, with a keyword match as fallback); the persona shapes the agent's prompt, while the tier + default chain pick the agent. Manage packs on the <a href="/integrations.html">Integrations</a> page.</p>`);
+      + `<p style="font-size:0.8rem;color:var(--text-muted);margin:4px 0">Personas come from installed persona-pack integrations (default: <code>msitarzewski/agency-agents</code>). The router reads each task brief and picks the matching persona automatically (LLM router, with a keyword match as fallback); the persona shapes the agent's prompt${autoOn ? ' (in v2 only for qwen3.8-27b; other agents get a short role line), while Cowork\'s automatic routing picks the agent' : ', while the tier + default chain pick the agent'}. Manage packs on the <a href="/integrations.html">Integrations</a> page.</p>`);
 
     this.contentEl.innerHTML = `
-      <p style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:6px">Each task runs on an <b>agent fallback chain</b>, tried in order until one succeeds. A special <b>role</b> uses its own chain; every other task tries its work-role <b>tier</b> first, then the <b>default</b> chain. Changes save instantly.</p>
+      ${autoOn ? `<div class="dsh-callout is-info" data-routing-callout style="font-size:0.85rem;margin-bottom:var(--space-md)">🤖 <b>Automatic routing is on.</b> Cowork picks the agent for each task from what the work needs. The chains below are only a <b>fallback</b> when no agent qualifies, plus the special roles. Change this under <a href="#config">Config → Orchestration → Routing (v2)</a>.</div>` : ''}
+      <p style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:6px">${autoOn ? 'Fallback chains: ' : ''}Each task runs on an <b>agent fallback chain</b>, tried in order until one succeeds. A special <b>role</b> uses its own chain; every other task tries its work-role <b>tier</b> first, then the <b>default</b> chain. Changes save instantly.</p>
       <p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:var(--space-md)">${enabledCount} of ${totalCount} agents enabled — pickers list only enabled agents; disabled ones in a chain are shown struck through and skipped. Enable/disable on the <a href="#agents">Agents</a> page.</p>
       ${h3('Special roles', '— run directly, not via a persona')}${roleCards || muted('none configured')}
       ${h3('Default chain', '— same chain as on the Agents page')}${card(chainEditor(defaultChain, agents, 'default:', { emptyText: 'empty — tasks with no override have nowhere to run' }))}

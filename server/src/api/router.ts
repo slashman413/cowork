@@ -14,6 +14,7 @@ import { sharpenInBackground } from '../core/sharpener.js';
 import { applyPstackCommand, PLAYBOOK_KEYS, DEFAULT_PSTACK_SKILLS_DIR } from '../core/playbooks.js';
 import { boundTaskArtifacts } from '../core/artifact-list.js';
 import { autoRouteConfig, pinPolicy, pinSunset } from '../core/auto-route.js';
+import { validateAutoRoute } from './orchestration.js';
 
 /** v2.0 legacy-pin gate (CEO decision 3: converted with a warning for 7 days after P2, then 400).
  *  Returns false after answering 400 AGENT_PIN_REMOVED; otherwise sets Deprecation/Sunset headers
@@ -518,6 +519,8 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       if (!newConfig || typeof newConfig !== 'object') {
         throw new Error('Invalid config body');
       }
+      const arErrors = validateAutoRoute(newConfig.orchestration?.autoRoute);
+      if (arErrors.length) throw new Error(arErrors.join('; '));
 
       const configPath = activeConfigPath();
       let current: any = {};

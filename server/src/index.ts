@@ -17,6 +17,7 @@ import { correctLoop } from './core/correct-loop.js';
 import { readRulings } from './core/rulings.js';
 import { createMcpServer } from './mcp/server.js';
 import { createApiRouter } from './api/router.js';
+import { createOrchestrationRouter } from './api/orchestration.js';
 import { createGoalRouter } from './api/goals.js';
 import { createRecipeRouter } from './api/recipes.js';
 import { createWorkspaceRouter } from './api/workspaces.js';
@@ -350,6 +351,9 @@ async function main() {
   // Dispatcher: executes role-tagged inbox tasks by spawning platform CLIs.
   const dispatcher = new Dispatcher(config, store, eventBus, goals);
   dispatcher.start();
+
+  // v2.0 dashboard orchestration API (status / route preview / routing health).
+  app.use('/api', createOrchestrationRouter(() => config));
 
   app.get('/api/dispatcher', (_req, res) => {
     res.json({
