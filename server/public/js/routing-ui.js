@@ -301,6 +301,44 @@
       .observe(document.documentElement, { childList: true, subtree: true });
   } catch { /* non-browser */ }
 
-  window.CoworkRouting = { status, cachedStatus, sectionHTML, deprecationBannerHTML, validateAutoRoute,
+  /** R9: "Likely: A → B (role · estimate)" under an Auto control. Read-only POST /api/route/preview,
+   *  debounced on title/description edits and on control changes. Hidden when an exact agent is picked. */
+  function attachPreview(root, id, sel = {}) {
+    const ctl = root.querySelector(`#${CSS.escape(id)}`);
+    if (!ctl || ctl.dataset.routingPreview) return;
+    ctl.dataset.routingPreview = '1';
+    const line = document.createElement('div');
+    line.setAttribute('data-routing-preview', id);
+    line.style.cssText = 'font-size:12.5px;color:var(--text-muted,#888);margin:2px 0 8px';
+    const anchor = root.querySelector(`[data-routing-banner="${CSS.escape(id)}"]`) || root.querySelector(`[data-routing-adv="${CSS.escape(id)}"]`) || ctl;
+    anchor.insertAdjacentElement('afterend', line);
+    let timer = 0, seq = 0;
+    const run = async () => {
+      const mine = ++seq;
+      const r = readControl(root, id);
+      if (r.agent) { line.textContent = `📌 Exact agent — Cowork's planner is skipped for this task.`; return; }
+      const title = sel.title ? root.querySelector(sel.title)?.value || '' : '';
+      const description = sel.description ? root.querySelector(sel.description)?.value || '' : '';
+      if (!title.trim() && !description.trim()) { line.textContent = ''; return; }
+      const context = {};
+      if (r.prefer) context.prefer = r.prefer;
+      if (r.continuedFromAgent) context.continuedFromAgent = r.continuedFromAgent;
+      try {
+        const p = await window.api.post('/route/preview', { title, description, context });
+        if (mine !== seq) return;
+        if (!p?.chain?.length) { line.textContent = '⚠ No agent currently qualifies — Cowork will fall back to the default agents.'; return; }
+        const names = p.chain.slice(0, 2).map(agentShort).join(' → ');
+        const bits = [roleLabel(p.role) + (p.roleSource === 'keyword' ? ' (guessed from the text)' : ''), p.budget ? `${p.budget} budget` : ''].filter(Boolean).join(', ');
+        line.textContent = `Likely: ${names} · ${bits} · estimate${p.belowBar ? ' · ⚠ below the quality bar' : ''}`;
+        line.title = (p.reasons || []).join('\n');
+      } catch { if (mine === seq) line.textContent = ''; }
+    };
+    const kick = () => { clearTimeout(timer); timer = setTimeout(run, 450); };
+    for (const q of [sel.title, sel.description]) if (q) root.querySelector(q)?.addEventListener('input', kick);
+    root.addEventListener('change', (e) => { if (e.target?.id?.startsWith(id)) kick(); });
+    kick();
+  }
+
+  window.CoworkRouting = { attachPreview, status, cachedStatus, sectionHTML, deprecationBannerHTML, validateAutoRoute,
     controlHTML, readControl, bindControl, applyToContext, routeNote, upgradeSelect, unknownAgents, CONTINUE, roleLabel, agentShort, ROLE_LABELS, FAMILIES, escH };
 })();

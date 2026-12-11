@@ -16,6 +16,7 @@
         [{ "type": "sysbar", "tiles": ["cpu", "gpu", "memory", "disk", "thermal"] }],
         [{ "type": "stats", "items": ["workers", "openTasks", "personas"] }],
         [{ "type": "quality", "days": 7 }],
+        [{ "type": "routing", "days": 7 }],
         [{ "type": "rulings", "days": 7, "limit": 15 }],
         { "minWidth": 380, "widgets": [{ "type": "dispatcher" }, { "type": "activity", "limit": 12 }] },
         [{ "type": "platforms" }]
