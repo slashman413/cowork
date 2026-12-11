@@ -609,12 +609,6 @@ export interface Config {
    *  remote agents reach it through the /api/obsidian endpoints and the
    *  obsidian_* MCP tools, which the server serves from this same path. */
   obsidian?: ObsidianConfig;
-  /** Video Studio page (/video-studio.html) — films rendered by a Claude agent
-   *  with the lemo-opuscar library. All fields optional; see core/video-studio.ts. */
-  videoStudio?: VideoStudioConfig;
-  /** Shotcraft page (/shotcraft.html) — shortcut for the video-shotcraft agent
-   *  skill. All fields optional; see core/shotcraft.ts. */
-  shotcraft?: ShotcraftConfig;
   /** GitHub / open-source repo integrations (/integrations.html, core/integrations.ts).
    *  All fields optional. */
   integrations?: IntegrationsConfig;
@@ -660,28 +654,6 @@ export interface IntegrationsConfig {
   adviseChain?: string[];
   /** Thinking level for the advisor run (default high). */
   adviseThinking?: string;
-}
-
-export interface ShotcraftConfig {
-  /** video-shotcraft skill clone (default ~/.agents/skills/video-shotcraft). */
-  skillDir?: string;
-  /** Agent pre-selected on the form (default: first offered agent). */
-  defaultAgent?: string;
-  /** Agents offered on the form (filtered to agents usable on this host; unset/none usable = every runnable local agent). Anything else posted falls back to defaultAgent. */
-  agents?: string[];
-}
-
-export interface VideoStudioConfig {
-  /** lemo-opuscar clone (default ~/lemo-opuscar). */
-  libDir?: string;
-  /** The user's own styles (default ~/lemo-my-styles). */
-  myStylesDir?: string;
-  /** Agent pre-selected on the brief form (default: first offered agent). */
-  defaultAgent?: string;
-  /** Agents offered on the form (filtered to agents usable on this host; unset/none usable = every runnable local agent). Anything else posted falls back to defaultAgent. */
-  agents?: string[];
-  /** RENDER_SLOTS the brief tells the agent to export (machine-wide full renders). */
-  renderSlots?: number;
 }
 
 export interface ObsidianConfig {

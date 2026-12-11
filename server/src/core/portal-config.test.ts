@@ -14,15 +14,14 @@ import { normalizePortal, PortalStore, PORTAL_TEMPLATE } from './portal-config.j
 
 const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'portal-')), 'portal.json');
 
-test('repo default portal.json is valid and lists the DGX Spark services', () => {
+test('repo default portal.json is valid and lists the SW1-ai-code-gen services', () => {
   const view = normalizePortal(JSON.parse(fs.readFileSync(PORTAL_TEMPLATE, 'utf-8')), PORTAL_TEMPLATE);
   assert.deepEqual(view.errors, []);
-  for (const k of ['obsidian', 'mautic', 'filebrowser', 'forgejo', 'sglang38', 'comfyui', 'firecrawl', 'sunshine', 'videostudio', 'audiooverview']) {
+  for (const k of ['obsidian', 'dsh-web', 'firecrawl']) {
     assert.ok(view.services[k], `missing default service ${k}`);
   }
-  assert.equal(view.services.sunshine.unit, 'sunshine.service');
-  assert.equal(view.services.sunshine.enabled, true);
-  assert.equal(view.services.videostudio.url, '/video-studio.html');
+  assert.deepEqual(Object.keys(view.services).sort(), ['dsh-web', 'firecrawl', 'obsidian']);
+  assert.equal(view.services.obsidian.url, '/obsidian.html');
 });
 
 test('bad entries are dropped or stripped with an error; good ones survive', () => {
@@ -50,11 +49,11 @@ test('bad entries are dropped or stripped with an error; good ones survive', () 
 
 test('store seeds from the template + legacy config.services, then hot-reloads', () => {
   const file = tmpFile();
-  const store = new PortalStore(file, { mautic: { url: 'http://localhost:9999', enabled: true } });
+  const store = new PortalStore(file, { firecrawl: { url: 'http://localhost:9999', enabled: true } });
   const first = store.get();
-  assert.equal(first.services.mautic.url, 'http://localhost:9999'); // legacy wins
-  assert.equal(first.services.mautic.label, 'Mautic');              // template fields kept
-  assert.ok(first.services.forgejo);
+  assert.equal(first.services.firecrawl.url, 'http://localhost:9999'); // legacy wins
+  assert.equal(first.services.firecrawl.label, 'Firecrawl');           // template fields kept
+  assert.ok(first.services.obsidian);
 
   fs.writeFileSync(file, JSON.stringify({ services: { only: { url: 'http://localhost:1' } } }));
   fs.utimesSync(file, new Date(), new Date(Date.now() + 5000)); // force an mtime change
