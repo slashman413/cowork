@@ -30,21 +30,21 @@ test('restoreClientAgents: rebuilds missing client-declared agents and persists 
     const config = loadConfig();
 
     const restored = restoreClientAgents(config, [
-      { id: 'agy-agent-1', platform: 'antigravity', capabilities: ['local-agy-gemini-3.8-flash', 'local-agy-claude-opus-5-5', 'not-a-agent'] },
+      { id: 'agy-agent-1', platform: 'antigravity', capabilities: ['local-agy-gemini-4-hydrogen', 'local-agy-claude-opus-5-5', 'not-a-agent'] },
       { id: 'cc-agent-2', platform: 'claude', capabilities: ['local-cc-nova'] }
     ]);
 
-    assert.deepEqual(restored.sort(), ['local-agy-claude-opus-5-5', 'local-agy-gemini-3.8-flash', 'local-cc-nova']);
+    assert.deepEqual(restored.sort(), ['local-agy-claude-opus-5-5', 'local-agy-gemini-4-hydrogen', 'local-cc-nova']);
     const b = config.orchestration.agents!;
-    assert.equal(b['local-agy-gemini-3.8-flash'].exec, 'agy');
-    assert.equal(b['local-agy-gemini-3.8-flash'].location, 'local');
-    assert.equal(b['local-agy-gemini-3.8-flash'].registeredBy, 'agy-agent-1');
+    assert.equal(b['local-agy-gemini-4-hydrogen'].exec, 'agy');
+    assert.equal(b['local-agy-gemini-4-hydrogen'].location, 'local');
+    assert.equal(b['local-agy-gemini-4-hydrogen'].registeredBy, 'agy-agent-1');
     assert.equal(b['local-cc-nova'].exec, 'claude');
     assert.equal(b['not-a-agent'], undefined);
 
     // round-trips to disk (the durable registry the UI dropdown reads)
     const disk = JSON.parse(readFileSync(process.env.COWORK_CONFIG!, 'utf-8'));
-    assert.equal(disk.orchestration.agents['local-agy-gemini-3.8-flash'].exec, 'agy');
+    assert.equal(disk.orchestration.agents['local-agy-gemini-4-hydrogen'].exec, 'agy');
   } finally {
     delete process.env.COWORK_CONFIG;
     rmSync(dir, { recursive: true, force: true });

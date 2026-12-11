@@ -43,7 +43,7 @@ export const ACHIEVER_TAIL = [
   '- Test the riskiest unknown first. Baseline before building.',
   '- Tasks do real work. Plans and reports are not progress. Follow execution with verification.',
   '- Follow NEXT MOVE unless evidence contradicts it; if so, say why.',
-  '- To let time pass, emit the measurement with a future scheduledAt. That costs nothing.',
+  '- Avoid sleeping the goal for days or weeks: only use a short future scheduledAt (<=24h) when strictly waiting on an external event; otherwise emit active execution work now.',
   '- If an approach underperformed, change it. An unmet criterion never means stop.',
   '- Block only on what you cannot clear yourself, with a checkable condition.',
   'You have no tools. To read or measure something, emit a task.'
@@ -51,7 +51,7 @@ export const ACHIEVER_TAIL = [
 
 const EVALUATE = '{"kind":"evaluate","met":true|false,"reason":"evidence"}';
 const PLAN = '{"kind":"plan","phase":{"key":"kebab-case","title":"..."},"reason":"..."}';
-const EMIT = '{"kind":"emit","tasks":[{"title":"...","description":"standalone brief","tier":"mechanical|standard|judgment","acceptance":["checkable"],"verify":["command or check"],"scheduledAt":"ISO-8601, optional, future"}],"reason":"..."}';
+const EMIT = '{"kind":"emit","tasks":[{"title":"...","description":"standalone brief","tier":"mechanical|standard|judgment","agent":"optional agent id to pin","acceptance":["checkable"],"verify":["command or check"],"scheduledAt":"ISO-8601, optional, future"}],"reason":"..."}';
 const BLOCK = '{"kind":"block","reason":"obstacle","unblockCriteria":"checkable condition","unblockCheck":{"type":"agent-available|file-exists|http-200|after-time","value":"agent id|absolute path|https url|ISO time"}}  (unblockCheck is optional)';
 
 export function buildAchieverPrompt(ctx: AchieverPromptContext): string {

@@ -16,9 +16,9 @@ test('parseArena normalises true / number / object and clamps runners to 2..5', 
 });
 
 test('pickArenaAgents prefers distinct families from the tiers', () => {
-  const tiers = { judgment: ['local-cc-opus-5-5'], standard: ['local-agy-gemini-4-argon'], mechanical: ['local-agy-gemini-3.8-flash', 'local-dsh-qwen3-8-27b'] };
+  const tiers = { judgment: ['local-cc-opus-5-5'], standard: ['local-agy-gemini-4-carbon'], mechanical: ['local-agy-gemini-3.8-flash', 'local-dsh-qwen3-8-27b'] };
   const out = pickArenaAgents(3, tiers, AGENTS, id => agentFamily(AGENTS[id], id));
-  assert.deepEqual(out, ['local-cc-opus-5-5', 'local-agy-gemini-4-argon', 'local-dsh-qwen3-8-27b']);
+  assert.deepEqual(out, ['local-cc-opus-5-5', 'local-agy-gemini-4-carbon', 'local-dsh-qwen3-8-27b']);
 });
 
 test('arenaPlan strips arena/agent keys from children so they never recurse', () => {

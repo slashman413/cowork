@@ -1,4 +1,4 @@
-import { matchPersona } from './persona-match.js';
+import { matchPersona, extractPromptIntent } from './persona-match.js';
 import { spawn, type ChildProcess, execFile } from 'child_process';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -337,14 +337,46 @@ export class Dispatcher {
     return orch.tiers?.[tier] || [];
   }
 
-  /** The chosen agent for a task: a special role name, or a persona slug. */
+  /** The chosen agent for a task: a special role name, or a persona slug.
+   *  Also resolves unambiguous case-insensitive slugs, division-stripped slugs
+   *  (e.g. "backend-architect" → "engineering-backend-architect"), and exact
+   *  persona display names so near-miss context.persona values aren't dropped. */
   private resolvePersona(task: Task): string | null {
     if (task.tags?.includes('manual')) return null;
     const ctx = task.context || {};
-    const named = typeof ctx.persona === 'string' ? ctx.persona : typeof ctx.role === 'string' ? ctx.role : undefined;
-    if (named && (this.isSpecial(named) || this.store.getPersona(named))) return named;
+    const named = typeof ctx.persona === 'string' ? ctx.persona.trim() : typeof ctx.role === 'string' ? ctx.role.trim() : undefined;
+    if (named) {
+      if (this.isSpecial(named) || this.store.getPersona(named)) return named;
+      const aliased = this.resolvePersonaAlias(named, typeof ctx.division === 'string' ? ctx.division : undefined);
+      if (aliased) return aliased;
+    }
     for (const tag of task.tags || []) if (this.isSpecial(tag) || this.store.getPersona(tag)) return tag;
     if (task.skill && (this.isSpecial(task.skill) || this.store.getPersona(task.skill))) return task.skill;
+    return null;
+  }
+
+  private resolvePersonaAlias(raw: string, preferredDivision?: string): string | null {
+    const key = raw.trim().toLowerCase();
+    if (!key) return null;
+    const roster = this.allPersonas();
+    if (!roster.length) return null;
+    const exact = roster.find(p => p.slug.toLowerCase() === key);
+    if (exact) return exact.slug;
+    const stripped = roster.filter(p => {
+      const div = (p.division || '').toLowerCase();
+      return div && p.slug.toLowerCase() === `${div}-${key}`;
+    });
+    if (stripped.length === 1) return stripped[0].slug;
+    if (stripped.length > 1 && preferredDivision) {
+      const inDiv = stripped.find(p => p.division === preferredDivision);
+      if (inDiv) return inDiv.slug;
+    }
+    const byName = roster.filter(p => (p.name || '').trim().toLowerCase() === key);
+    if (byName.length === 1) return byName[0].slug;
+    if (byName.length > 1 && preferredDivision) {
+      const inDiv = byName.find(p => p.division === preferredDivision);
+      if (inDiv) return inDiv.slug;
+    }
     return null;
   }
 
@@ -644,12 +676,16 @@ export class Dispatcher {
         if (this.awaitingHumanInput(task)) continue;
         const plan = this.planFor(task);
         switch (plan.action) {
-          case 'skip':                         // manual, or unknown target
-            this.markPending(task, task.tags?.includes('manual')
+          case 'skip':                         // manual, or unknown/disabled pinned target
+            this.markPending(task, plan.reason || (task.tags?.includes('manual')
               ? 'Held — tagged `manual`, so it never auto-runs. Use “Run now”, or drop the manual tag, to dispatch it.'
-              : 'No eligible agent to run this — its agent chain is empty, exhausted, or every rung is disabled. Edit its persona/agent targeting.');
+              : 'No eligible agent to run this — its agent chain is empty, exhausted, or every rung is disabled. Edit its persona/agent targeting.'));
             continue;
           case 'remote': {
+            if (!this.depsSatisfied(task)) {
+              this.markPending(task, 'Waiting on an upstream task it depends on to finish first.');
+              continue;
+            }
             this.handleRemoteRung(task, plan.exec);
             const cooling = plan.exec?.agentId ? this.store.agentCooldownUntil(plan.exec.agentId) : undefined;
             this.markPending(task, cooling
@@ -776,7 +812,7 @@ export class Dispatcher {
    *      remote (leave in inbox for that client).
    *   4. nothing -> classify (LLM assigns an agent)
    */
-  private planFor(task: Task): { action: 'skip' } | { action: 'remote'; exec?: ExecPlan } | { action: 'route' } | { action: 'execute'; exec: ExecPlan } {
+  private planFor(task: Task): { action: 'skip'; reason?: string } | { action: 'remote'; exec?: ExecPlan } | { action: 'route' } | { action: 'execute'; exec: ExecPlan } {
     if (task.tags?.includes('manual')) return { action: 'skip' };
     const agents = this.config.orchestration.agents || {};
     const personaName = this.resolvePersona(task) || '';
@@ -788,17 +824,34 @@ export class Dispatcher {
     //     `agentAuto` marks an agent the dispatcher itself published for a remote
     //     chain rung (see handleRemoteRung); that is NOT a user pin, so let it
     //     fall through to the chain logic below (which manages grace/handover).
-    //     A disabled agent pin is treated as absent so the task falls through.
+    //     An explicit pin to an offline/unregistered/disabled agent MUST fail
+    //     closed (stay pending & unclaimed) and NEVER fall through to another agent.
     // Canonicalised so a task pinned to a retired agent id before a rename still runs on it.
-    const ctxAgent = typeof task.context?.agent === 'string' ? canonicalAgentId(this.config, task.context.agent) : undefined;
-    // A pin to a local agent whose CLI is not installed on this host (a task written
-    // for another machine) is treated like a disabled one: run it on the chain instead
-    // of failing every retry with ENOENT.
-    if (ctxAgent && agents[ctxAgent] && !agents[ctxAgent].disabled && agentBinaryPresent(agents[ctxAgent]) && !task.context?.agentAuto) {
+    const fallbackAssigned = !!task.context?.persona && task.context?.personaMatch === 'fallback';
+    const rawCtxAgent = typeof task.context?.agent === 'string' && task.context.agent.trim() ? task.context.agent.trim() : undefined;
+    const ctxAgent = rawCtxAgent ? canonicalAgentId(this.config, rawCtxAgent) : undefined;
+    // A pin to an enabled local agent whose CLI is not installed on this host (a task
+    // written for another machine) runs on the chain instead of failing every retry
+    // with ENOENT. Offline/unregistered/disabled pins still fail closed below.
+    const pinCliMissing = !!ctxAgent && !!agents[ctxAgent] && !agents[ctxAgent].disabled && !agentBinaryPresent(agents[ctxAgent]);
+    if (ctxAgent && !task.context?.agentAuto && !pinCliMissing) {
+      const pinnedAgent = agents[ctxAgent];
+      if (!pinnedAgent || pinnedAgent.disabled) {
+        return {
+          action: 'skip',
+          reason: !pinnedAgent
+            ? `Pinned agent \`${ctxAgent}\` is offline or not registered — task held unclaimed (never rerouted).`
+            : `Pinned agent \`${ctxAgent}\` is disabled — task held unclaimed (never rerouted).`
+        };
+      }
       // A small-model pin with no persona yet: route first so the router picks a
       // persona (the pin stays); the next tick runs it on the pinned agent.
-      if (!personaName && wantsPersonaRouting(agents[ctxAgent])) return { action: 'route' };
-      return this.agentPlan(personaName, division, ctxAgent, agents[ctxAgent], { pinned: true, attempt, chainLen: 0 });
+      // Guard against infinite re-routing when fallbackRole isn't in roleChains,
+      // and skip specialist routing for live conversational dialogue turns.
+      if (!personaName && !fallbackAssigned && !isConversational(task) && wantsPersonaRouting(pinnedAgent, ctxAgent)) {
+        return { action: 'route' };
+      }
+      return this.agentPlan(personaName, division, ctxAgent, pinnedAgent, { pinned: true, attempt, chainLen: 0 });
     }
 
     // (3) an agent (special or roster) → run on its resolved agent chain. The
@@ -814,7 +867,18 @@ export class Dispatcher {
       return this.agentPlan(personaName, division, agentId, b, { pinned: false, attempt: index, chainLen: chain.length });
     }
 
-    // (4) unassigned → two-stage router picks division + persona.
+    // (4) unassigned → two-stage router picks division + persona. If routing
+    //     already ran and assigned a fallback role absent from roleChains,
+    //     dispatch via defaultChain instead of looping back into route().
+    if (fallbackAssigned) {
+      const fallbackName = String(task.context?.persona || '');
+      const chain = this.chainFor(fallbackName, division, task.context);
+      if (!chain.length || attempt >= chain.length) return { action: 'skip' };
+      const { agentId, index } = this.selectRung(chain, attempt, agents);
+      const b = agents[agentId];
+      if (!b) return { action: 'skip' };
+      return this.agentPlan(fallbackName, division, agentId, b, { pinned: false, attempt: index, chainLen: chain.length });
+    }
     return { action: 'route' };
   }
 
@@ -904,8 +968,11 @@ export class Dispatcher {
   }
 
   /** The agent the router LLM runs on. Prefer the classifier config (a reliable
-   *  local model dedicated to routing); otherwise the first LOCAL, runnable agent
-   *  in the orchestrator/default chain. Never a remote agent (can't spawn here). */
+   *  local model dedicated to routing); otherwise the first LOCAL, enabled,
+   *  runnable agent in the orchestrator/default chain, then any other one. Never a
+   *  remote or disabled agent, and never a hard-coded exec: with no runnable local
+   *  agent there is no router (null) — it used to fall back to `hermes` even when
+   *  hermes was disabled (task f2243c29). */
   private routerModel(): { exec: string; model: string } {
     const orch = this.config.orchestration;
     const cls = orch.classifier;
@@ -923,33 +990,100 @@ export class Dispatcher {
     const { exec, model } = this.routerModel();
     if (!exec) return Promise.resolve('');
     const argv = this.buildArgv({ exec: exec as RoleConfig['exec'], model }, prompt);
+    const graceMs = this.config.orchestration?.killGraceMs ?? 5000;
     return new Promise((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (text: string) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(stripAnsi(text));
+      };
       try {
-        const child = spawn(argv[0], argv.slice(1), { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn(argv[0], argv.slice(1), { env: { ...process.env }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
         let out = '';
-        const timer = setTimeout(() => { child.kill('SIGTERM'); resolve(out); }, timeoutMs);
+        timer = setTimeout(() => {
+          if (child.pid) void killProcessTree(child.pid, { graceMs });
+          else child.kill('SIGTERM');
+          finish(out);
+        }, timeoutMs);
         child.stdout.on('data', d => { out += d.toString(); });
-        child.on('error', () => resolve(''));
-        child.on('close', () => { clearTimeout(timer); resolve(stripAnsi(out)); });
+        child.on('error', () => finish(''));
+        child.on('close', () => finish(out));
       } catch {
-        resolve('');
+        finish('');
       }
     });
   }
 
+  /** Concise, goal-focused, length-capped task text sent to the router LLM so
+   *  boilerplate (# How to verify, # Attached input files, # Timebox, # Context,
+   *  fenced code blocks) and huge descriptions don't obscure the primary intent.
+   *  Explicitly labels Primary goal vs Details vs Background/secondary context
+   *  when separated by extractPromptIntent(). */
+  private routerTaskBrief(task: Task): string {
+    const raw = [String(task.title || '').trim(), String(task.description || '').trim()].filter(Boolean).join('\n');
+    const intent = extractPromptIntent(raw);
+    const MAX_LEN = 2500;
+    const sections: string[] = [];
+    if (intent.primaryText) sections.push(`Primary goal: ${intent.primaryText}`);
+    if (intent.bodyText) sections.push(`Details: ${intent.bodyText}`);
+    if (intent.secondaryText) sections.push(`Secondary/background context (do not route on incidental mentions): ${intent.secondaryText}`);
+    const focused = sections.length ? sections.join('\n') : (intent.cleanedText || raw);
+    const body = focused.length > MAX_LEN ? `${focused.slice(0, MAX_LEN)}\n[...truncated]` : focused;
+    const hints: string[] = [];
+    if (task.skill) hints.push(`Skill: ${task.skill}`);
+    if (task.tags?.length) hints.push(`Tags: ${task.tags.join(', ')}`);
+    if (typeof task.context?.playbook === 'string' && task.context.playbook) hints.push(`Playbook: ${task.context.playbook}`);
+    return [body, hints.length ? hints.join(' | ') : ''].filter(Boolean).join('\n');
+  }
+
+  /** Format Stage 1 division options with human labels and sample personas so
+   *  the router knows what lives in broad divisions like `specialized`/`support`. */
+  private formatDivisionChoices(divisions: string[], divMeta: Record<string, any>): string {
+    return divisions.map(d => {
+      const label = divMeta[d]?.label || d;
+      let preview = '';
+      try {
+        const members = this.store.personasInDivision?.(d) || [];
+        if (members.length) {
+          const sample = members.slice(0, 6).map(p => p.name || p.slug).join(', ');
+          preview = ` (${members.length}: ${sample}${members.length > 6 ? ', …' : ''})`;
+        }
+      } catch { /* best-effort */ }
+      return `- ${d}: ${label}${preview}`;
+    }).join('\n');
+  }
+
   /**
    * Two-stage router: the orchestrator's agent picks a DIVISION from the roster,
-   * then a specific AGENT within it. Writes context.agent (roster slug) +
-   * context.division so the next tick executes it on the division's agent chain.
-   * Falls back to the `generalist` special role on any failure.
+   * then a specific PERSONA within it. Writes context.persona (roster slug) +
+   * context.division so the next tick executes it on the agent chain.
+   * Falls back to keyword matching and then `classifier.fallbackRole` (default
+   * `generalist`) — never blindly assigns `personasIn[0]`.
    */
   private route(task: Task): void {
     const cls = this.config.orchestration.classifier;
+    const fallbackRole = cls?.fallbackRole || 'generalist';
+    const wr = this.config.orchestration.workRoles;
+    const roles = wr?.enabled ? resolveWorkRoles(wr) : null;
+    const fullBrief = `${task.title}\n${task.description || ''}`;
+    const intent = extractPromptIntent(fullBrief);
+    const roleBrief = [intent.primaryText, intent.bodyText].filter(Boolean).join('\n') || fullBrief;
+    const guessExtra = () => {
+      if (!roles) return {};
+      const roleId = guessWorkRole(roleBrief, roles);
+      return roleId ? workRoleContext(roleId, roles, task.context, wr?.budget) : {};
+    };
+
     if (cls && cls.enabled === false) {
-      // Classifier off: still pick a persona from the installed packs by keywords.
-      const hit = matchPersona(`${task.title}\n${task.description}`, this.allPersonas());
-      if (hit) this.assignPersona(task, hit.slug, hit.division, { personaMatch: 'keyword' });
-      else this.assignPersona(task, 'generalist', undefined);
+      // Classifier off: still pick a persona from the installed packs by keywords
+      // and apply keyword work-role routing if workRoles is enabled.
+      const extra = guessExtra();
+      const hit = matchPersona(fullBrief, this.allPersonas());
+      if (hit) this.assignPersona(task, hit.slug, hit.division, { ...extra, personaMatch: 'keyword' });
+      else this.assignPersona(task, fallbackRole, undefined, { ...extra, personaMatch: 'fallback' });
       return;
     }
     if (this.classifying.has(task.id)) return;
@@ -959,56 +1093,117 @@ export class Dispatcher {
     const divMeta = this.store.getDivisions() || {};
 
     (async () => {
+      let extra: Record<string, any> = {};
       try {
-        if (!divisions.length) { this.assignPersona(task, 'generalist', undefined); return; }
-        // Work roles (setup-pstack port, core/work-roles.ts): the same reply also
-        // names the KIND of work, which picks the tier (agents) and thinking level.
-        const wr = this.config.orchestration.workRoles;
-        const roles = wr?.enabled ? resolveWorkRoles(wr) : null;
-        const divPrompt =
-          `You route work in a multi-agent company. Pick the ONE best division for this task` +
-          (roles ? `, and the ONE work role that describes it.` : `.`) + `\n\n` +
-          `Task: ${task.title}\n${task.description}\n\n` +
-          `Divisions:\n` + divisions.map(d => `- ${d}: ${divMeta[d]?.label || d}`).join('\n') +
-          (roles ? `\n\nWork roles:\n${workRolesPromptBlock(roles)}\n\nReply with ONLY the division id and the work role id, e.g. "engineering bug-fix".`
-                 : `\n\nReply with ONLY the division id.`);
-        const divOut = await this.askRouter(divPrompt, timeout);
-        const roleId = roles
-          ? (this.pickLast(Object.keys(roles), divOut) || guessWorkRole(`${task.title}\n${task.description}`, roles))
-          : undefined;
-        const extra = roles && roleId ? workRoleContext(roleId, roles, task.context, wr?.budget) : {};
-        const pickedDivision = this.pickLast(divisions, divOut);
-        // An empty / unparseable reply used to mean divisions[0] and its first
-        // persona (every task went to academic/academic-statistician while the
-        // router's CLI printed nothing). Fall back to the generalist instead.
-        if (!pickedDivision) {
-          // LLM router silent/unparseable: match the brief against every installed
-          // persona deterministically before giving up on a specialist.
-          const hit = matchPersona(`${task.title}\n${task.description}`, this.allPersonas());
+        if (!divisions.length) {
+          extra = guessExtra();
+          this.assignPersona(task, fallbackRole, undefined, { ...extra, personaMatch: 'fallback' });
+          return;
+        }
+        const promptBrief = this.routerTaskBrief(task);
+        // Honor a valid pre-set context.division (e.g. scoped by caller/orchestrator)
+        // instead of overwriting it in Stage 1.
+        const presetDiv = typeof task.context?.division === 'string' && divisions.includes(task.context.division)
+          ? task.context.division
+          : null;
+
+        let division: string | null = presetDiv;
+        let explicitNone = false;
+        if (division) {
+          extra = guessExtra();
+        } else {
+          // Work roles (setup-pstack port, core/work-roles.ts): the same reply also
+          // names the KIND of work, which picks the tier (agents) and thinking level.
+          const divPrompt =
+            `You route work in a multi-agent company. Base your choice on the task's PRIMARY GOAL and requested deliverable—ignore incidental technologies, product domain nouns, background mentions, verification commands, or negated ("do not") items.\n` +
+            `Pick the ONE best division for this task (or "none" if the task is general, meta, or cross-functional and no single specialist division fits)` +
+            (roles ? `, and the ONE work role that describes it.` : `.`) + `\n\n` +
+            `Task: ${promptBrief}\n\n` +
+            `Divisions:\n- none: Generalist / no specialist division fits\n${this.formatDivisionChoices(divisions, divMeta)}` +
+            (roles ? `\n\nWork roles:\n${workRolesPromptBlock(roles)}\n\nReply with ONLY the division id (or "none") and the work role id on one line, e.g. "engineering bug-fix" or "none research".`
+                   : `\n\nReply with ONLY the division id (or "none").`);
+          const divOut = await this.askRouter(divPrompt, timeout);
+          const parsed = this.parseStage1Reply(divOut, divisions, roles ? Object.keys(roles) : null);
+          const roleId = roles
+            ? (parsed.workRole || guessWorkRole(roleBrief, roles))
+            : undefined;
+          extra = roles && roleId ? workRoleContext(roleId, roles, task.context, wr?.budget) : {};
+          division = parsed.division;
+          explicitNone = parsed.explicitNone;
+        }
+
+        // Explicit "none" / "generalist" from the router means no specialist fits
+        // the task's primary intent — go straight to fallbackRole without forcing
+        // a keyword match. Otherwise (empty/unparseable/rate-limited reply), fall
+        // back to deterministic keyword matching, then fallbackRole.
+        if (explicitNone) {
+          this.assignPersona(task, fallbackRole, undefined, { ...extra, personaMatch: 'fallback' });
+          return;
+        }
+        if (!division) {
+          const hit = matchPersona(fullBrief, this.allPersonas());
           if (hit) {
             console.warn(`Dispatcher: router gave no division for ${task.id} — keyword match → ${hit.division}/${hit.slug} (score ${hit.score})`);
             this.assignPersona(task, hit.slug, hit.division, { ...extra, personaMatch: 'keyword' }); return;
           }
-          console.warn(`Dispatcher: router gave no division for ${task.id} (reply ${JSON.stringify(divOut.slice(0, 80))}) — generalist`);
-          this.assignPersona(task, cls?.fallbackRole || 'generalist', undefined, extra); return;
+          console.warn(`Dispatcher: router gave no division for ${task.id} — ${fallbackRole}`);
+          this.assignPersona(task, fallbackRole, undefined, { ...extra, personaMatch: 'fallback' }); return;
         }
-        const division = pickedDivision;
 
         const personasIn = this.store.personasInDivision(division);
-        if (!personasIn.length) { this.assignPersona(task, 'generalist', undefined, extra); return; }
+        if (!personasIn.length) {
+          const hit = matchPersona(fullBrief, this.allPersonas());
+          if (hit) { this.assignPersona(task, hit.slug, hit.division, { ...extra, personaMatch: 'keyword' }); return; }
+          this.assignPersona(task, fallbackRole, undefined, { ...extra, personaMatch: 'fallback' }); return;
+        }
+        // Single-persona division (e.g. research/research-synthesist): skip redundant Stage 2 LLM call.
+        if (personasIn.length === 1) {
+          this.assignPersona(task, personasIn[0].slug, division, { ...extra, personaMatch: 'router' });
+          return;
+        }
+
         const agPrompt =
-          `Pick the ONE best agent in the "${division}" division for this task.\n\n` +
-          `Task: ${task.title}\n${task.description}\n\n` +
-          `Agents (reply with the exact slug):\n` +
-          personasIn.map(a => `- ${a.slug}: ${a.name} — ${(a.description || '').slice(0, 120)}`).join('\n') +
-          `\n\nReply with ONLY the slug.`;
+          `Pick the ONE best agent in the "${division}" division whose specialty matches the task's PRIMARY GOAL and requested deliverable.\n` +
+          `Ignore incidental mentions, background context, or negated items. If none of these specialists genuinely fits the primary goal, reply "none".\n\n` +
+          `Task: ${promptBrief}\n\n` +
+          `Agents (reply with the exact slug, or "none"):\n` +
+          personasIn.map(a => `- ${a.slug}: ${a.name} — ${(a.description || '').slice(0, 180)}`).join('\n') +
+          `\n\nReply with ONLY the exact slug or "none".`;
         const agOut = await this.askRouter(agPrompt, timeout);
-        const chosenSlug = this.pickLast(personasIn.map(a => a.slug), agOut)
-          || matchPersona(`${task.title}\n${task.description}`, personasIn)?.slug
-          || personasIn[0].slug;
-        this.assignPersona(task, chosenSlug, division, extra);
+        // Check explicit "none" / "generalist" decline before slug extraction so a
+        // chatty refusal like "None of these fit (engineering-backend-architect is too
+        // narrow)" does not accidentally assign the rejected specialist slug.
+        if (this.isExplicitNoneReply(agOut)) {
+          this.assignPersona(task, fallbackRole, undefined, { ...extra, personaMatch: 'fallback' });
+          return;
+        }
+        const llmSlug = this.pickPersonaFromReply(personasIn, agOut, division);
+        if (llmSlug) {
+          this.assignPersona(task, llmSlug, division, { ...extra, personaMatch: 'router' });
+          return;
+        }
+        // Stage 2 LLM was silent/invalid: try deterministic keyword match within the
+        // chosen division, then across the whole roster (recovers from a Stage 1 miss),
+        // and finally fall back to generalist rather than blindly picking personasIn[0].
+        const divHit = matchPersona(fullBrief, personasIn);
+        if (divHit) {
+          console.warn(`Dispatcher: router gave no valid persona in ${division} for ${task.id} — division keyword match → ${division}/${divHit.slug} (score ${divHit.score})`);
+          this.assignPersona(task, divHit.slug, division, { ...extra, personaMatch: 'keyword' });
+          return;
+        }
+        const globalHit = matchPersona(fullBrief, this.allPersonas());
+        if (globalHit) {
+          console.warn(`Dispatcher: router gave no valid persona in ${division} for ${task.id} — global keyword match → ${globalHit.division}/${globalHit.slug} (score ${globalHit.score})`);
+          this.assignPersona(task, globalHit.slug, globalHit.division, { ...extra, personaMatch: 'keyword' });
+          return;
+        }
+        console.warn(`Dispatcher: router gave no valid persona in ${division} for ${task.id} (reply ${JSON.stringify(agOut.slice(0, 80))}) — ${fallbackRole}`);
+        this.assignPersona(task, fallbackRole, undefined, { ...extra, personaMatch: 'fallback' });
       } catch {
-        this.assignPersona(task, 'generalist', undefined);
+        const errExtra = Object.keys(extra).length ? extra : guessExtra();
+        const hit = matchPersona(fullBrief, this.allPersonas());
+        if (hit) this.assignPersona(task, hit.slug, hit.division, { ...errExtra, personaMatch: 'keyword' });
+        else this.assignPersona(task, fallbackRole, undefined, { ...errExtra, personaMatch: 'fallback' });
       } finally {
         this.classifying.delete(task.id);
       }
@@ -1020,18 +1215,164 @@ export class Dispatcher {
     try { return (this.store as any).getRoster?.() || []; } catch { return []; }
   }
 
-  /** Pick the candidate whose LAST mention in the text is latest — LLMs put the
-   *  final answer last, and this avoids a stray earlier mention (e.g. "not an
-   *  academic task") beating the real choice. Word-boundary, case-insensitive. */
+  private escapeRe(s: string): string {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  /** Pick the candidate whose LAST standalone mention in `text` ends latest.
+   *  Uses slug-aware boundaries (`(?<![a-z0-9_-])` / `(?![a-z0-9_-])`) so a
+   *  hyphenated suffix like `security-architect` never matches inside
+   *  `security-cloud-security-architect`. On equal end position, longer wins. */
   private pickLast(candidates: string[], text: string): string | null {
-    let best: string | null = null, bestPos = -1;
+    let best: string | null = null, bestEnd = -1, bestLen = -1;
     for (const c of candidates) {
-      const re = new RegExp(`\\b${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
-      let m: RegExpExecArray | null, last = -1;
-      while ((m = re.exec(text))) last = m.index;
-      if (last > bestPos) { bestPos = last; best = c; }
+      if (!c) continue;
+      const re = new RegExp(`(?<![a-z0-9_-])${this.escapeRe(c)}(?![a-z0-9_-])`, 'gi');
+      let m: RegExpExecArray | null, lastEnd = -1;
+      while ((m = re.exec(text))) lastEnd = m.index + m[0].length;
+      if (lastEnd > bestEnd || (lastEnd === bestEnd && lastEnd >= 0 && c.length > bestLen)) {
+        bestEnd = lastEnd;
+        bestLen = c.length;
+        best = c;
+      }
     }
     return best;
+  }
+
+  /** True when the router explicitly declined to pick a specialist ("none" / "generalist"). */
+  private isExplicitNoneReply(text: string): boolean {
+    if (!text || !text.trim() || isRateLimitFailure(text)) return false;
+    const trimmed = text.trim();
+    if (/^\s*`?(?:none|generalist)`?(?:\s*[.,!]?)?\s*$/i.test(trimmed)) return true;
+    if (/(?:^|\n)\s*(?:division|agent|persona|slug)\s*[:=-]\s*`?(?:none|generalist)`?(?:\s|$)/i.test(trimmed)) return true;
+    if (/^\s*(?:none\s+of\s+(?:these|the\s+above)|no\s+(?:specialist|division|agent)\s+fits)\b/i.test(trimmed)) return true;
+    return false;
+  }
+
+  /** Parse Stage 1 router output into `{ division, workRole, explicitNone }`, handling:
+   *  - rate-limit / CLI error notices (rejected so words like "support" in errors aren't misparsed),
+   *  - explicit "none" / "generalist" declines (with or without a workRole, e.g. "none research"),
+   *  - division/work-role id collisions (e.g. `"engineering research"` where `research` is both
+   *    a division id and a work-role id),
+   *  - labeled (`division: X`, `work role: Y`) and plain (`X Y`) reply formats. */
+  private parseStage1Reply(
+    text: string,
+    divisions: string[],
+    roleIds: string[] | null
+  ): { division: string | null; workRole: string | null; explicitNone: boolean } {
+    if (!text || !text.trim()) return { division: null, workRole: null, explicitNone: false };
+    if (isRateLimitFailure(text)) return { division: null, workRole: null, explicitNone: false };
+    const noneTokens = ['none', 'generalist'];
+    const divWithNone = [...divisions, ...noneTokens.filter(n => !divisions.includes(n))];
+
+    const resolveDiv = (raw: string | null): { division: string | null; explicitNone: boolean } => {
+      if (!raw) return { division: null, explicitNone: false };
+      if (noneTokens.includes(raw.toLowerCase()) && !divisions.includes(raw)) {
+        return { division: null, explicitNone: true };
+      }
+      return { division: raw, explicitNone: false };
+    };
+
+    if (!roleIds?.length) {
+      const picked = this.pickLast(divWithNone, text);
+      return { ...resolveDiv(picked), workRole: null };
+    }
+
+    // 1. Explicit labeled lines (e.g. "Division: engineering\nWork role: research" or "Division: none").
+    const divLabel = [...text.matchAll(/\bdivision\s*[:=-]\s*`?([a-z0-9_-]+)`?/gi)].pop();
+    const roleLabel = [...text.matchAll(/\bwork[- ]?role\s*[:=-]\s*`?([a-z0-9_-]+)`?/gi)].pop();
+    if (divLabel || roleLabel) {
+      const d = divLabel ? this.pickLast(divWithNone, divLabel[1]) : null;
+      const r = roleLabel ? this.pickLast(roleIds, roleLabel[1]) : null;
+      if (d || r) {
+        const res = resolveDiv(d ?? this.pickLast(divWithNone, text));
+        return { ...res, workRole: r ?? this.pickLast(roleIds, text) };
+      }
+    }
+
+    // 2. Adjacent "<division|none> <workRole>" pair — take the LAST pair in the reply.
+    //    Crucially resolves "engineering research" -> (engineering, research),
+    //    "research research" -> (research, research), and "none research" -> (null, research, explicitNone=true).
+    const sortedDivs = [...divWithNone].sort((a, b) => b.length - a.length);
+    const sortedRoles = [...roleIds].sort((a, b) => b.length - a.length);
+    const pairRe = new RegExp(
+      `(?<![a-z0-9_-])(${sortedDivs.map(d => this.escapeRe(d)).join('|')})(?![a-z0-9_-])` +
+      `(?:[\\s,:;/|—–-]+|\`\\s+\`)` +
+      `(?<![a-z0-9_-])(${sortedRoles.map(r => this.escapeRe(r)).join('|')})(?![a-z0-9_-])`,
+      'gi'
+    );
+    let lastPair: RegExpExecArray | null = null;
+    let m: RegExpExecArray | null;
+    while ((m = pairRe.exec(text))) lastPair = m;
+    if (lastPair) {
+      const divCanon = divWithNone.find(d => d.toLowerCase() === lastPair![1].toLowerCase()) || null;
+      const roleCanon = roleIds.find(r => r.toLowerCase() === lastPair![2].toLowerCase()) || null;
+      if (divCanon && roleCanon) return { ...resolveDiv(divCanon), workRole: roleCanon };
+    }
+
+    // 3. Fallback: pick workRole last, then search for a division/none outside that
+    //    workRole's final span (falling back to full text if it was a lone token).
+    const role = this.pickLast(roleIds, text);
+    if (role) {
+      const roleRe = new RegExp(`(?<![a-z0-9_-])${this.escapeRe(role)}(?![a-z0-9_-])`, 'gi');
+      let lastIdx = -1, lastLen = 0;
+      while ((m = roleRe.exec(text))) { lastIdx = m.index; lastLen = m[0].length; }
+      if (lastIdx >= 0) {
+        const withoutRole = `${text.slice(0, lastIdx)} ${text.slice(lastIdx + lastLen)}`;
+        const divOutside = this.pickLast(divWithNone, withoutRole);
+        if (divOutside) return { ...resolveDiv(divOutside), workRole: role };
+      }
+    }
+    return { ...resolveDiv(this.pickLast(divWithNone, text)), workRole: role };
+  }
+
+  /** Parse Stage 2 router output into a valid slug within `personasIn`.
+   *  Tries exact slug first, then unique division-stripped slug alias (e.g.
+   *  `backend-architect` → `engineering-backend-architect`), then unique display name. */
+  private pickPersonaFromReply(personasIn: PersonaCard[], text: string, division?: string): string | null {
+    if (!text || !text.trim()) return null;
+    if (isRateLimitFailure(text)) return null;
+
+    const exact = this.pickLast(personasIn.map(a => a.slug), text);
+    if (exact) return exact;
+
+    if (division) {
+      const prefix = `${division.toLowerCase()}-`;
+      const aliasMap = new Map<string, string[]>();
+      for (const p of personasIn) {
+        if (p.slug.toLowerCase().startsWith(prefix) && p.slug.length > prefix.length) {
+          const short = p.slug.slice(prefix.length);
+          const list = aliasMap.get(short) || [];
+          list.push(p.slug);
+          aliasMap.set(short, list);
+        }
+      }
+      const uniqueShort = [...aliasMap.entries()].filter(([, list]) => list.length === 1);
+      if (uniqueShort.length) {
+        const pickedShort = this.pickLast(uniqueShort.map(([s]) => s), text);
+        if (pickedShort) return aliasMap.get(pickedShort)![0];
+      }
+    }
+
+    const nameMap = new Map<string, string[]>();
+    for (const p of personasIn) {
+      const nm = String(p.name || '').trim();
+      if (!nm) continue;
+      const k = nm.toLowerCase();
+      const list = nameMap.get(k) || [];
+      list.push(p.slug);
+      nameMap.set(k, list);
+    }
+    const uniqueNames = personasIn.filter(p => {
+      const k = String(p.name || '').trim().toLowerCase();
+      return k && (nameMap.get(k)?.length === 1);
+    });
+    if (uniqueNames.length) {
+      const pickedName = this.pickLast(uniqueNames.map(p => p.name.trim()), text);
+      if (pickedName) return nameMap.get(pickedName.toLowerCase())?.[0] || null;
+    }
+
+    return null;
   }
 
   private assignPersona(task: Task, persona: string, division: string | undefined, extra: Record<string, any> = {}): void {
@@ -1040,7 +1381,16 @@ export class Dispatcher {
       // Re-check against the FRESH context: a tier/thinking set while routing ran wins.
       const wr = extra.workRole ? workRoleContext(extra.workRole, resolveWorkRoles(this.config.orchestration.workRoles), fresh.context, this.config.orchestration.workRoles?.budget) : {};
       const how = extra.personaMatch || (this.isSpecial(persona) ? 'fallback' : 'router');
-      fresh.context = { ...(fresh.context || {}), persona, ...(division ? { division } : {}), ...wr, routedBy: this.routerModel().model, personaMatch: how };
+      const nextCtx: Record<string, any> = {
+        ...(fresh.context || {}),
+        persona,
+        ...wr,
+        routedBy: this.routerModel()?.model || '',
+        personaMatch: how,
+      };
+      if (division) nextCtx.division = division;
+      else delete nextCtx.division;
+      fresh.context = nextCtx;
       this.store.saveTask(fresh);
       console.log(`Dispatcher: routed task ${task.id} -> ${division ? division + '/' : ''}${persona}` +
         (wr.workRole ? ` [${wr.workRole}${wr.tier ? ' tier=' + wr.tier : ''}${wr.thinking ? ' thinking=' + wr.thinking : ''}]` : ''));
@@ -1437,7 +1787,7 @@ export class Dispatcher {
       `EXECUTE, don't just describe: producing a PLAN, ANALYSIS, STRATEGY, REPORT, or SUMMARY is NOT achieving the goal — it is at most the setup for the task that does. When the goal is to build / ship / optimize / automate / grow something, it is met ONLY once that work has actually been CARRIED OUT and then VERIFIED — by a test, a review, or a real check that actually ran and passed (a live URL that loads, a green run, a dated snapshot read from the real source). So the tasks you emit must be the real work itself ("build X", "change Y", "run Z", "deploy", "publish"), and every batch of execution must be followed — this phase or the next — by a concrete verification/test/review task that proves it works. NEVER emit only planning or reporting tasks, and NEVER answer evaluate{met:true} while any build, execution, integration, or verification step is still unrun. If the only thing that has happened so far is that plans and reports were written, the goal is NOT met — emit the execution work now.`,
       `Act on the Judger, don't archive it: the Judger's report and minutes above are a MANAGER'S DECISION about what to do next, not a deliverable to file and stop on. Read the latest minutes' recommended next move and DO it this turn — emit the specific work it points to, plan the phase it names, or evaluate if it says the criterion is genuinely met with evidence. Bypassing that recommendation to write another summary is the failure mode that stalls goals; keep the loop moving toward real, verified execution.`,
       '',
-      `Waiting on the real world: when the next honest move is to LET TIME PASS (a month of revenue, a cohort of traffic, an indexing window), do not burn turns re-evaluating. Emit the measurement task with a future "scheduledAt". The goal then sleeps — no turns, no budget — until that checkpoint fires. This is the correct move, not a stall.`,
+      `Stay active — avoid long sleeps: do NOT park the goal asleep for days or weeks waiting on slow metrics. Only emit a short future "scheduledAt" (at most 24h) when strictly waiting on a concrete external event; while long-horizon metrics mature, keep emitting parallel execution levers (shipping, distribution, CRO, content) so the goal makes continuous progress.`,
       `Persistence: a criterion that is not yet met is NEVER a reason to stop. If a phase's results disappointed, plan the next phase with a DIFFERENT approach informed by the Judger's minutes above — do not repeat the approach that underperformed.`,
       `Blocking honestly: if — and only if — you hit a real obstacle you cannot clear yourself (a missing credential, an external dependency, a decision only a human can make, a criterion that has become impossible), return kind:"block" with a precise unblockCriteria. A blocked goal is HELD, not abandoned, and it is SELF-HEALING: it stops spending turns and budget, then the system auto-resumes it for a fresh probe on a backoff (minutes at first, later hours), so it recovers on its own the moment the obstacle clears — no human click required. Make unblockCriteria a concrete, checkable condition so that probe can tell whether to proceed. Prefer block over spinning: an evaluate{met:false} that neither plans nor emits counts as no progress, and enough of those will block the goal automatically with a generic reason — declaring the block yourself, with a specific unblockCriteria, is always better.`
     );
@@ -1650,7 +2000,9 @@ export class Dispatcher {
    *  agent; falls back to the router agent if the chain has no local member (its
    *  remote agents are for executing generated tasks, not reasoning here). */
   private askExecutor(chain: string[] | undefined, prompt: string, timeoutMs: number): Promise<string> {
-    const { exec, model } = this.execForChain(chain);
+    const target = this.execForChain(chain);
+    if (!target) return Promise.resolve('');
+    const { exec, model } = target;
     const argv = this.buildArgv({ exec: exec as RoleConfig['exec'], model }, prompt);
     return new Promise((resolve) => {
       try {
@@ -1667,7 +2019,7 @@ export class Dispatcher {
   }
 
   /** First LOCAL, runnable, enabled agent in the given chain; else the router agent. */
-  private execForChain(chain?: string[]): { exec: string; model: string } {
+  private execForChain(chain?: string[]): { exec: string; model: string } | null {
     const orch = this.config.orchestration;
     for (const id of chain || []) {
       const b = orch.agents?.[id];
@@ -2010,9 +2362,11 @@ export class Dispatcher {
           ...thinkingArgs('claude', this.thinkingFor(roleCfg.thinking)), '--dangerously-skip-permissions', ...lean];
       }
       case 'hermes':
+        // `hermes -z` exits 1 with empty stdout when hermes-gateway streams the reply;
+        // `hermes chat -Q --yolo --accept-hooks -q <prompt>` runs single-shot cleanly.
         return roleCfg.model
-          ? ['hermes', '-m', roleCfg.model, ...thinkingArgs('hermes', roleCfg.thinking), '-z', prompt]
-          : ['hermes', ...thinkingArgs('hermes', roleCfg.thinking), '-z', prompt];
+          ? ['hermes', 'chat', '-m', roleCfg.model, ...thinkingArgs('hermes', roleCfg.thinking), '-Q', '--yolo', '--accept-hooks', '-q', prompt]
+          : ['hermes', 'chat', ...thinkingArgs('hermes', roleCfg.thinking), '-Q', '--yolo', '--accept-hooks', '-q', prompt];
       case 'agy':
         // agy (Antigravity CLI) print mode defaults to --print-timeout 5m0s and
         // self-aborts there — long before cowork's own taskTimeoutMs kill. That
@@ -2182,7 +2536,9 @@ export class Dispatcher {
   /** Spawn a single spec-judge agent through the normal exec path with a short timeout. */
   private runSpecJudge(judgeId: string, prompt: string, timeoutMs: number): Promise<{ ok: boolean; text: string }> {
     const b = this.config.orchestration.agents?.[judgeId];
-    const exec = (b?.exec || 'hermes') as RoleConfig['exec'];
+    // An unknown, disabled or exec-less judge is unavailable — never default to hermes.
+    if (!b || b.disabled || !b.exec) return Promise.resolve({ ok: false, text: `judge agent \`${judgeId}\` is unavailable (${!b ? 'not registered' : b.disabled ? 'disabled' : 'no exec'})` });
+    const exec = b.exec as RoleConfig['exec'];
     const model = b?.model || '';
     const argv = this.judgeArgv({ exec, model, command: b?.command }, prompt);
     const scratch = mkdtempSync(join(tmpdir(), 'cowork-verifier-'));
@@ -2894,7 +3250,7 @@ export class Dispatcher {
     const role = plan.persona;
     if (!this.workerId) return;
 
-    const claimed = this.store.claimTask({ taskId: task.id, workerId: this.workerId, internal: true });
+    const claimed = this.store.claimTask({ taskId: task.id, workerId: plan.agentId || this.workerId, internal: true });
     if (!claimed) return;
     // Mark the claim as dispatcher-owned so startup handover can reclaim it
     // and stamp WHICH agent + thinking level this run uses, so the in-progress
@@ -2977,7 +3333,7 @@ export class Dispatcher {
       `${task.title}\n${task.description || ''}`, task.context?.claudeProfile === 'full'), ...streamArgs(plan.exec)];
     const renderer = streaming ? createStreamRenderer(plan.exec) : null;
     // hermes writes its usage report to a file (-z only); metered like the streaming execs.
-    const hermesUsageFile = plan.exec === 'hermes' && !plan.command ? join(tmpdir(), `cowork-hermes-usage-${task.id}-${plan.attempt}.json`) : null;
+    const hermesUsageFile = plan.exec === 'hermes' && !plan.command && argv.includes('-z') ? join(tmpdir(), `cowork-hermes-usage-${task.id}-${plan.attempt}.json`) : null;
     if (hermesUsageFile) argv.push('--usage-file', hermesUsageFile);
     // A/B (plan phase 3): half of goal execution tasks run with auto-memory off.
     const memoryAB = this.config.orchestration.goals?.autoMemoryAB === true && plan.exec === 'claude'
@@ -3023,6 +3379,7 @@ export class Dispatcher {
             COWORK_API: `http://localhost:${this.config.server.port}/api`,
             COWORK_ARTIFACTS_DIR: artDir,
             COWORK_OUTPUTS_DIR: outDir,
+            ...(plan.agentId ? { AGENT_NAME: plan.agentId, COWORK_AGENT_ID: plan.agentId } : {}),
             ...(task.workspaceId || task.context?.workspaceId ? { COWORK_WORKSPACE_ID: String(task.workspaceId || task.context?.workspaceId) } : {}),
             ...(task.sessionId || task.context?.sessionId ? { COWORK_SESSION_ID: String(task.sessionId || task.context?.sessionId) } : {}),
             ...(typeof task.context?.workspacePath === 'string' && task.context.workspacePath ? { COWORK_WORKSPACE_PATH: task.context.workspacePath } : {}),

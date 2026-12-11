@@ -197,7 +197,7 @@ export const GOAL_TEMPLATES: GoalTemplate[] = [
       'Operating doctrine for this goal:',
       '• Work the loop: measure → research → ship one lever → wait → review. Never skip measurement; the criterion is settled by evidence, not opinion.',
       '• Research deeply before shipping. Name the specific lever (pricing, a new offer, a traffic channel, conversion on an existing page), what you expect it to be worth per month, and why — a lever with no number attached is a guess.',
-      '• Waiting is a move. Revenue needs weeks to show. Emit the measurement task with a future scheduledAt (typically 30 days) instead of re-evaluating; the goal sleeps and spends nothing until it fires.',
+      '• Keep momentum high: do not sleep the goal for weeks waiting on revenue. Ship new acquisition, pricing, or conversion levers every 24h while tracking trailing-30-day revenue at short daily checkpoints (<=24h scheduledAt max).',
       '• Every revenue snapshot is a real dated file in artifacts, read from the actual source (Gumroad, Stripe, Ko-fi, platform dashboards). Never estimate a number you did not read, and never report a quota/rate-limit notice as the result.',
       '• Code a lever needs lands through a verified local Forgejo PR, never `gh`, then push main to every remote.',
       '• When a lever underperforms, say so in the phase result and pick a DIFFERENT one next phase. Read the Judger minutes first — repeating a flat lever is the main way this goal wastes budget.'
@@ -209,12 +209,12 @@ export const GOAL_TEMPLATES: GoalTemplate[] = [
       'Baseline current revenue and inventory every asset that already earns',
       'Research and rank the highest-leverage revenue levers with expected monthly value',
       'Ship the top-ranked lever end to end',
-      'Schedule a 30-day checkpoint and record the dated revenue snapshot',
+      'Schedule a 24h checkpoint and record the dated trailing-30-day revenue snapshot',
       'Review what moved the number and choose the next lever'
     ],
     loop: {
-      cadence: 'checkpoint-driven — one measure→ship→wait→review cycle per ~30 days, sleeping between checkpoints',
-      prompt: 'Each cycle: read the real revenue into a dated artifact, pick the single highest-leverage lever with an expected monthly value, ship it, then emit the next measurement with a scheduledAt ~30 days out and let the goal sleep. If a lever was flat last checkpoint, change the lever — never ship the same thing harder.',
+      cadence: 'checkpoint-driven — active daily (<=24h) measure→ship→review cycles; never sleep for weeks between checkpoints',
+      prompt: 'Each cycle: read the real trailing-30-day revenue into a dated artifact, pick the single highest-leverage lever with an expected monthly value, ship it immediately, then schedule the next checkpoint at most 24h out (or run the next parallel lever now). If a lever was flat, change the lever — never ship the same thing harder.',
       stopWhen: 'a dated artifact snapshot shows ≥ $10,000 collected in the trailing 30 days (evaluate → met:true). A missed number is a re-plan signal, never a stop.'
     }
   },
@@ -225,7 +225,7 @@ export const GOAL_TEMPLATES: GoalTemplate[] = [
       'Replace {project} with the real site before activating.',
       '',
       'Operating doctrine for this goal:',
-      '• Search compounds on a delay — pages published now show their traffic in 4–8 weeks. Always emit the measurement task with a future scheduledAt rather than re-checking early.',
+      '• Search compounds over time, so keep shipping high-intent pages, distribution, and technical SEO fixes on a daily cadence instead of sleeping for weeks. Cap any checkpoint scheduledAt to <=24h.',
       '• Every checkpoint reads real numbers from the actual analytics source into a dated file in artifacts. An unsourced number is not evidence.',
       '• Research before writing: name the query, its intent, and who currently ranks. Publishing without that is how this goal burns budget on pages nobody searches for.',
       '• Site changes land through a verified local Forgejo PR, never `gh`, then push main to every remote.',
@@ -238,12 +238,12 @@ export const GOAL_TEMPLATES: GoalTemplate[] = [
       'Baseline current organic traffic and index coverage',
       'Research target queries and rank them by intent and realistic difficulty',
       'Ship the highest-value pages and fix technical SEO blockers',
-      'Schedule a 45-day checkpoint and record the dated analytics snapshot',
+      'Schedule a 24h checkpoint and record the dated analytics snapshot',
       'Review which pages earned impressions and pick the next content bet'
     ],
     loop: {
-      cadence: 'checkpoint-driven — one research→ship→wait→review cycle per ~45 days, sleeping between checkpoints',
-      prompt: 'Each cycle: read real analytics into a dated artifact, research and rank target queries by intent and difficulty, ship the highest-value pages, then emit the next measurement with a scheduledAt ~45 days out. Double down on pages that already earn impressions; do not start fresh topics every cycle.',
+      cadence: 'checkpoint-driven — active daily (<=24h) research→ship→review cycles; never sleep for weeks between checkpoints',
+      prompt: 'Each cycle: read real analytics into a dated artifact, research and rank target queries by intent and difficulty, ship the highest-value pages and distribution now, then schedule the next checkpoint at most 24h out. Double down on pages that already earn impressions; do not start fresh topics every cycle.',
       stopWhen: 'a dated analytics snapshot shows ≥ 10,000 organic visits in the trailing 30 days (evaluate → met:true)'
     }
   },
@@ -256,7 +256,7 @@ export const GOAL_TEMPLATES: GoalTemplate[] = [
       'Operating doctrine for this goal:',
       '• The unit of progress is a paying customer, not a feature. Before building anything, state how the change is supposed to convert someone.',
       '• Talk to the market before rebuilding the product. Rejected offers, pricing objections, and refund reasons are the highest-value research available, and they are cheap.',
-      '• Emit the count task on a scheduled checkpoint after each change has had time to convert; do not re-evaluate the same week you shipped.',
+      '• Keep shipping acquisition, outreach, and offer improvements on a daily cadence; cap any checkpoint scheduledAt to <=24h instead of sleeping for weeks.',
       '• Record the customer count from the real billing source into a dated file in artifacts every checkpoint, including when it did not move.',
       '• A flat checkpoint means change the offer, price, or channel — not ship the same thing harder.',
       '• Code changes land through a verified local Forgejo PR, never `gh`, then push main to every remote.'
@@ -268,12 +268,12 @@ export const GOAL_TEMPLATES: GoalTemplate[] = [
       'Baseline the current customer count and where they came from',
       'Research why prospects do and do not buy, and rank the fixes',
       'Ship the top fix to the offer, pricing, or acquisition channel',
-      'Schedule a 30-day checkpoint and record the dated customer count',
+      'Schedule a 24h checkpoint and record the dated customer count',
       'Review what converted and choose the next change'
     ],
     loop: {
-      cadence: 'checkpoint-driven — one research→ship→wait→review cycle per ~30 days, sleeping between checkpoints',
-      prompt: 'Each cycle: read the real customer count into a dated artifact, research why prospects do and do not buy, ship the top fix to the offer/price/channel, then emit the next count task with a scheduledAt ~30 days out. A flat checkpoint means change the offer, price, or channel — not ship the same thing harder.',
+      cadence: 'checkpoint-driven — active daily (<=24h) research→ship→review cycles; never sleep for weeks between checkpoints',
+      prompt: 'Each cycle: read the real customer count into a dated artifact, research why prospects do and do not buy, ship the top fix to the offer/price/channel now, then schedule the next count checkpoint at most 24h out. A flat checkpoint means change the offer, price, or channel — not ship the same thing harder.',
       stopWhen: 'a dated artifact snapshot shows ≥ 100 distinct paying customers on the billing platform (evaluate → met:true)'
     }
   }

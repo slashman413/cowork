@@ -17,19 +17,41 @@ import type { AgentConfig } from '../types.js';
 /** Models at or under this many billion parameters count as "small". */
 export const SMALL_MODEL_MAX_B = 70;
 
-/** Parameter count in billions parsed from a model id ("qwen3.8-27b" → 27), or null. */
+/**
+ * Parameter count in billions parsed from a model id ("qwen3.8-27b" → 27,
+ * "mixtral-8x22b" → 176, "qwen3-235b-a22b" → 235), or null.
+ *
+ * Requires a non-alphanumeric boundary before the count so MoE active-param
+ * suffixes ("a22b") and letter-prefixed revision tags ("v2b", "0205b") are not
+ * misparsed as small total parameter counts.
+ */
 export function modelParamsB(model: string | undefined): number | null {
-  const ms = [...String(model || '').matchAll(/(?<![\d.])(\d+(?:\.\d+)?)b(?![a-z0-9])/gi)];
+  const s = String(model || '');
+  if (!s) return null;
+  // MoE expert×size notation (e.g. "mixtral-8x7b" → 56, "mixtral-8x22b" → 176).
+  const moe = [...s.matchAll(/(?<![a-z0-9.])([1-9]\d*)x(0\.\d+|[1-9]\d*(?:\.\d+)?)b(?![a-z0-9])/gi)];
+  if (moe.length) {
+    const m = moe[moe.length - 1];
+    const total = Number(m[1]) * Number(m[2]);
+    if (Number.isFinite(total) && total > 0) return total;
+  }
+  const ms = [...s.matchAll(/(?<![a-z0-9.])(0\.\d+|[1-9]\d*(?:\.\d+)?)b(?![a-z0-9])/gi)];
   if (!ms.length) return null;
-  const n = Number(ms[ms.length - 1][1]);
-  return Number.isFinite(n) && n > 0 ? n : null;
+  const nums = ms.map(m => Number(m[1])).filter(n => Number.isFinite(n) && n > 0);
+  if (!nums.length) return null;
+  return Math.max(...nums);
 }
 
 /** Whether a task pinned to this agent should still get a router-picked persona. */
-export function wantsPersonaRouting(agent: Pick<AgentConfig, 'model' | 'personaRouting'> | undefined): boolean {
+export function wantsPersonaRouting(
+  agent: Pick<AgentConfig, 'model' | 'personaRouting' | 'exec'> | undefined,
+  agentId?: string
+): boolean {
   if (!agent) return false;
   if (agent.personaRouting === 'always') return true;
   if (agent.personaRouting === 'never') return false;
-  const b = modelParamsB(agent.model);
+  // Script pipelines don't consume an LLM persona system prompt.
+  if (agent.exec === 'script') return false;
+  const b = modelParamsB(agent.model) ?? modelParamsB(agentId);
   return b !== null && b <= SMALL_MODEL_MAX_B;
 }

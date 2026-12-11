@@ -32,6 +32,17 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
     }));
   });
 
+  /** Project a task for REST responses: cap over-long artifact lists and mirror
+   *  `context.agentAuto` (defaulting to false when explicitly pinned) at top level
+   *  so callers inspecting `.agentAuto` see the pin state directly. */
+  const presentTask = (task: any) => {
+    const t = boundTaskArtifacts(task);
+    if (t && typeof t === 'object' && t.agentAuto === undefined && t.context && ('agentAuto' in t.context || typeof t.context.agent === 'string')) {
+      return { ...t, agentAuto: t.context.agentAuto === true };
+    }
+    return t;
+  };
+
   // Over-long artifact lists are capped per task (boundTaskArtifacts) so one task
   // with tens of thousands of files can't turn every Tasks-page refresh into a
   // multi-megabyte download + DOM build.
@@ -44,7 +55,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       workspaceId: req.query.workspaceId as string,
       sessionId: req.query.sessionId as string,
       limit: req.query.limit ? parseInt(req.query.limit as string, 10) : undefined
-    }).map(t => boundTaskArtifacts(t)));
+    }).map(t => presentTask(t)));
   });
 
   // Alias for task list querying
@@ -57,7 +68,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       workspaceId: req.query.workspaceId as string,
       sessionId: req.query.sessionId as string,
       limit: req.query.limit ? parseInt(req.query.limit as string, 10) : undefined
-    }).map(t => boundTaskArtifacts(t));
+    }).map(t => presentTask(t));
     res.json({ tasks });
   });
 
@@ -82,7 +93,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
   router.get('/inbox/:id', (req, res) => {
     const task = store.getTask(req.params.id);
     if (!task) return res.status(404).json({ error: 'Task not found' });
-    res.json(boundTaskArtifacts(task));
+    res.json(presentTask(task));
   });
 
   // Live progress log for a running task — the tail of the agent's stdout/stderr the
@@ -130,7 +141,14 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       }
       // `/pstack <playbook|skill> <text>` in the brief (or title) sets
       // context.playbook / context.skill (G9); malformed → 400.
-      const ps = applyPstackCommand({ title: body.title, description: body.description, context: body.context });
+      const incomingCtx = body.context && typeof body.context === 'object' ? { ...body.context } : (typeof body.agentAuto === 'boolean' ? {} : body.context);
+      if (incomingCtx && typeof body.agentAuto === 'boolean' && incomingCtx.agentAuto === undefined) {
+        incomingCtx.agentAuto = body.agentAuto;
+      }
+      if (incomingCtx && typeof incomingCtx.agent === 'string' && incomingCtx.agent.trim() && incomingCtx.agentAuto !== true) {
+        incomingCtx.agentAuto = false;
+      }
+      const ps = applyPstackCommand({ title: body.title, description: body.description, context: incomingCtx });
       const task = store.createTask({
         title: ps.title,
         description: ps.description,
@@ -161,7 +179,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       // held the dashboard's Create for up to 60 s (see sharpenInBackground).
       const cfg = store.getConfig?.();
       if (cfg) void sharpenInBackground(store, task.id, { config: cfg, decisionsDir: cfg.paths?.decisions });
-      res.status(201).json(store.getTask(task.id) || task);
+      res.status(201).json(presentTask(store.getTask(task.id) || task));
     } catch (e: any) {
       res.status(400).json({ error: e.message });
     }
@@ -279,7 +297,15 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
   const formBody = express.urlencoded({ extended: false, limit: '16kb' });
   router.post('/tasks/pause', formBody, (req, res) => pauseHandler(bodyTaskId(req), req, res));
   router.post('/tasks/resume', formBody, (req, res) => resumeHandler(bodyTaskId(req), req, res));
-  router.get('/tasks/paused', (_req, res) => res.json(store.listTasks({ status: 'paused' })));
+  router.get('/tasks/paused', (_req, res) => res.json(store.listTasks({ status: 'paused' }).map(t => presentTask(t))));
+
+  // Alias for single task lookup (matches GET /api/tasks list alias).
+  // Registered after /tasks/paused so "paused" is never treated as a task id.
+  router.get('/tasks/:id', (req, res) => {
+    const task = store.getTask(req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+    res.json(presentTask(task));
+  });
 
   // Run a SCHEDULED task NOW — release it immediately instead of at its
   // scheduledAt time. The dashboard shows this as a "Run now" button on

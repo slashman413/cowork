@@ -444,6 +444,9 @@ export interface OrchestrationConfig {
     autoMemoryAB?: boolean;
     /** A/B: half of Judgers get an evidence digest and length caps (context.usageArm). */
     judgerDigestAB?: boolean;
+    /** Optional ceiling (in hours) on how far in the future an Achiever-emitted
+     *  `scheduledAt` checkpoint may sleep a goal. Unset/<=0 means uncapped. */
+    maxCheckpointSleepHours?: number;
   };
   /** Per-task method cards from pinned pstack playbooks (PS-4). */
   methods?: MethodsConfig;

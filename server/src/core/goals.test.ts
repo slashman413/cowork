@@ -26,11 +26,11 @@ class FakeStore {
   finish(id: string, result?: string): Task { const t = this.getTask(id)!; t.status = 'done'; t.result = result; return t; }
 }
 
-function makeGoals() {
+function makeGoals(orchestration?: Partial<Config['orchestration']>) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'goals-test-'));
   const dir = path.join(base, 'goals');
   fs.mkdirSync(dir, { recursive: true });
-  const config = { paths: { goals: dir } } as unknown as Config;
+  const config = { paths: { goals: dir }, ...(orchestration ? { orchestration } : {}) } as unknown as Config;
   const store = new FakeStore();
   return { goals: new Goals(config, store as any), store, dir };
 }
@@ -269,6 +269,27 @@ test('emit passes a future scheduledAt through as a checkpoint, and drops unusab
   assert.equal(bad.scheduledAt, undefined, 'unparseable date dropped, task runs now');
   assert.equal(past.scheduledAt, undefined, 'a past time means now');
   assert.equal(checkpoint.scheduledAt, future, 'future checkpoint preserved');
+});
+
+test('emit clamps far-future scheduledAt to orchestration.goals.maxCheckpointSleepHours when configured', () => {
+  const { goals } = makeGoals({ goals: { maxCheckpointSleepHours: 24 } });
+  const g = goals.create(seed); goals.activate(g.goalId);
+  const before = Date.now();
+  const farFuture = new Date(before + 30 * 86_400_000).toISOString();
+  const nearFuture = new Date(before + 2 * 3_600_000).toISOString();
+  goals.applyAchieverDecision(g.goalId, {
+    kind: 'emit',
+    tasks: [
+      { title: 'Near check', scheduledAt: nearFuture },
+      { title: 'Far check', scheduledAt: farFuture }
+    ]
+  });
+  const [near, far] = goals.generatedTasks(g.goalId);
+  assert.equal(near.scheduledAt, nearFuture, 'checkpoint within cap is preserved');
+  assert.ok(far.scheduledAt, 'far checkpoint still scheduled');
+  const farMs = Date.parse(far.scheduledAt!);
+  assert.ok(farMs <= Date.now() + 24 * 3_600_000 + 5_000, 'far checkpoint clamped to <= 24h');
+  assert.ok(farMs >= before + 24 * 3_600_000 - 5_000, 'far checkpoint clamped near 24h cap');
 });
 
 test('an outstanding checkpoint keeps the goal asleep instead of burning Achiever turns', () => {

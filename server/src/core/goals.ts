@@ -665,12 +665,21 @@ export class Goals {
    */
   private checkpointTime(raw: unknown, goalId: string): { scheduledAt: string } | null {
     if (typeof raw !== 'string' || !raw.trim()) return null;
-    const ms = Date.parse(raw);
+    let ms = Date.parse(raw);
     if (!Number.isFinite(ms)) {
       console.warn(`Goals: ${goalId} ignoring unparseable scheduledAt "${raw}" — task will run now`);
       return null;
     }
-    if (ms <= Date.now()) return null;
+    const now = Date.now();
+    if (ms <= now) return null;
+    const maxHours = this.config.orchestration?.goals?.maxCheckpointSleepHours;
+    if (typeof maxHours === 'number' && Number.isFinite(maxHours) && maxHours > 0) {
+      const capMs = now + maxHours * 3_600_000;
+      if (ms > capMs) {
+        console.log(`Goals: ${goalId} clamping scheduledAt "${new Date(ms).toISOString()}" to ${maxHours}h cap (${new Date(capMs).toISOString()})`);
+        ms = capMs;
+      }
+    }
     return { scheduledAt: new Date(ms).toISOString() };
   }
 
@@ -861,10 +870,17 @@ export class Goals {
           goalId, phaseKey: phase.key, goalGenerated: true, role: 'goal-achiever'
         };
         // A tiered task routes by class; pinning it to the Achiever's agent would defeat that.
+        // An explicit pin on spec.agent (or spec.context.agent) always wins and sets agentAuto=false.
         const tier = taskTier({ tier: spec.tier });
         if (tier) context.tier = tier;
-        const agent = spec.agent || (tier ? undefined : rec.achieverAgentChain?.[0]);
-        if (agent) context.agent = agent;
+        const specCtxAgent = typeof (spec as any).context?.agent === 'string' && (spec as any).context.agent.trim()
+          ? (spec as any).context.agent.trim() : undefined;
+        const explicitAgent = (typeof spec.agent === 'string' && spec.agent.trim() ? spec.agent.trim() : undefined) || specCtxAgent;
+        const agent = explicitAgent || (tier ? undefined : rec.achieverAgentChain?.[0]);
+        if (agent) {
+          context.agent = agent;
+          if (explicitAgent) context.agentAuto = false;
+        }
         const acceptance = cleanList(spec.acceptance);
         const verify = cleanList(spec.verify);
         if (acceptance.length) context.acceptance = acceptance;

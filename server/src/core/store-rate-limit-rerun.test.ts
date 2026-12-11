@@ -210,19 +210,19 @@ test('store: setAgentUsage does not overwrite newer snapshot with older one', ()
 test('store: loadAgentUsage prunes retired local agents from disk snapshot', () => {
   const { store, root, config } = makeStore({
     agents: {
-      'local-agy-gemini-3.8-flash': { location: 'local', exec: 'agy' }
+      'local-agy-gemini-4-hydrogen': { location: 'local', exec: 'agy' }
     }
   });
   // Write a snapshot containing both an active local agent and a retired local agent
   const file = path.join(config.paths.status, 'agent-usage.json');
   fs.writeFileSync(file, JSON.stringify({
-    'local-agy-gemini-3.8-flash': { exec: 'agy', at: '2026-10-13T12:00:00.000Z', windows: [{ label: '5h', usedPct: 10 }] },
+    'local-agy-gemini-4-hydrogen': { exec: 'agy', at: '2026-10-13T12:00:00.000Z', windows: [{ label: '5h', usedPct: 10 }] },
     'local-agy-gemini-3.7-flash': { exec: 'agy', at: '2026-10-10T12:00:00.000Z', windows: [{ label: '5h', usedPct: 50 }] }
   }));
 
   (store as any).loadAgentUsage();
   const usage = store.getAgentUsage();
-  assert.equal('local-agy-gemini-3.8-flash' in usage, true);
+  assert.equal('local-agy-gemini-4-hydrogen' in usage, true);
   assert.equal('local-agy-gemini-3.7-flash' in usage, false, 'retired local agent must be pruned');
 });
 

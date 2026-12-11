@@ -149,6 +149,17 @@ test('codex: unusual window sizes get derived labels; missing fields are skipped
   assert.deepEqual(w, [{ label: '1h', usedPct: 10, resetsAt: undefined }]);
 });
 
+test('codex: supports resets_at epoch seconds/ms and ISO strings (codex >= 0.172)', () => {
+  const w = normalizeCodexRateLimits({
+    primary: { used_percent: 0, window_minutes: 43200, resets_at: 1796275413 },
+    secondary: { used_percent: 15, window_minutes: 300, resets_at: '2026-11-29T06:00:00.000Z' }
+  }, 0);
+  assert.deepEqual(w, [
+    { label: '30d', usedPct: 0, resetsAt: '2026-12-03T05:23:33.000Z' },
+    { label: '5h', usedPct: 15, resetsAt: '2026-11-29T06:00:00.000Z' }
+  ]);
+});
+
 test('agy: inverts remaining→used, keeps remainingPct, and derives labels from grouped buckets', () => {
   // Shape mirrors retrieveUserQuotaSummary: buckets nested under a group,
   // each carrying a REMAINING percent (the CLI renders "%.0f%% remaining").
@@ -458,14 +469,14 @@ test('installedAgyUserAgent: a failed version lookup is retried, a successful on
     _resetAgyUserAgent();
     let calls = 0;
     const fail = async () => { calls++; throw new Error('ETIMEDOUT'); };
-    assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.5\.9 /);
+    assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.5\.27 /);
     const ok = async () => { calls++; return { stdout: 'agy 1.9.2\n' }; };
     assert.match(await installedAgyUserAgent(ok), /antigravity\/cli\/1\.9\.2 /, 'fallback must not be pinned');
     assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.9\.2 /, 'success is memoised');
     assert.equal(calls, 2);
     // Unparseable output is a failure too.
     _resetAgyUserAgent();
-    assert.match(await installedAgyUserAgent(async () => ({ stdout: 'garbage' })), /1\.5\.9/);
+    assert.match(await installedAgyUserAgent(async () => ({ stdout: 'garbage' })), /1\.5\.27/);
     assert.match(await installedAgyUserAgent(ok), /1\.9\.2/);
   } finally {
     if (saved === undefined) delete process.env.AGY_USER_AGENT; else process.env.AGY_USER_AGENT = saved;
@@ -500,11 +511,30 @@ test('agyWindowMatchesModel: partitions Antigravity quota groups by model family
     assert.equal(agyWindowMatchesModel(hydrogenId, ungroupedWin), true, `${hydrogenId} matches ungrouped`);
   }
 
-  // Argon models
+  // Argon models (legacy separate Argon group vs agy 1.5.16 unified Gemini Models group)
   assert.equal(agyWindowMatchesModel('local-agy-gemini-4-argon', argonWin), true);
   assert.equal(agyWindowMatchesModel('gemini-4-argon-high', argonWin), true);
-  assert.equal(agyWindowMatchesModel('local-agy-gemini-4-argon', geminiWin), false, 'argon must not match standard gemini group');
+  assert.equal(agyWindowMatchesModel('local-agy-gemini-4-argon', geminiWin), false, 'argon must not match standard gemini group when argon is not in groupModels');
   assert.equal(agyWindowMatchesModel('local-agy-gemini-4-argon', claudeWin), false, 'argon must not match claude/gpt group');
+
+  const unifiedGeminiWin = {
+    label: '5h', usedPct: 51, group: 'Gemini Models',
+    groupModels: ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Argon', 'Gemini 4 Hydrogen', 'Gemini 3.8 Flash'],
+    title: 'Five Hour Limit Remaining'
+  };
+  for (const id of ['local-agy-gemini-4-argon', 'gemini-4-argon-high', 'local-agy-gemini-pro-orchestrator-argon', 'local-agy-gemini-4-carbon', 'agy-carbon', 'local-agy-gemini-pro-orchestrator']) {
+    assert.equal(agyWindowMatchesModel(id, unifiedGeminiWin), true, `${id} matches unified Gemini Models group`);
+    assert.equal(agyWindowMatchesModel(id, claudeWin), false, `${id} must not match Claude/GPT`);
+  }
+
+  // agy 1.5.27 live group: Argon is gone from groupModels, but Orchestrator (Argon)
+  // remains and bills Gemini Models — it must still get the Gemini windows.
+  const liveGeminiWin = { label: '7d', usedPct: 37, group: 'Gemini Models', groupModels: ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Hydrogen'], title: 'Weekly Limit Remaining' };
+  for (const id of ['local-agy-gemini-pro-orchestrator-argon', 'gemini-pro-orchestrator-argon']) {
+    assert.equal(agyWindowMatchesModel(id, liveGeminiWin), true, `${id} matches Gemini Models`);
+    assert.equal(agyWindowMatchesModel(id, claudeWin), false, `${id} must not match Claude/GPT`);
+  }
+  assert.equal(agyWindowMatchesModel('local-agy-gemini-4-argon', liveGeminiWin), false, 'standalone argon still needs Argon in groupModels');
 
   // Claude models
   assert.equal(agyWindowMatchesModel('local-agy-claude-opus-5-5', claudeWin), true);
@@ -515,4 +545,37 @@ test('agyWindowMatchesModel: partitions Antigravity quota groups by model family
   assert.equal(agyWindowMatchesModel('local-agy-gpt-oss-120b', claudeWin), true);
   assert.equal(agyWindowMatchesModel('local-agy-gpt-oss-120b', geminiWin), false);
   assert.equal(agyWindowMatchesModel('local-agy-gpt-oss-120b', argonWin), false);
+});
+
+test('agy: live 1.5.25 two-group payload with disabled 5h bucket and Neon/Carbon/Hydrogen models', () => {
+  const w = normalizeAgyQuota({
+    groups: [
+      {
+        displayName: 'Gemini Models',
+        description: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen',
+        buckets: [
+          { bucketId: 'gemini-weekly', displayName: 'Weekly Limit Remaining', window: 'weekly', resetTime: '2026-12-08T06:04:05Z', remainingFraction: 0.11324925 },
+          { bucketId: 'gemini-5h', displayName: 'Five Hour Limit Remaining', window: '5h', resetTime: '2026-12-05T19:30:15Z', remainingFraction: 0.4434592 }
+        ]
+      },
+      {
+        displayName: 'Claude and GPT models',
+        description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5.5',
+        buckets: [
+          { bucketId: '3p-weekly', displayName: 'Weekly Limit Remaining', window: 'weekly', resetTime: '2026-12-08T22:12:10Z', remainingFraction: 0 },
+          { bucketId: '3p-5h', displayName: 'Five Hour Limit Remaining', window: '5h', disabled: true, remainingFraction: 1, description: 'You have hit your weekly limit, the 5-hour limit does not currently apply. Your weekly limit will fully refresh in 3 days, 5 hours.' }
+        ]
+      }
+    ]
+  });
+  assert.equal(w.length, 4);
+  assert.deepEqual(w[0].groupModels, ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Hydrogen']);
+  assert.equal(w[0].remainingPct, 11.32);
+  assert.equal(w[1].remainingPct, 44.35);
+  assert.deepEqual(w[2].groupModels, ['Claude Opus 5.5', 'Claude Sonnet 5.5']);
+  assert.equal(w[2].remainingPct, 0);
+  assert.equal(w[2].usedPct, 100);
+  assert.equal(w[3].label, '5h');
+  assert.equal(w[3].remainingPct, undefined, 'disabled bucket omits remainingPct so UI renders disabled note instead of 100% bar');
+  assert.match(w[3].disabledNote!, /hit your weekly limit/);
 });
