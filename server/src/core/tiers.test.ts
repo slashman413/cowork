@@ -17,15 +17,15 @@ const AGENTS = {
   'local-cc-opus-5-5': { location: 'local', exec: 'claude', model: 'claude-opus-5-5' },
   'remote-x-cc-opus-5-5': { location: 'remote', exec: 'claude', model: 'claude-opus-5-5' },
   'local-agy-claude-opus-5-5': { location: 'local', exec: 'agy', model: 'claude-opus-5-5' },
-  'local-agy-gemini-4-argon': { location: 'local', exec: 'agy', model: 'gemini-4-argon' },
-  'local-agy-gemini-3.8-flash': { location: 'local', exec: 'agy', model: 'gemini-3.8-flash' },
-  'local-agy-gemini-3.8-flash-lite': { location: 'local', exec: 'agy', model: 'gemini-3.8-flash-lite', disabled: true },
+  'local-agy-gemini-4-carbon': { location: 'local', exec: 'agy', model: 'gemini-4-carbon' },
+  'local-agy-gemini-4-hydrogen': { location: 'local', exec: 'agy', model: 'gemini-4-hydrogen' },
+  'local-agy-gemini-4-hydrogen-lite': { location: 'local', exec: 'agy', model: 'gemini-3.8-flash-lite', disabled: true },
   'local-dsh-qwen3-8-27b': { location: 'local', exec: 'dsh', model: 'qwen3.8-27b' },
 } as Record<string, any>;
-const DEFAULT = ['local-cc-opus-5-5', 'local-agy-claude-opus-5-5', 'local-agy-gemini-3.8-flash', 'local-dsh-qwen3-8-27b'];
+const DEFAULT = ['local-cc-opus-5-5', 'local-agy-claude-opus-5-5', 'local-agy-gemini-4-hydrogen', 'local-dsh-qwen3-8-27b'];
 const TIERS = {
-  mechanical: ['local-dsh-qwen3-8-27b', 'local-agy-gemini-3.8-flash-lite', 'local-agy-gemini-3.8-flash'],
-  standard: ['local-agy-gemini-4-argon', 'local-agy-claude-opus-5-5'],
+  mechanical: ['local-dsh-qwen3-8-27b', 'local-agy-gemini-4-hydrogen-lite', 'local-agy-gemini-4-hydrogen'],
+  standard: ['local-agy-gemini-4-carbon', 'local-agy-claude-opus-5-5'],
   judgment: ['local-cc-opus-5-5', 'remote-x-cc-opus-5-5'],
 };
 
@@ -58,7 +58,7 @@ test('a tier-tagged task gets the tier chain, then the default chain, dedup, dis
   const { put, chain, plan } = harness();
   const t = put({ persona: 'backend', tier: 'mechanical' });
   assert.deepEqual(chain(t), [
-    'local-dsh-qwen3-8-27b', 'local-agy-gemini-3.8-flash',      // tier list (flash-lite disabled)
+    'local-dsh-qwen3-8-27b', 'local-agy-gemini-4-hydrogen',      // tier list (flash-lite disabled)
     'local-cc-opus-5-5', 'local-agy-claude-opus-5-5',          // then the default chain, minus repeats
   ]);
   const p = plan(t);
@@ -69,7 +69,7 @@ test('a tier-tagged task gets the tier chain, then the default chain, dedup, dis
 test('standard and judgment tiers lead with their own lists', () => {
   const { put, chain } = harness();
   assert.deepEqual(chain(put({ persona: 'backend', tier: 'standard' })).slice(0, 3),
-    ['local-agy-gemini-4-argon', 'local-agy-claude-opus-5-5', 'local-cc-opus-5-5']);
+    ['local-agy-gemini-4-carbon', 'local-agy-claude-opus-5-5', 'local-cc-opus-5-5']);
   assert.deepEqual(chain(put({ persona: 'backend', tier: 'judgment' })).slice(0, 2),
     ['local-cc-opus-5-5', 'remote-x-cc-opus-5-5']);
 });
@@ -87,8 +87,8 @@ test('a tier does not override a pinned agent; legacy personaChains are ignored'
   // personaChains entry in an old config no longer steers the agent.
   const { put, plan, chain } = harness({ personaChains: { backend: ['local-cc-opus-5-5'] } });
   assert.notDeepEqual(chain(put({ persona: 'backend', tier: 'mechanical' })), ['local-cc-opus-5-5']);
-  const p = plan(put({ persona: 'backend', tier: 'mechanical', agent: 'local-agy-gemini-4-argon' }));
-  assert.equal(p.exec.agentId, 'local-agy-gemini-4-argon');
+  const p = plan(put({ persona: 'backend', tier: 'mechanical', agent: 'local-agy-gemini-4-carbon' }));
+  assert.equal(p.exec.agentId, 'local-agy-gemini-4-carbon');
 });
 
 test('no tiers configured → a tagged task falls back to its normal chain', () => {
@@ -98,12 +98,12 @@ test('no tiers configured → a tagged task falls back to its normal chain', () 
 
 test('review tier: Gemini judges Claude, opus-class judges Gemini/qwen', () => {
   assert.deepEqual(reviewChain('local-cc-opus-5-5', TIERS, AGENTS),
-    ['local-agy-gemini-4-argon', 'local-agy-gemini-3.8-flash']);
-  assert.deepEqual(reviewChain('local-agy-gemini-4-argon', TIERS, AGENTS).slice(0, 2),
+    ['local-agy-gemini-4-carbon', 'local-agy-gemini-4-hydrogen']);
+  assert.deepEqual(reviewChain('local-agy-gemini-4-carbon', TIERS, AGENTS).slice(0, 2),
     ['local-cc-opus-5-5', 'remote-x-cc-opus-5-5']);
   assert.ok(reviewChain('local-dsh-qwen3-8-27b', TIERS, AGENTS).every(id => agentFamily(AGENTS[id], id) === 'claude'));
   const { put, chain } = harness();
-  assert.equal(chain(put({ persona: 'backend', tier: 'review', reviewOf: 'local-cc-opus-5-5' }))[0], 'local-agy-gemini-4-argon');
+  assert.equal(chain(put({ persona: 'backend', tier: 'review', reviewOf: 'local-cc-opus-5-5' }))[0], 'local-agy-gemini-4-carbon');
   assert.equal(chain(put({ persona: 'backend', tier: 'review' }))[0], 'local-cc-opus-5-5', 'no reviewOf → judgment list');
 });
 
@@ -116,5 +116,5 @@ test('helpers: taskTier / assertTier / mergeTierChain / agentFamily', () => {
   assert.deepEqual(mergeTierChain(['a', 'b'], ['b', 'c', 'a']), ['a', 'b', 'c']);
   assert.equal(agentFamily(AGENTS['local-agy-claude-opus-5-5']), 'claude');
   assert.equal(agentFamily(AGENTS['local-dsh-qwen3-8-27b']), 'qwen');
-  assert.equal(agentFamily(AGENTS['local-agy-gemini-4-argon']), 'gemini');
+  assert.equal(agentFamily(AGENTS['local-agy-gemini-4-carbon']), 'gemini');
 });

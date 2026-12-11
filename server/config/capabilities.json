@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "version": "2026-12-11.1",
+  "updatedAt": "2026-12-11T00:00:00Z",
+  "staleAfterDays": 30,
+  "observed": { "priorWeight": 8, "halfLifeDays": 14, "minSamples": 5 },
+  "exploration": { "maxPct": 5, "neverFor": ["review-primary roles", "hardest"], "_decided": "CEO 2026-12-11: 5% cap" },
+  "budgetPolicy": { "_decided": "CEO 2026-12-11: mechanical + research run at budget small so Sonnet/Hydrogen precede Opus", "roleCeilings": { "research": "small", "mechanical": "small", "sharpener": "small" }, "costWeight": { "small": 0.25, "medium": 0.10, "large": 0.05, "unlimited": 0 } },
+  "legacyPins": { "_decided": "CEO 2026-12-11: converted with a Deprecation warning for 7 days after P2 ships, then rejected (400 AGENT_PIN_REMOVED)", "deprecationDays": 7 },
+  "_doc": "Cowork capability registry (design artifact of task b7671475). Priors are 0..1 per capability, keyed by MODEL id (AgentConfig.model), adjusted per HARNESS (AgentConfig.exec) and per AGENT. Observed outcomes (Beta posterior per agent x capability) are blended over these priors at route time, so the file only needs editing when a model is added, retired, or re-benchmarked. See AUTO-ORCHESTRATION-PLAN.md section 4.",
+
+  "models": {
+    "claude-opus-5-5": {
+      "family": "claude", "status": "active", "costClass": "high", "latencyClass": "normal", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.90, "plan": 0.95, "orchestrate": 0.88, "review": 0.92, "research": 0.88, "writing": 0.92, "mechanical": 0.60, "route": 0.55, "long-horizon": 0.90, "computer-use": 0.80 },
+      "sources": [
+        { "kind": "vendor", "url": "https://anthropic.com/news/claude-opus-5-5", "note": "launched 2026-09-22; leads Anthropic agentic-coding table; Terminal-Bench 4.0 66.4% (xhigh)" },
+        { "kind": "observed", "note": "cowork inbox: 199 ok / 18 handovers-away (92%), spec shadow 77 APPROVED / 4 CHANGES_REQUESTED" }
+      ],
+      "notes": "Best judgment/plan/review model in the fleet. Too costly for mechanical work."
+    },
+    "claude-sonnet-5-5": {
+      "family": "claude", "status": "active", "costClass": "mid", "latencyClass": "normal", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.90, "plan": 0.82, "orchestrate": 0.80, "review": 0.82, "research": 0.82, "writing": 0.85, "mechanical": 0.80, "route": 0.70, "long-horizon": 0.82, "computer-use": 0.78 },
+      "sources": [
+        { "kind": "press", "url": "https://mixed-news.com/en/claude-sonnet-5-5-terminal-bench-70-6-percent-half-opus-price/", "note": "Terminal-Bench 4.0 70.6% vs Opus 5.5 66.4%, about half the price" },
+        { "kind": "press", "url": "https://thenewstack.io/claude-sonnet-55-launch/", "note": "launched 2026-09-28" },
+        { "kind": "observed", "note": "only 2 runs in cowork: not in any tier today (under-used)" }
+      ],
+      "notes": "Pure-coding workhorse at half Opus cost. Today's tiers never select local-cc-sonnet-5-5, which is a gap the auto-router fixes."
+    },
+    "claude-haiku-5-5": {
+      "family": "claude", "status": "active", "costClass": "low", "latencyClass": "fast", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.65, "plan": 0.55, "orchestrate": 0.50, "review": 0.60, "research": 0.65, "writing": 0.70, "mechanical": 0.85, "route": 0.85, "long-horizon": 0.50, "computer-use": 0.60 },
+      "sources": [ { "kind": "operator", "note": "pstack-models.md: mechanical tier = Haiku 5.5 (smoke-tested 2026-11-03)" } ],
+      "notes": "Agent local-cc-haiku-5-5 is disabled today; profile kept so re-enabling it needs no edit."
+    },
+    "claude-fable-5-2": {
+      "family": "claude", "status": "provisional", "costClass": "high", "latencyClass": "normal", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.85, "plan": 0.85, "orchestrate": 0.80, "review": 0.85, "research": 0.85, "writing": 0.85, "mechanical": 0.60, "route": 0.50, "long-horizon": 0.85 },
+      "sources": [ { "kind": "family-rule", "note": "no benchmark found in this research pass; seeded from the claude family rule" } ],
+      "notes": "Provisional: never ranked first for review/hardest until observed n >= minSamples. Agent disabled today."
+    },
+    "gemini-4-neon": {
+      "family": "gemini", "status": "active", "costClass": "mid", "latencyClass": "normal", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.86, "plan": 0.87, "orchestrate": 0.82, "review": 0.80, "research": 0.82, "writing": 0.80, "mechanical": 0.75, "route": 0.60, "long-horizon": 0.82, "computer-use": 0.75 },
+      "sources": [
+        { "kind": "independent", "url": "https://apidog.com/blog/gemini-4-neon-benchmarks/", "note": "released 2026-11-18, $3/$15 per M tok; AA Coding Agent Index ~59 (xhigh) in Antigravity CLI" },
+        { "kind": "vendor-docs", "url": "https://antigravity.google/docs/models", "note": "default PLANNER of Antigravity Orchestrator" },
+        { "kind": "observed", "note": "132 ok / 12 handovers (92%), spec shadow 63 APPROVED / 12 CHANGES_REQUESTED / 36 UNVERIFIABLE" }
+      ],
+      "notes": "Strong generalist + planner; its harness (agy) shapes its scores a lot (TheNewStack: 12.8% -> 39.0% on one benchmark by harness alone)."
+    },
+    "gemini-4-carbon": {
+      "family": "gemini", "status": "active", "costClass": "high", "latencyClass": "slow", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.87, "plan": 0.88, "orchestrate": 0.82, "review": 0.82, "research": 0.84, "writing": 0.80, "mechanical": 0.60, "route": 0.40, "long-horizon": 0.92, "computer-use": 0.75 },
+      "sources": [
+        { "kind": "independent", "url": "https://artificialanalysis.ai/agents/coding-agents/comparisons/antigravity-sdk-vs-gemini-cli", "note": "Coding Agent Index 55 (high); highest avg cost per task ($9.75)" },
+        { "kind": "press", "url": "https://www.deeplearning.ai/the-batch/carbon-hydrogen-neon-oh-my/", "note": "Carbon = most demanding long-running work" }
+      ],
+      "notes": "Reserve for long-horizon / hardest work; no observed runs in the inbox sample yet."
+    },
+    "gemini-4-hydrogen": {
+      "family": "gemini", "status": "active", "costClass": "low", "latencyClass": "fast", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.74, "plan": 0.65, "orchestrate": 0.60, "review": 0.62, "research": 0.72, "writing": 0.70, "mechanical": 0.90, "route": 0.90, "long-horizon": 0.60, "computer-use": 0.70 },
+      "sources": [
+        { "kind": "independent", "url": "https://artificialanalysis.ai/agents/coding-agents/comparisons/antigravity-cli-vs-mini-swe-agent", "note": "Coding Agent Index 52 (xhigh); lowest cost per task ($4.45)" },
+        { "kind": "vendor-docs", "url": "https://antigravity.google/docs/models", "note": "default EXECUTOR of Antigravity Orchestrator" },
+        { "kind": "observed", "note": "137 ok / 2 handovers (99%); runs the classifier since 2026-11-30; but 25 CHANGES_REQUESTED of 128 judged" }
+      ],
+      "notes": "Fast executor: mechanical, routing, classification. It almost always finishes, but its output gets more spec-judge pushback than Neon/Opus."
+    },
+    "gemini-pro-orchestrator-neon": {
+      "family": "gemini", "status": "active", "costClass": "high", "latencyClass": "slow", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.86, "plan": 0.88, "orchestrate": 0.92, "review": 0.60, "research": 0.78, "writing": 0.75, "mechanical": 0.55, "route": 0.30, "long-horizon": 0.88 },
+      "sources": [
+        { "kind": "vendor-docs", "url": "https://antigravity.google/docs/models", "note": "Orchestrator = planner (Neon) + executor (Hydrogen/Sonnet) handoff in one response; not on Free tier" },
+        { "kind": "press", "url": "https://www.infoworld.com/article/4248403/google-adds-multi-model-orchestrator-gemini-4-hydrogen-to-antigravity.html" }
+      ],
+      "notes": "A plan-then-execute composite. Use it for decomposition and multi-step builds, never as a judge (it would grade its own planner family). Takes no thinking-level suffix (core/thinking.ts AGY_NO_LEVEL)."
+    },
+    "gemini-pro-orchestrator": {
+      "family": "gemini", "status": "active", "costClass": "high", "latencyClass": "slow", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.84, "plan": 0.86, "orchestrate": 0.88, "review": 0.58, "research": 0.76, "writing": 0.74, "mechanical": 0.55, "route": 0.30, "long-horizon": 0.86 },
+      "sources": [ { "kind": "vendor-docs", "url": "https://antigravity.google/docs/models", "note": "planner variant depends on plan (Carbon on Ultra per InfoWorld; sources conflict)" } ],
+      "notes": "Second orchestrator rung; which planner it uses is plan-dependent, so scores are a notch below the -neon variant."
+    },
+    "gpt-5.6-terra": {
+      "family": "openai", "status": "active", "costClass": "mid", "latencyClass": "normal", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.88, "plan": 0.80, "orchestrate": 0.75, "review": 0.84, "research": 0.78, "writing": 0.75, "mechanical": 0.78, "route": 0.60, "long-horizon": 0.82 },
+      "sources": [
+        { "kind": "independent", "url": "https://artificialanalysis.ai/articles/gpt-5-6-has-landed", "note": "Coding Agent Index 77 (max); $2.50/$15" },
+        { "kind": "independent", "url": "https://www.sonarsource.com/blog/openai-gpt-5-6-sol-and-terra/", "note": "more security-category findings than Sol on a 4,444-task Java benchmark" },
+        { "kind": "observed", "note": "8 blocked + 8 quality-shadow lessons; codex client is location=remote (claim protocol)" }
+      ],
+      "notes": "Strong pure coder and the only OPENAI-family judge: a third family for cross-family review when the executor is claude or gemini."
+    },
+    "gpt-5.6-luna": {
+      "family": "openai", "status": "active", "costClass": "low", "latencyClass": "fast", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.82, "plan": 0.70, "orchestrate": 0.65, "review": 0.72, "research": 0.72, "writing": 0.70, "mechanical": 0.85, "route": 0.75, "long-horizon": 0.72 },
+      "sources": [ { "kind": "independent", "url": "https://www.datacamp.com/blog/gpt-5-6-sol-luna-terra", "note": "Coding Agent Index 75 (max), $1/$6" } ],
+      "notes": "Agent local-codex-gpt-5-6-luna is disabled today."
+    },
+    "gpt-6-luna": {
+      "family": "openai", "status": "provisional", "costClass": "low", "latencyClass": "fast", "reviewedAt": "2026-12-10",
+      "scores": { "code": 0.82, "plan": 0.70, "orchestrate": 0.65, "review": 0.72, "research": 0.72, "writing": 0.70, "mechanical": 0.85, "route": 0.75, "long-horizon": 0.72 },
+      "sources": [ { "kind": "press", "url": "https://arena.ai/leaderboard/agent/code/models/gpt-5.6-luna-xhigh-q3g2", "note": "GPT-6 naming appears on leaderboards; no official OpenAI page found, so it is UNVERIFIED" } ],
+      "notes": "Provisional: copied from gpt-5.6-luna until observed data or an official source exists."
+    },
+    "qwen3.8-27b": {
+      "family": "qwen", "status": "active", "costClass": "free", "latencyClass": "slow", "reviewedAt": "2026-12-10",
+      "persona": "roster", "_why_persona": "lessons.jsonl: content verify-fail 13/37 (35%) without a persona vs 25/301 (8%) with a roster persona and 1/36 with a role line; spec approval 75% vs 84% (CIs overlap). persona-outcomes.txt, task 5d93b2b8",
+      "scores": { "code": 0.68, "plan": 0.55, "orchestrate": 0.50, "review": 0.50, "research": 0.60, "writing": 0.62, "mechanical": 0.80, "route": 0.65, "long-horizon": 0.55, "computer-use": 0.70 },
+      "sources": [
+        { "kind": "vendor", "url": "https://huggingface.co/Qwen/Qwen3.8-27B", "note": "Terminal-Bench 2.1 73.0, SWE-bench Pro 61.7 (vendor-reported)" },
+        { "kind": "independent", "url": "https://pydantic.dev/models/list/qwen3.8-27b/pydantic_ai/", "note": "tool calling 56.9% (rank 34/44): much weaker than the headline numbers" },
+        { "kind": "observed", "note": "48 ok / 3 handovers but 129 verify-fail + 319 quality-shadow lessons; median 16 min per task" }
+      ],
+      "notes": "Free, private and quota-proof: the last-resort rung and the bulk mechanical worker. Small model (<=70B), so it always gets a router-picked persona."
+    },
+    "gemini-3.8-flash": {
+      "family": "gemini", "status": "retired", "retiredOn": "2026-11-30", "replacedBy": "gemini-4-hydrogen", "costClass": "low", "latencyClass": "fast", "reviewedAt": "2026-12-10",
+      "scores": {}, "sources": [ { "kind": "operator", "note": "removed from Antigravity 2026-11-30 (classifier comment in live config)" } ]
+    },
+    "gemini-4-argon": {
+      "family": "gemini", "status": "retired", "retiredOn": "2026-11-30", "replacedBy": "gemini-4-neon", "costClass": "mid", "latencyClass": "normal", "reviewedAt": "2026-12-10",
+      "scores": {}, "sources": [ { "kind": "vendor-docs", "url": "https://antigravity.google/docs/models", "note": "Argon leaving 2026-11-30" } ]
+    }
+  },
+
+  "harnesses": {
+    "claude": { "traits": ["tools", "mcp", "skills", "worktree", "toolless"], "adjust": { "code": 0.02, "orchestrate": 0.02 } },
+    "agy":    { "traits": ["tools", "mcp"], "adjust": {},
+                "familyAdjust": { "claude": { "*": -0.15 } },
+                "_why_familyAdjust": "observed: local-agy-claude-opus-5-5 15 ok / 18 handovers (45%) vs local-cc-opus-5-5 92%; same model, worse harness fit" },
+    "codex":  { "traits": ["tools", "worktree"], "adjust": {} },
+    "dsh":    { "traits": ["tools"], "adjust": {} },
+    "hermes": { "traits": ["tools"], "adjust": { "*": -0.20 }, "_why": "memory hermes-z-empty-stdout: `hermes -z` exits 1 with no stdout; health-gated until fixed" },
+    "ollama": { "traits": [], "adjust": { "*": -0.10 } },
+    "script": { "traits": [], "adjust": {} }
+  },
+
+  "agents": {
+    "local-script-eval-harness": { "servesOnly": ["eval-harness"], "note": "exec=script; runs prompt-eval steps only (its description says so)" }
+  },
+
+  "familyRules": [
+    { "match": "opus|fable",         "family": "claude", "seed": "claude-opus-5-5" },
+    { "match": "sonnet",             "family": "claude", "seed": "claude-sonnet-5-5" },
+    { "match": "haiku",              "family": "claude", "seed": "claude-haiku-5-5" },
+    { "match": "orchestrator",       "family": "gemini", "seed": "gemini-pro-orchestrator" },
+    { "match": "carbon",             "family": "gemini", "seed": "gemini-4-carbon" },
+    { "match": "neon|argon",         "family": "gemini", "seed": "gemini-4-neon" },
+    { "match": "hydrogen|flash",     "family": "gemini", "seed": "gemini-4-hydrogen" },
+    { "match": "terra|sol",          "family": "openai", "seed": "gpt-5.6-terra" },
+    { "match": "luna|mini",          "family": "openai", "seed": "gpt-5.6-luna" },
+    { "match": "qwen",               "family": "qwen",   "seed": "qwen3.8-27b" },
+    { "match": "deepseek",           "family": "deepseek" }
+  ],
+
+  "roles": {
+    "feature":        { "primary": "code",        "secondary": ["plan"],              "minScore": 0.70 },
+    "bug-fix":        { "primary": "code",        "secondary": ["research"],          "minScore": 0.70 },
+    "perf-issue":     { "primary": "code",        "secondary": ["research"],          "minScore": 0.70 },
+    "research":       { "primary": "research",    "secondary": ["writing"],           "minScore": 0.65, "budget": "small" },
+    "prose":          { "primary": "plan",        "secondary": ["writing"],           "minScore": 0.75 },
+    "hardest":        { "primary": "plan",        "secondary": ["code", "review"],    "minScore": 0.85, "noExplore": true },
+    "mechanical":     { "primary": "mechanical",                                      "minScore": 0.60, "budget": "small" },
+    "orchestrator":   { "primary": "orchestrate", "secondary": ["plan"],              "minScore": 0.80 },
+    "goal-achiever":  { "primary": "orchestrate", "secondary": ["plan"],              "minScore": 0.75, "constraints": [ { "kind": "location", "value": "local" } ] },
+    "goal-judger":    { "primary": "review",                                          "minScore": 0.75, "noExplore": true },
+    "goal-attention": { "primary": "review",                                          "minScore": 0.70 },
+    "spec-judge":     { "primary": "review",                                          "minScore": 0.75, "noExplore": true },
+    "router":         { "primary": "route",                                           "minScore": 0.60, "constraints": [ { "kind": "location", "value": "local" } ] },
+    "sharpener":      { "primary": "mechanical",                                      "minScore": 0.60, "budget": "small", "constraints": [ { "kind": "location", "value": "local" } ] },
+    "generalist":     { "primary": "code",        "secondary": ["research", "writing"], "minScore": 0.60 },
+    "video":          { "primary": "code",        "secondary": ["computer-use"],      "minScore": 0.70, "constraints": [ { "kind": "location", "value": "local" } ] },
+    "eval-harness":   { "primary": "mechanical",  "special": "eval-harness" }
+  }
+}

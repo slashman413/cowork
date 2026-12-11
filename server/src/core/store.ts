@@ -1010,11 +1010,24 @@ export class Store {
     // A LOCAL-agent task is the dispatcher's to run (it spawns the CLI directly and
     // injects the roster persona). External clients must not claim it — otherwise a
     // client that registered a local agent races the dispatcher and runs the task
-    // WITHOUT the persona/ran-labels. Only internal (dispatcher) claims are allowed.
+    // WITHOUT the persona/ran-labels. Similarly, a task pinned to an unregistered,
+    // disabled, or different remote agent must NEVER be claimed by another external
+    // client. Only internal (dispatcher) claims bypass this check.
     if (!params.internal) {
-      const agentId = task.context?.agent;
-      const agent = agentId ? this.config.orchestration.agents?.[canonicalAgentId(this.config, agentId)] : undefined;
-      if (agent && agent.location === 'local') return null;
+      const rawAgentId = typeof task.context?.agent === 'string' ? task.context.agent.trim() : '';
+      if (rawAgentId) {
+        const canon = canonicalAgentId(this.config, rawAgentId);
+        const agent = this.config.orchestration.agents?.[canon];
+        if (!agent || agent.disabled || agent.location === 'local') return null;
+        const worker = this.getActiveWorkers().find(w => w.id === params.workerId);
+        if (worker && Array.isArray(worker.capabilities) && worker.capabilities.length > 0) {
+          const serves = worker.capabilities.some(cap => {
+            const capCanon = canonicalAgentId(this.config, cap);
+            return cap === rawAgentId || cap === canon || capCanon === canon || (agent.clientId && cap === agent.clientId);
+          });
+          if (!serves) return null;
+        }
+      }
     }
     // Atomic compare-and-set: only a pending task can be claimed. The server is
     // single-process, so claimTask runs to completion without interleaving —

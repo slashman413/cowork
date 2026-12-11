@@ -13,6 +13,30 @@ import { mergeWorktree, removeWorktree } from '../core/worktree.js';
 import { sharpenInBackground } from '../core/sharpener.js';
 import { applyPstackCommand, PLAYBOOK_KEYS, DEFAULT_PSTACK_SKILLS_DIR } from '../core/playbooks.js';
 import { boundTaskArtifacts } from '../core/artifact-list.js';
+import { autoRouteConfig, pinPolicy, pinSunset } from '../core/auto-route.js';
+
+/** v2.0 legacy-pin gate (CEO decision 3: converted with a warning for 7 days after P2, then 400).
+ *  Returns false after answering 400 AGENT_PIN_REMOVED; otherwise sets Deprecation/Sunset headers
+ *  when a pin will be converted and returns true. 'honor' (and mode off) = pre-v2 behaviour. */
+function legacyPinGate(store: Store, agent: unknown, res: express.Response): boolean {
+  if (typeof agent !== 'string' || !agent.trim()) return true;
+  const cfg = store.getConfig?.();
+  if (!cfg) return true;
+  const ar = autoRouteConfig(cfg);
+  if (ar.mode !== 'on') return true;
+  const policy = pinPolicy(ar);
+  if (policy === 'reject') {
+    res.status(400).json({ error: 'context.agent pins were removed in cowork v2.0; describe the task with context.requirements (role / constraints) instead', code: 'AGENT_PIN_REMOVED' });
+    return false;
+  }
+  if (policy === 'convert') {
+    res.setHeader('Deprecation', 'true');
+    const sunset = pinSunset(ar);
+    if (sunset) res.setHeader('Sunset', sunset.toUTCString());
+    res.setHeader('Warning', '299 cowork "context.agent is deprecated (v2.0); converted to capability requirements"');
+  }
+  return true;
+}
 
 export function createApiRouter(store: Store, eventBus: EventBus): Router {
   const router = Router();
@@ -32,6 +56,17 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
     }));
   });
 
+  /** Project a task for REST responses: cap over-long artifact lists and mirror
+   *  `context.agentAuto` (defaulting to false when explicitly pinned) at top level
+   *  so callers inspecting `.agentAuto` see the pin state directly. */
+  const presentTask = (task: any) => {
+    const t = boundTaskArtifacts(task);
+    if (t && typeof t === 'object' && t.agentAuto === undefined && t.context && ('agentAuto' in t.context || typeof t.context.agent === 'string')) {
+      return { ...t, agentAuto: t.context.agentAuto === true };
+    }
+    return t;
+  };
+
   // Over-long artifact lists are capped per task (boundTaskArtifacts) so one task
   // with tens of thousands of files can't turn every Tasks-page refresh into a
   // multi-megabyte download + DOM build.
@@ -44,7 +79,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       workspaceId: req.query.workspaceId as string,
       sessionId: req.query.sessionId as string,
       limit: req.query.limit ? parseInt(req.query.limit as string, 10) : undefined
-    }).map(t => boundTaskArtifacts(t)));
+    }).map(t => presentTask(t)));
   });
 
   // Alias for task list querying
@@ -57,7 +92,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       workspaceId: req.query.workspaceId as string,
       sessionId: req.query.sessionId as string,
       limit: req.query.limit ? parseInt(req.query.limit as string, 10) : undefined
-    }).map(t => boundTaskArtifacts(t));
+    }).map(t => presentTask(t));
     res.json({ tasks });
   });
 
@@ -82,7 +117,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
   router.get('/inbox/:id', (req, res) => {
     const task = store.getTask(req.params.id);
     if (!task) return res.status(404).json({ error: 'Task not found' });
-    res.json(boundTaskArtifacts(task));
+    res.json(presentTask(task));
   });
 
   // Live progress log for a running task — the tail of the agent's stdout/stderr the
@@ -130,7 +165,15 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       }
       // `/pstack <playbook|skill> <text>` in the brief (or title) sets
       // context.playbook / context.skill (G9); malformed → 400.
-      const ps = applyPstackCommand({ title: body.title, description: body.description, context: body.context });
+      const incomingCtx = body.context && typeof body.context === 'object' ? { ...body.context } : (typeof body.agentAuto === 'boolean' ? {} : body.context);
+      if (incomingCtx && typeof body.agentAuto === 'boolean' && incomingCtx.agentAuto === undefined) {
+        incomingCtx.agentAuto = body.agentAuto;
+      }
+      if (incomingCtx && typeof incomingCtx.agent === 'string' && incomingCtx.agent.trim() && incomingCtx.agentAuto !== true) {
+        incomingCtx.agentAuto = false;
+        if (!legacyPinGate(store, incomingCtx.agent, res)) return;
+      }
+      const ps = applyPstackCommand({ title: body.title, description: body.description, context: incomingCtx });
       const task = store.createTask({
         title: ps.title,
         description: ps.description,
@@ -161,7 +204,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       // held the dashboard's Create for up to 60 s (see sharpenInBackground).
       const cfg = store.getConfig?.();
       if (cfg) void sharpenInBackground(store, task.id, { config: cfg, decisionsDir: cfg.paths?.decisions });
-      res.status(201).json(store.getTask(task.id) || task);
+      res.status(201).json(presentTask(store.getTask(task.id) || task));
     } catch (e: any) {
       res.status(400).json({ error: e.message });
     }
@@ -217,6 +260,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       // Optional { agent }: '' → route via the role's agent chain, '<id>' → pin that
       // agent, absent → keep the task's existing agent targeting (default).
       const agent = typeof req.body?.agent === 'string' ? req.body.agent : undefined;
+      if (!legacyPinGate(store, agent, res)) return;
       const scheduledAt = typeof req.body?.scheduledAt === 'string' ? req.body.scheduledAt
         : typeof req.body?.scheduled_at === 'string' ? req.body.scheduled_at : undefined;
       const task = withThinking(store.rerunTask(req.params.id, agent, { scheduledAt }), req.body);
@@ -233,6 +277,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
   router.post('/inbox/:id/reassign', (req, res) => {
     try {
       const agent = typeof req.body?.agent === 'string' ? req.body.agent : '';
+      if (!legacyPinGate(store, agent, res)) return;
       const task = withThinking(store.reassignTask(req.params.id, agent), req.body);
       if (!task) return res.status(409).json({ error: 'Task not found or already started — only pending/scheduled tasks can be reassigned (re-run a failed one instead)' });
       res.json(task);
@@ -279,7 +324,15 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
   const formBody = express.urlencoded({ extended: false, limit: '16kb' });
   router.post('/tasks/pause', formBody, (req, res) => pauseHandler(bodyTaskId(req), req, res));
   router.post('/tasks/resume', formBody, (req, res) => resumeHandler(bodyTaskId(req), req, res));
-  router.get('/tasks/paused', (_req, res) => res.json(store.listTasks({ status: 'paused' })));
+  router.get('/tasks/paused', (_req, res) => res.json(store.listTasks({ status: 'paused' }).map(t => presentTask(t))));
+
+  // Alias for single task lookup (matches GET /api/tasks list alias).
+  // Registered after /tasks/paused so "paused" is never treated as a task id.
+  router.get('/tasks/:id', (req, res) => {
+    const task = store.getTask(req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+    res.json(presentTask(task));
+  });
 
   // Run a SCHEDULED task NOW — release it immediately instead of at its
   // scheduledAt time. The dashboard shows this as a "Run now" button on
@@ -315,7 +368,10 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       if ('persona' in c) patch.persona = c.persona;
       if ('thinking' in c) patch.thinking = c.thinking;
       if ('division' in c) patch.division = c.division;
-      if ('agent' in c) patch.agent = c.agent;
+      if ('agent' in c) {
+        if (!legacyPinGate(store, c.agent, res)) return;
+        patch.agent = c.agent;
+      }
       if ('workspaceId' in b) patch.workspaceId = b.workspaceId;
       else if ('workspaceId' in c) patch.workspaceId = c.workspaceId;
       if ('acceptance' in b) patch.acceptance = b.acceptance;

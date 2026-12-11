@@ -31,19 +31,29 @@ test('diagnoseAgyModelFailure: a slug missing from a loaded catalog is reported 
 });
 
 test('retired agy agent ids alias to live ones and the renamed agent forwards the live model', () => {
-  assert.equal(canonicalAgentId(undefined, 'local-agy-gemini-3.1-pro-high'), 'local-agy-gemini-3.8-flash');
+  assert.equal(canonicalAgentId(undefined, 'local-agy-gemini-3.1-pro-high'), 'local-agy-gemini-4-hydrogen');
   assert.equal(canonicalAgentId(undefined, 'local-agy-claude-opus-4-6-thinking'), 'local-agy-claude-opus-5-5');
   assert.equal(canonicalAgentId(undefined, 'agy-neon'), 'local-agy-gemini-4-neon');
   assert.equal(canonicalAgentId(undefined, 'local-agy-neon'), 'local-agy-gemini-4-neon');
+  assert.equal(canonicalAgentId(undefined, 'agy-carbon'), 'local-agy-gemini-4-carbon');
+  assert.equal(canonicalAgentId(undefined, 'local-agy-carbon'), 'local-agy-gemini-4-carbon');
   assert.equal(canonicalAgentId(undefined, 'agy-hydrogen'), 'local-agy-gemini-4-hydrogen');
   assert.equal(canonicalAgentId(undefined, 'local-agy-hydrogen'), 'local-agy-gemini-4-hydrogen');
+  assert.equal(canonicalAgentId(undefined, 'local-agy-gemini-pro-orchestrator-g1-pro'), 'local-agy-gemini-pro-orchestrator-neon');
+  // 2026-11-30 Antigravity removals: Argon, 3.8 Flash, GPT-OSS-120b.
+  assert.equal(canonicalAgentId(undefined, 'local-agy-gemini-3.8-flash'), 'local-agy-gemini-4-hydrogen');
+  assert.equal(canonicalAgentId(undefined, 'local-agy-gemini-3.8-flash-high'), 'local-agy-gemini-4-hydrogen');
+  assert.equal(canonicalAgentId(undefined, 'local-agy-gemini-3.6-flash-low'), 'local-agy-gemini-4-hydrogen');
+  assert.equal(canonicalAgentId(undefined, 'local-agy-gpt-oss-120b'), 'local-agy-gemini-4-hydrogen');
+  assert.equal(canonicalAgentId(undefined, 'local-agy-gemini-4-argon'), 'local-agy-gemini-4-carbon');
+  assert.equal(canonicalAgentId(undefined, 'local-agy-gemini-pro-orchestrator-argon'), 'local-agy-gemini-pro-orchestrator');
   const config: any = { orchestration: { agents: {
     'local-agy-gemini-3.6-flash-low': { description: 'x', location: 'local', exec: 'agy', model: 'gemini-3.6-flash-low' }
   }, roleChains: { a: { agents: ['local-agy-gemini-3.6-flash-low'] } } } };
   migrateAgentAliases(config);
-  assert.equal(config.orchestration.agents['local-agy-gemini-3.8-flash'].model, 'gemini-3.8-flash');
+  assert.equal(config.orchestration.agents['local-agy-gemini-4-hydrogen'].model, 'gemini-4-hydrogen');
   assert.equal(config.orchestration.agents['local-agy-gemini-3.6-flash-low'], undefined);
-  assert.deepEqual(config.orchestration.roleChains.a.agents, ['local-agy-gemini-3.8-flash']);
+  assert.deepEqual(config.orchestration.roleChains.a.agents, ['local-agy-gemini-4-hydrogen']);
 });
 
 test('isAgyModelRejection: agy\'s own short error matches, a report quoting it does not', () => {

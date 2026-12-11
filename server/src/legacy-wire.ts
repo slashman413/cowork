@@ -41,7 +41,7 @@ export function normalizeTaskContext(ctx: Record<string, any> | undefined, isAge
     if (typeof out.agent === 'string' && out.agent && out.persona === undefined) out.persona = out.agent;
     delete out.agent;
     if (pin !== undefined && pin !== null) out.agent = pin;
-  } else if (typeof out.agent === 'string' && out.agent && out.persona === undefined && !AGENT_ID_RE.test(out.agent) && !isAgent(out.agent)) {
+  } else if (typeof out.agent === 'string' && out.agent && out.persona === undefined && out.agentAuto !== false && !AGENT_ID_RE.test(out.agent) && !isAgent(out.agent)) {
     uses.context++;
     out.persona = out.agent;
     delete out.agent;

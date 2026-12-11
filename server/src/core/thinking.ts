@@ -28,11 +28,11 @@ export function splitThinkingSuffix(id: string): { base: string; level?: Thinkin
 /** agy has no separate effort for its catalog: the level is the last part of the slug
  *  (see `agy models`). Most models come in low/medium/high; a few differ:
  *  - gpt-oss-* ships a single `-medium` slug;
- *  - the orchestrators (`gemini-pro-orchestrator-*`) have NO level suffix at all —
- *    appending one makes agy reject the model;
+ *  - the orchestrators (`gemini-pro-orchestrator`, `gemini-pro-orchestrator-*`) have NO
+ *    level suffix at all — appending one makes agy reject the model;
  *  - gemini-4-neon / gemini-4-hydrogen also offer `-xhigh` (used for xhigh and max). */
 const AGY_SINGLE_LEVEL: Array<[RegExp, ThinkingLevel]> = [[/^gpt-oss-/, 'medium']];
-const AGY_NO_LEVEL = /^gemini-pro-orchestrator-/;
+const AGY_NO_LEVEL = /^gemini-pro-orchestrator(-|$)/;
 const AGY_XHIGH = /^gemini-4-(neon|hydrogen)$/;
 export function agyModelSlug(model: string, thinking?: ThinkingLevel): string {
   if (!model) return model;

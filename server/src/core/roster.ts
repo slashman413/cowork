@@ -103,8 +103,24 @@ export class Roster {
       const divisionsPath = path.join(root, 'divisions.json');
       if (fs.existsSync(divisionsPath)) {
         try {
-          const d = JSON.parse(fs.readFileSync(divisionsPath, 'utf-8'));
-          for (const [k, v] of Object.entries(d || {})) if (!divisions[k]) divisions[k] = v;
+          const raw = JSON.parse(fs.readFileSync(divisionsPath, 'utf-8'));
+          // Support both nested `{ divisions: { id: meta } }` (agency-agents),
+          // array `{ divisions: [{ id, ... }] }`, and flat `{ id: meta }` schemas.
+          if (Array.isArray(raw?.divisions)) {
+            for (const item of raw.divisions) {
+              if (item && typeof item === 'object' && typeof item.id === 'string' && !divisions[item.id]) {
+                divisions[item.id] = item;
+              }
+            }
+          } else {
+            const map = raw && typeof raw === 'object' && raw.divisions && typeof raw.divisions === 'object'
+              ? raw.divisions
+              : raw;
+            for (const [k, v] of Object.entries(map || {})) {
+              if (k.startsWith('_') || !v || typeof v !== 'object') continue;
+              if (!divisions[k]) divisions[k] = v;
+            }
+          }
         } catch (e) {
           console.error(`Failed to parse ${divisionsPath}`, e);
         }

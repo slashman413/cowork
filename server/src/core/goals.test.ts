@@ -26,11 +26,11 @@ class FakeStore {
   finish(id: string, result?: string): Task { const t = this.getTask(id)!; t.status = 'done'; t.result = result; return t; }
 }
 
-function makeGoals() {
+function makeGoals(orchestration?: Partial<Config['orchestration']>) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'goals-test-'));
   const dir = path.join(base, 'goals');
   fs.mkdirSync(dir, { recursive: true });
-  const config = { paths: { goals: dir } } as unknown as Config;
+  const config = { paths: { goals: dir }, ...(orchestration ? { orchestration } : {}) } as unknown as Config;
   const store = new FakeStore();
   return { goals: new Goals(config, store as any), store, dir };
 }
@@ -271,6 +271,27 @@ test('emit passes a future scheduledAt through as a checkpoint, and drops unusab
   assert.equal(checkpoint.scheduledAt, future, 'future checkpoint preserved');
 });
 
+test('emit clamps far-future scheduledAt to orchestration.goals.maxCheckpointSleepHours when configured', () => {
+  const { goals } = makeGoals({ goals: { maxCheckpointSleepHours: 24 } });
+  const g = goals.create(seed); goals.activate(g.goalId);
+  const before = Date.now();
+  const farFuture = new Date(before + 30 * 86_400_000).toISOString();
+  const nearFuture = new Date(before + 2 * 3_600_000).toISOString();
+  goals.applyAchieverDecision(g.goalId, {
+    kind: 'emit',
+    tasks: [
+      { title: 'Near check', scheduledAt: nearFuture },
+      { title: 'Far check', scheduledAt: farFuture }
+    ]
+  });
+  const [near, far] = goals.generatedTasks(g.goalId);
+  assert.equal(near.scheduledAt, nearFuture, 'checkpoint within cap is preserved');
+  assert.ok(far.scheduledAt, 'far checkpoint still scheduled');
+  const farMs = Date.parse(far.scheduledAt!);
+  assert.ok(farMs <= Date.now() + 24 * 3_600_000 + 5_000, 'far checkpoint clamped to <= 24h');
+  assert.ok(farMs >= before + 24 * 3_600_000 - 5_000, 'far checkpoint clamped near 24h cap');
+});
+
 test('an outstanding checkpoint keeps the goal asleep instead of burning Achiever turns', () => {
   const { goals, store } = makeGoals();
   const g = goals.create(seed); goals.activate(g.goalId);
@@ -422,4 +443,31 @@ test('answer on an active goal is a steering note; empty and achieved are refuse
   assert.equal(r.operatorAnswers![0].question, undefined);
   goals.applyAchieverDecision(g.goalId, { kind: 'evaluate', met: true, reason: 'done' });
   assert.throws(() => goals.answer(g.goalId, 'late'), /achieved/);
+});
+
+// ── Cowork v2.0: internal spawners request capabilities, they don't pin agents ──
+
+test('v2.0 (autoRoute on): emit + Judger tasks carry requirements, no context.agent pin', () => {
+  const { goals } = makeGoals({ agents: {}, autoRoute: { mode: 'on' } } as any);
+  const g = goals.create({ ...seed, phases: [{ key: 'research', title: 'Research' }], judgerAgentChain: ['local-judge'], achieverAgentChain: ['local-achiever'] });
+  goals.activate(g.goalId);
+  goals.applyAchieverDecision(g.goalId, { kind: 'emit', tasks: [{ title: 'Gather data' }, { title: 'Pinned', agent: 'local-cc-opus-5-5' } as any] });
+  const [work, pinned] = goals.generatedTasks(g.goalId).filter(t => t.context!.role === 'goal-achiever');
+  assert.equal(work.context!.agent, undefined, 'Achiever chain head is no longer pinned');
+  assert.equal(work.context!.requirements.role, 'feature');
+  // an explicit pin from the Achiever is an external/legacy pin: kept here, converted by the dispatcher
+  assert.equal(pinned.context!.agent, 'local-cc-opus-5-5');
+  const judger = goals.emitJudgerTask(g.goalId, 'research')!;
+  assert.equal(judger.context!.agent, undefined);
+  assert.equal(judger.context!.requirements.role, 'goal-judger');
+  assert.equal(judger.context!.requirements.primary, 'review');
+});
+
+test('v2.0 (autoRoute off): legacy judger pin unchanged', () => {
+  const { goals } = makeGoals({ agents: {}, autoRoute: { mode: 'off' } } as any);
+  const g = goals.create({ ...seed, phases: [{ key: 'research', title: 'Research' }], judgerAgentChain: ['local-judge'] });
+  goals.activate(g.goalId);
+  const judger = goals.emitJudgerTask(g.goalId, 'research')!;
+  assert.equal(judger.context!.agent, 'local-judge');
+  assert.equal(judger.context!.requirements, undefined);
 });

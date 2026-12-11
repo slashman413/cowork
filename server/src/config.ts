@@ -472,11 +472,27 @@ export const AGENT_ID_ALIASES: Readonly<Record<string, string>> = {
   'local-agy-gemini-3.7-flash-low': 'local-agy-gemini-3.8-flash',
   'local-agy-claude-sonnet-4-6': 'local-agy-claude-sonnet-5-5',
   'local-agy-claude-opus-4-6-thinking': 'local-agy-claude-opus-5-5',
-  // Shorthand agy neon / hydrogen aliases → canonical local-agy-gemini-4-* agent ids.
+  // Shorthand agy neon / carbon / hydrogen aliases → canonical local-agy-gemini-4-* agent ids.
   'agy-neon': 'local-agy-gemini-4-neon',
   'local-agy-neon': 'local-agy-gemini-4-neon',
+  'agy-carbon': 'local-agy-gemini-4-carbon',
+  'local-agy-carbon': 'local-agy-gemini-4-carbon',
   'agy-hydrogen': 'local-agy-gemini-4-hydrogen',
-  'local-agy-hydrogen': 'local-agy-gemini-4-hydrogen'
+  'local-agy-hydrogen': 'local-agy-gemini-4-hydrogen',
+  // 2026-11-25: gemini-pro-orchestrator-g1-pro retired upstream (agy 1.5.16);
+  // replaced by gemini-pro-orchestrator-neon / gemini-pro-orchestrator (-argon retired 11-30).
+  'local-agy-gemini-pro-orchestrator-g1-pro': 'local-agy-gemini-pro-orchestrator-neon',
+  // 2026-11-16: Claude Fable 5.1 → 5.2 minor bump (live in claude 2.1.325);
+  // old id keeps resolving so pinned tasks / stale registrations don't fail.
+  'local-cc-fable-5-1': 'local-cc-fable-5-2',
+  // 2026-11-30: Google removed Gemini 4 Argon, Gemini 3.8 Flash and GPT-OSS-120b from
+  // Antigravity (antigravity.google/docs/models: "leaving on November 30, 2026").
+  // Flash and GPT-OSS → Hydrogen (the all-plan fast model); Argon → Carbon (the
+  // remaining Pro-tier sibling); the Argon orchestrator → the Carbon orchestrator.
+  'local-agy-gemini-3.8-flash': 'local-agy-gemini-4-hydrogen',
+  'local-agy-gpt-oss-120b': 'local-agy-gemini-4-hydrogen',
+  'local-agy-gemini-4-argon': 'local-agy-gemini-4-carbon',
+  'local-agy-gemini-pro-orchestrator-argon': 'local-agy-gemini-pro-orchestrator'
 };
 
 /** Resolve a (possibly retired) agent id to its canonical id. Follows chained

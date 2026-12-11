@@ -55,8 +55,8 @@ const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 // a fallback: merged in after, it only adds groups `daily-` didn't report.
 const AGY_QUOTA_HOSTS = ['daily-cloudcode-pa.googleapis.com', 'cloudcode-pa.googleapis.com'];
 // Used when `agy --version` can't be read (agy not on PATH here). The backend
-// gates Argon on a minimum CLI version, so keep this at a version that works.
-const AGY_FALLBACK_VERSION = '1.5.9';
+// gates model quota groups on a minimum CLI version, so keep this current.
+const AGY_FALLBACK_VERSION = '1.5.27';
 
 /** The User-Agent agy itself sends for a given agy version (fallback when
  *  unknown). AGY_USER_AGENT overrides it. Exported for tests. */
@@ -186,9 +186,9 @@ async function probeClaude(): Promise<AgentUsageWindow[] | null> {
 
 /**
  * Normalize one Codex `rate_limits` snapshot ({primary, secondary} with
- * used_percent / window_minutes / resets_in_seconds) into windows. `atMs` is
- * when the snapshot was recorded (resets_in_seconds is relative to it).
- * Exported for tests.
+ * used_percent / window_minutes / resets_in_seconds or resets_at) into windows.
+ * `atMs` is when the snapshot was recorded (resets_in_seconds is relative to it;
+ * resets_at is an absolute Unix epoch in seconds/ms or ISO string). Exported for tests.
  */
 export function normalizeCodexRateLimits(rl: any, atMs: number): AgentUsageWindow[] {
   const windows: AgentUsageWindow[] = [];
@@ -200,11 +200,17 @@ export function normalizeCodexRateLimits(rl: any, atMs: number): AgentUsageWindo
     const label = mins === 10080 ? '7d' : mins === 300 ? '5h'
       : Number.isFinite(mins) && mins > 0 ? (mins >= 1440 ? `${Math.round(mins / 1440)}d` : `${Math.round(mins / 60)}h`)
       : key;
-    const resetSec = Number(w.resets_in_seconds);
-    windows.push({
-      label, usedPct: p,
-      resetsAt: Number.isFinite(resetSec) ? new Date(atMs + resetSec * 1000).toISOString() : undefined
-    });
+    const resetSec = w.resets_in_seconds != null ? Number(w.resets_in_seconds) : NaN;
+    let resetsAt: string | undefined;
+    if (Number.isFinite(resetSec)) {
+      resetsAt = new Date(atMs + resetSec * 1000).toISOString();
+    } else if (w.resets_at != null) {
+      const rawAt = w.resets_at;
+      const num = typeof rawAt === 'number' || typeof rawAt === 'string' && /^\d+(?:\.\d+)?$/.test(rawAt.trim()) ? Number(rawAt) : NaN;
+      const ms = Number.isFinite(num) ? (num < 1e12 ? num * 1000 : num) : (typeof rawAt === 'string' ? Date.parse(rawAt) : NaN);
+      if (Number.isFinite(ms)) resetsAt = new Date(ms).toISOString();
+    }
+    windows.push({ label, usedPct: p, resetsAt });
   }
   return windows;
 }
@@ -430,8 +436,9 @@ export function normalizeAgyQuota(raw: any): AgentUsageWindow[] {
 /**
  * Check whether an Antigravity quota window belongs to a given model slug or agent ID.
  * Antigravity partitions quota by model family (Gemini Models, Claude and GPT models,
- * Gemini 4 Argon); an agent must only track the windows for its own model group so an
- * exhausted Claude/Argon limit does not falsely cool down or mis-state resets for Gemini.
+ * and on older/Pro plans a separate Gemini 4 Argon group); an agent must only track
+ * the windows for its own model group so an exhausted Claude/Argon limit does not
+ * falsely cool down or mis-state resets for Gemini.
  */
 export function agyWindowMatchesModel(modelOrAgentId: string, w: AgentUsageWindow): boolean {
   if (!w?.group) return true;
@@ -439,21 +446,31 @@ export function agyWindowMatchesModel(modelOrAgentId: string, w: AgentUsageWindo
   const group = (w.group || '').toLowerCase();
   const title = (w.title || '').toLowerCase();
   const note = (w.groupNote || '').toLowerCase();
+  const groupModels = Array.isArray(w.groupModels) ? w.groupModels.map(gm => String(gm).toLowerCase()) : [];
 
-  // 1. Argon models and windows: "Gemini 4 Argon" is separate from standard Gemini
+  // 1. Argon models and windows: on plans with a separate "Gemini 4 Argon" group,
+  // only Argon models match that window; since agy 1.5.16, Argon is also listed inside
+  // "Gemini Models" (`groupModels` contains "Gemini 4 Argon"), so match it there too.
   const isArgonModel = target.includes('argon');
   const isArgonWindow = group.includes('argon') || title.includes('argon') || note.includes('argon');
-  if (isArgonModel) return isArgonWindow;
-  if (isArgonWindow) return false;
+  // The Orchestrator (Argon) agent model (gemini-pro-orchestrator-argon) stays in
+  // `agy models` after standalone Argon left it (agy 1.5.27, 2026-12-09) and bills the
+  // shared "Gemini Models" group, whose groupModels no longer name Argon — so it only
+  // takes the Argon-in-groupModels path below when it isn't an orchestrator.
+  const isOrchestrator = target.includes('orchestrator');
+  if (isArgonWindow) return isArgonModel;
+  if (isArgonModel && !isOrchestrator) return groupModels.some(gm => gm.includes('argon'));
 
-  // 1b. Dedicated Neon / Hydrogen window (if partitioned separately by group/title)
+  // 1b. Dedicated Neon / Carbon / Hydrogen window (if partitioned separately by group/title)
   const isNeonWindow = group.includes('neon') || title.includes('neon');
   if (isNeonWindow) return target.includes('neon');
+  const isCarbonWindow = group.includes('carbon') || title.includes('carbon');
+  if (isCarbonWindow) return target.includes('carbon');
   const isHydrogenWindow = group.includes('hydrogen') || title.includes('hydrogen');
   if (isHydrogenWindow) return target.includes('hydrogen');
 
-  // 2. Standard Gemini models (Gemini 4 Neon, Gemini 4 Hydrogen, Gemini 3.8 Flash, Pro, etc.)
-  if (target.includes('gemini') || target.includes('neon') || target.includes('hydrogen') || target.includes('flash')) {
+  // 2. Standard Gemini models (Gemini 4 Neon, Carbon, Hydrogen, 3.8 Flash, Pro, Orchestrators)
+  if (target.includes('gemini') || target.includes('neon') || target.includes('carbon') || target.includes('hydrogen') || target.includes('flash')) {
     return group.includes('gemini');
   }
 
@@ -468,9 +485,9 @@ export function agyWindowMatchesModel(modelOrAgentId: string, w: AgentUsageWindo
   }
 
   // 5. Check if any model in w.groupModels matches target words
-  if (w.groupModels && w.groupModels.length > 0) {
-    for (const gm of w.groupModels) {
-      const words = gm.toLowerCase().split(/\s+/).filter(Boolean);
+  if (groupModels.length > 0) {
+    for (const gm of groupModels) {
+      const words = gm.split(/\s+/).filter(Boolean);
       if (words.length > 0 && words.every(word => target.includes(word))) return true;
     }
   }
@@ -576,9 +593,45 @@ export function readCachedAgyToken(file: string): string | null {
   return tok;
 }
 
+/** Read Antigravity's OAuth credentials from the Linux GNOME keyring
+ *  (org.freedesktop.secrets, service=gemini, username=antigravity) where agy >= 1.5.9
+ *  stores them instead of on disk. Best-effort and fail-soft (returns null when not on
+ *  Linux, without D-Bus, or if python3/dbus is absent). */
+async function readKeyringAgyCreds(): Promise<{ accessToken?: string; expMs?: number; refreshToken?: string } | null> {
+  if (process.platform !== 'linux' || !process.env.DBUS_SESSION_BUS_ADDRESS) return null;
+  const py = [
+    'import dbus, json, sys',
+    'bus = dbus.SessionBus()',
+    "svc = dbus.Interface(bus.get_object('org.freedesktop.secrets', '/org/freedesktop/secrets'), 'org.freedesktop.Secret.Service')",
+    "_, sess = svc.OpenSession('plain', dbus.String(''))",
+    "unlocked, _ = svc.SearchItems({'service': 'gemini', 'username': 'antigravity'})",
+    'if not unlocked: sys.exit(1)',
+    "item = dbus.Interface(bus.get_object('org.freedesktop.secrets', unlocked[0]), 'org.freedesktop.Secret.Item')",
+    'sys.stdout.write(bytes(item.GetSecret(sess)[2]).decode("utf-8", "replace"))'
+  ].join('\n');
+  try {
+    const { stdout } = await execFileAsync('python3', ['-c', py], { encoding: 'utf8', timeout: 3000 });
+    const raw = (stdout || '').trim();
+    if (!raw) return null;
+    try {
+      const j = JSON.parse(raw);
+      const nested = j?.token && typeof j.token === 'object' ? j.token : j;
+      const accessToken = typeof nested?.access_token === 'string' && nested.access_token ? nested.access_token : undefined;
+      const refreshToken = typeof nested?.refresh_token === 'string' && nested.refresh_token ? nested.refresh_token : undefined;
+      const expMs = nested?.expiry ? Date.parse(nested.expiry) : Number(j?.expiry_date);
+      return { accessToken, expMs: Number.isFinite(expMs) ? expMs : undefined, refreshToken };
+    } catch {
+      return !raw.includes('{') && !raw.includes('\n') ? { refreshToken: raw } : null;
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** A ready-to-use Antigravity bearer access token: AGY_ACCESS_TOKEN, an
  *  AGY_TOKEN_FILE / Antigravity-CLI / Gemini-CLI cached access token that hasn't
- *  expired, or one minted from a discovered refresh token. */
+ *  expired, the GNOME keyring token (agy >= 1.5.9), or one minted from a
+ *  discovered refresh token. */
 async function agyAccessToken(): Promise<string | null> {
   const env = process.env.AGY_ACCESS_TOKEN?.trim();
   if (env) return env;
@@ -592,7 +645,15 @@ async function agyAccessToken(): Promise<string | null> {
     if (tok) return tok;
   }
   if (agyMinted && agyMinted.expMs > Date.now() + 60000) return agyMinted.token;
-  const refresh = discoverAgyRefreshToken();
+  let refresh = discoverAgyRefreshToken();
+  if (!refresh) {
+    const kr = await readKeyringAgyCreds();
+    if (kr?.accessToken && (!kr.expMs || kr.expMs > Date.now() + 60000)) {
+      agyMinted = { token: kr.accessToken, expMs: kr.expMs || (Date.now() + 300000) };
+      return agyMinted.token;
+    }
+    refresh = kr?.refreshToken || null;
+  }
   if (!refresh) return null;
 
   for (const client of agyOAuthClients()) {
