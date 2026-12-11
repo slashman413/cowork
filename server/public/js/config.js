@@ -24,7 +24,7 @@
     services: ['layout-grid', 'Services', 'Self-hosted web services shown on the Portal page.'],
     obsidian: ['notebook', 'Obsidian', 'Vault integration.'],
     inbox: ['inbox', 'Inbox', 'Task retention and retry policy.'],
-    orchestration: ['bot', 'Orchestration', 'Dispatcher, agents, routing chains, verifier and quality gates.'],
+    orchestration: ['bot', 'Orchestration', 'Dispatcher, agents, automatic routing (v2), fallback chains, verifier and quality gates.'],
   };
   // Map-like objects: every child is an entry of the same shape (add/remove entries).
   const MAP_PATHS = new Set(['platforms', 'services', 'orchestration.agents', 'orchestration.roleChains',
@@ -178,11 +178,71 @@
         const v = s.work[k];
         return `<div class="cfg-section">
           <header class="cfg-head"><i data-lucide="${icon}"></i><div><h3>${esc(label)}</h3>${desc ? `<p>${esc(desc)}</p>` : ''}</div></header>
+          ${k === 'orchestration' && !s.query ? this._cfgRoutingCard() : ''}
           ${isObj(v) ? this._cfgObject(v, [k], 0) : `<div class="cfg-group">${this._cfgField(k, v, [k])}</div>`}
         </div>`;
       }).join('') || '<div class="cfg-empty">No settings match “' + esc(s.query) + '”.</div>';
       if (window.lucide) window.lucide.createIcons();
       this._cfgBind(main);
+      this._cfgBindRouting(main);
+    },
+
+    /** v2.0 (R4): a dedicated "Routing (v2)" card for orchestration.autoRoute — segmented
+     *  choices instead of free text, so a typo can't silently split routing behaviour. */
+    _cfgRoutingCard() {
+      const s = this._cfg, ar = (s.work.orchestration && isObj(s.work.orchestration.autoRoute)) ? s.work.orchestration.autoRoute : {};
+      const o = isObj(s.orig.orchestration?.autoRoute) ? s.orig.orchestration.autoRoute : {};
+      const mode = ar.mode || 'off', pins = ar.legacyPins || 'honor';
+      const seg = (field, cur, opts) => `<div class="cfg-seg" role="radiogroup" style="display:inline-flex;gap:4px;flex-wrap:wrap">${opts.map(([v, l, tip]) =>
+        `<button type="button" class="btn btn-sm${cur === v ? ' btn-primary' : ''}" data-ar="${field}" data-val="${esc(v)}" role="radio" aria-checked="${cur === v}" title="${esc(tip)}">${esc(l)}</button>`).join('')}</div>`;
+      const ch = (f) => JSON.stringify(ar[f]) !== JSON.stringify(o[f]) ? ' changed' : '';
+      const days = ar.deprecationDays ?? 7;
+      const shipped = ar.p2ShippedAt ? String(ar.p2ShippedAt).slice(0, 10) : '';
+      const sunset = shipped && Number.isFinite(Date.parse(shipped)) ? new Date(Date.parse(shipped) + days * 86400000).toLocaleDateString() : '';
+      const pct = Math.min(5, Math.max(0, typeof ar.explorePct === 'number' ? ar.explorePct : 5));
+      const errs = window.CoworkRouting ? window.CoworkRouting.validateAutoRoute(ar) : [];
+      return `<div class="cfg-box cfg-routing-card" data-routing-card style="padding:12px 14px;margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><i data-lucide="route"></i><b>Routing (v2)</b>
+          <span class="cfg-pill ${mode === 'on' ? 'on' : 'off'}">${esc(mode === 'on' ? 'Auto on' : mode === 'shadow' ? 'watch only' : 'off')}</span></div>
+        <div class="cfg-group">
+          <div class="cfg-row${ch('mode')}"><label class="cfg-label">Automatic routing</label><div class="cfg-control">${seg('mode', mode, [['off', 'Off', 'Use the fallback chains only'], ['shadow', 'Watch only', 'Plans in the background and records what it would have done'], ['on', 'On', 'Cowork picks the agent for every task that is not pinned']])}
+            <span class="cfg-hint">“Watch only” plans in the background and records what it would have done.</span></div></div>
+          <div class="cfg-row${ch('legacyPins')}"><label class="cfg-label">Exact-agent picks</label><div class="cfg-control">${seg('legacyPins', pins, [['honor', 'Keep working', 'A pinned task skips Auto'], ['convert', 'Convert to preference', 'A pin becomes a preference until the phase-out date'], ['reject', 'Block', 'Pins are refused with a plain-language message']])}
+            ${pins === 'convert' ? `<span class="cfg-hint">${sunset ? `Blocks exact picks on ${esc(sunset)}.` : 'Set a phase-out start date to schedule the block.'}</span>` : ''}</div></div>
+          <div class="cfg-row${ch('p2ShippedAt')}"><label class="cfg-label" for="cf-ar-p2">Phase-out starts</label><div class="cfg-control">
+            <input class="cfg-input" type="date" id="cf-ar-p2" data-ar="p2ShippedAt" value="${esc(shipped)}" style="max-width:170px">
+            <input class="cfg-input cfg-num" type="number" min="0" max="365" step="1" data-ar="deprecationDays" value="${esc(days)}" style="max-width:80px" aria-label="Days until block"><span class="cfg-hint">days until exact picks are blocked</span></div></div>
+          <div class="cfg-row${ch('explorePct')}"><label class="cfg-label" for="cf-ar-pct">Trial share</label><div class="cfg-control">
+            <input type="range" id="cf-ar-pct" min="0" max="5" step="0.5" data-ar="explorePct" value="${pct}"><span class="cfg-hint" data-ar-pct>${pct}% · never used for reviews or the hardest tasks (hard max 5%)</span></div></div>
+          <div class="cfg-row"><label class="cfg-label">Personas</label><div class="cfg-control"><span class="cfg-hint">${esc((ar.personaScope || (mode === 'on' ? 'roster-models' : 'all')) === 'roster-models' ? 'qwen3.8-27b only (others get a role line)' : 'all agents')}</span></div></div>
+        </div>
+        ${errs.length ? `<div class="dsh-callout is-error" data-ar-errors style="font-size:12.5px">${errs.map(esc).join('<br>')}</div>` : ''}
+      </div>`;
+    },
+
+    _cfgBindRouting(root) {
+      const s = this._cfg;
+      const ensure = () => {
+        if (!isObj(s.work.orchestration)) s.work.orchestration = {};
+        if (!isObj(s.work.orchestration.autoRoute)) s.work.orchestration.autoRoute = {};
+        return s.work.orchestration.autoRoute;
+      };
+      const commit = (field, v) => {
+        const ar = ensure();
+        if (v === undefined) delete ar[field]; else ar[field] = v;
+        s.dirty = diff(s.orig, s.work).length > 0;
+        this._cfgRenderMain(); this._cfgSync();
+      };
+      root.querySelectorAll('[data-ar]').forEach((el) => {
+        const f = el.dataset.ar;
+        if (el.tagName === 'BUTTON') el.onclick = () => commit(f, el.dataset.val);
+        else if (f === 'p2ShippedAt') el.onchange = () => commit(f, el.value ? new Date(el.value + 'T00:00:00').toISOString() : undefined);
+        else if (f === 'deprecationDays') el.onchange = () => { if (el.value !== '') commit(f, Math.round(Number(el.value))); };
+        else if (f === 'explorePct') {
+          el.oninput = () => { const h = root.querySelector('[data-ar-pct]'); if (h) h.textContent = `${el.value}% · never used for reviews or the hardest tasks (hard max 5%)`; };
+          el.onchange = () => commit(f, Number(el.value));
+        }
+      });
     },
 
     /** Render an object: scalars first as a field grid, then nested objects as collapsible groups. */
@@ -387,6 +447,9 @@
 
     _cfgReview() {
       const s = this._cfg, changes = diff(s.orig, s.work);
+      // v2.0 (R4): refuse to save an autoRoute the server would misread (it validates too).
+      const arErrs = window.CoworkRouting ? window.CoworkRouting.validateAutoRoute(s.work.orchestration?.autoRoute) : [];
+      if (arErrs.length) { this.toast('Fix routing settings first', arErrs.join('; ')); return; }
       const { content, close } = this._cfgModal(`
         <div class="cfg-modal">
           <h3>Review ${changes.length} change${changes.length === 1 ? '' : 's'}</h3>

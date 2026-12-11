@@ -22,6 +22,8 @@ class APIClient {
         try {
           const body = await response.clone().json();
           detail = body?.error || body?.message || '';
+          // v2.0: exact-agent pins are blocked after the sunset. Say it in plain words.
+          if (body?.code === 'AGENT_PIN_REMOVED') detail = APIClient.PIN_REMOVED_MESSAGE;
         } catch {
           try {
             const text = (await response.clone().text()).trim();
@@ -36,6 +38,16 @@ class APIClient {
           } catch { /* ignore */ }
         }
         throw new Error(detail || `API Error: ${response.status} ${response.statusText}`);
+      }
+
+      // v2.0: a request that still pinned an exact agent is converted, with a Deprecation/Sunset
+      // header. Tell the page so it can show the phase-out cue (R3); never block the request.
+      if (response.headers.get('Deprecation')) {
+        try {
+          window.dispatchEvent(new CustomEvent('cowork:pin-deprecated', {
+            detail: { endpoint, sunset: response.headers.get('Sunset') || null },
+          }));
+        } catch { /* non-browser */ }
       }
 
       return await response.json();
@@ -74,5 +86,8 @@ class APIClient {
     return this.request(endpoint, { method: 'DELETE' });
   }
 }
+
+APIClient.PIN_REMOVED_MESSAGE =
+  "Choosing an exact agent is no longer supported. Use Auto, or set 'Must run on this machine' / 'Prefer a model family' instead.";
 
 window.api = new APIClient();
