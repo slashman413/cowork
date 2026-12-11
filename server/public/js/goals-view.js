@@ -893,8 +893,8 @@
             ${field('gs-budget', `Step budget (${g.budget.used} used)`, `<input id="gs-budget" type="number" min="1" value="${esc(g.budget.cap)}" ${disabled}>`, when)}
             ${field('gs-tokens', 'Token budget (optional)', `<input id="gs-tokens" type="number" min="0" value="${esc(g.tokenBudget || '')}" placeholder="No limit" ${disabled}>`, 'Counts metered tokens, cache reads included.')}
           </div>
-          ${field('gs-achiever', 'Achiever agents', `<input id="gs-achiever" value="${esc((g.achieverAgentChain || []).join(', '))}" placeholder="Comma separated, blank means auto" ${disabled}>`)}
-          ${field('gs-judger', 'Judger agents', `<input id="gs-judger" value="${esc((g.judgerAgentChain || []).join(', '))}" placeholder="Comma separated, blank means auto" ${disabled}>`)}
+          ${field('gs-achiever', 'Achiever agents', `<input id="gs-achiever" value="${esc((g.achieverAgentChain || []).join(', '))}" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list ${disabled}>`)}
+          ${field('gs-judger', 'Judger agents', `<input id="gs-judger" value="${esc((g.judgerAgentChain || []).join(', '))}" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list ${disabled}>`)}
           <div class="gv-form-foot"><button type="submit" class="dsh-btn-primary" ${disabled}>Save</button><span class="gv-saved" id="gs-saved" role="status"></span></div>
         </form>
         <h3 class="gv-h">Token use</h3>
@@ -1015,6 +1015,9 @@
         ['gs-title', 'gs-criteria', 'gs-budget', 'gs-tokens'].forEach(k => setFieldError(form, k, errs[k]));
         const first = Object.keys(errs)[0];
         if (first) { form.querySelector(`#${first}`).focus(); return; }
+        // v2 (V2-UI R6): agent lists are validated against the registry (blank = Auto).
+        const badAgents = window.CoworkRouting ? await window.CoworkRouting.unknownAgents([val('gs-achiever'), val('gs-judger')]) : [];
+        if (badAgents.length) { setFieldError(form, 'gs-achiever', `Unknown or disabled agent: ${badAgents.join(', ')}. Leave blank for Auto.`); form.querySelector('#gs-achiever').focus(); return; }
         const saved = form.querySelector('#gs-saved');
         const btn = form.querySelector('button[type="submit"]');
         await busy(btn, async () => {
@@ -1184,8 +1187,8 @@
               ${field('gc-desc', 'Context for the agents doing the work', '<textarea id="gc-desc" rows="3"></textarea>')}
               ${field('gc-report', 'Report focus for the Judger', '<input id="gc-report" placeholder="Financial breakdown per phase">')}
               <div class="gv-grid2">
-                ${field('gc-achiever', 'Achiever agents', '<input id="gc-achiever" placeholder="Comma separated, blank means auto">')}
-                ${field('gc-judger', 'Judger agents', '<input id="gc-judger" placeholder="Comma separated, blank means auto">')}
+                ${field('gc-achiever', 'Achiever agents', '<input id="gc-achiever" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list>')}
+                ${field('gc-judger', 'Judger agents', '<input id="gc-judger" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list>')}
                 ${field('gc-budget', 'Step budget', '<input id="gc-budget" type="number" min="1" placeholder="24">')}
               </div>
             </details>
@@ -1257,6 +1260,8 @@
         Object.entries(errs).forEach(([k, v]) => setFieldError(cRoot, k, v));
         const first = Object.keys(errs).find(k => errs[k]);
         if (first) { q(first).focus(); return; }
+        const badAgents = window.CoworkRouting ? await window.CoworkRouting.unknownAgents([q('gc-achiever').value, q('gc-judger').value]) : [];
+        if (badAgents.length) { setFieldError(cRoot, 'gc-achiever', `Unknown or disabled agent: ${badAgents.join(', ')}. Leave blank for Auto.`); q('gc-achiever').focus(); return; }
         const budget = parseInt(q('gc-budget').value, 10);
         const body = {
           title: q('gc-title').value.trim(), description: q('gc-desc').value.trim(), successCriteria: q('gc-criteria').value.trim(),

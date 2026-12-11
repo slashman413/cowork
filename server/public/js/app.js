@@ -1512,7 +1512,7 @@ class App {
       this.api.get('/connections').then(r => { usage = r?.usage || {}; }).catch(() => { /* meters unavailable → no cooldown labels */ })
     ]);
     const ids = selectableAgentIds(agents);
-    const opts = [`<option value="">🤖 Auto — route via the role's agent chain</option>`]
+    const opts = [`<option value="">🤖 Auto — Cowork picks the best available agent</option>`]
       .concat(ids.map(b => {
         const until = agentCooldownUntil(usage[b], agents[b]?.model || b);
         const note = until ? ` — ⏳ rate-limited until ${until.toLocaleString()}` : '';
@@ -1639,7 +1639,7 @@ class App {
     // rendered differently from every other picker in this dialog).
     const skillOpts = [`<option value="">${(pstack.skills || []).length ? 'none' : 'none (no skills under vendor/pstack/skills)'}</option>`]
       .concat((pstack.skills || []).map(k => `<option value="${esc(k)}">${esc(k)}</option>`)).join('');
-    const opts = [`<option value="">🤖 Auto — route via the role's agent chain</option>`]
+    const opts = [`<option value="">🤖 Auto — Cowork picks the best available agent</option>`]
       .concat(selectableAgentIds(agents).map(b => {
         const until = agentCooldownUntil(usage[b], agents[b]?.model || b);
         const note = until ? ` — ⏳ rate-limited until ${until.toLocaleString()}` : '';
@@ -1704,6 +1704,7 @@ class App {
     recurrenceEditorBind(content, 'nt-rec');
     if (prefill.scheduledAt) content.querySelector('#nt-when').value = isoToLocalInput(prefill.scheduledAt);
     content.querySelector('#nt-title').focus();
+    window.CoworkRouting?.upgradeSelect(content, 'nt-agent');
     let submitting = false;
     const close = () => {
       container.classList.add('hidden');
@@ -1770,7 +1771,8 @@ class App {
       const description = descEl.value.trim();
       if (!title) { showError('Title is required.', titleEl); return; }
       if (!description) { showError('Brief is required — tell the agent what to do.', descEl); return; }
-      const agent = content.querySelector('#nt-agent').value;
+      const routing = window.CoworkRouting ? window.CoworkRouting.readControl(content, 'nt-agent') : { agent: content.querySelector('#nt-agent').value };
+      const agent = routing.agent || '';
       const thinking = content.querySelector('#nt-thinking').value;
       // datetime-local gives a LOCAL wall-clock string; toISOString converts it
       // to the UTC instant the server schedules on. Empty = run now (default).
@@ -1780,6 +1782,7 @@ class App {
       // task (also for a small pinned model, see core/persona-routing.ts).
       const context = {};
       if (agent) context.agent = agent;
+      window.CoworkRouting?.applyToContext(context, routing);
       if (thinking) context.thinking = thinking;
       // pstack triggers (G9): playbook card, review gate, explicit skill.
       const method = content.querySelector('#nt-method').value;
@@ -1810,7 +1813,7 @@ class App {
         await this.api.post('/inbox', body);
         submitting = false;
         close();
-        const routeNote = agent ? `pinned to ${agent}` : 'auto-routed via the agent chain';
+        const routeNote = window.CoworkRouting ? window.CoworkRouting.routeNote(routing) : (agent ? `pinned to ${agent}` : 'Cowork will pick the agent');
         const fileNote = inputs.length ? ` · ${inputs.length} file(s) attached` : '';
         this.toast('task created', `${when ? `Scheduled for ${new Date(when).toLocaleString()}` : 'Queued'} — ${routeNote}${fileNote}.`);
         if (this.currentView === 'tasks') this.renderInbox();
@@ -1852,7 +1855,7 @@ class App {
     // A pin to a now-disabled agent resolves to Auto at dispatch (the dispatcher
     // treats a disabled pin as absent), so it's not offered here either.
     const curAgentSelectable = curAgent && !agents[curAgent]?.disabled;
-    const agentOpts = [`<option value=""${curAgentSelectable ? '' : ' selected'}>🤖 Auto — route via the role's agent chain</option>`]
+    const agentOpts = [`<option value=""${curAgentSelectable ? '' : ' selected'}>🤖 Auto — Cowork picks the best available agent</option>`]
       .concat(selectableAgentIds(agents).map(b => {
         const until = agentCooldownUntil(usage[b], agents[b]?.model || b);
         const note = until ? ` — ⏳ rate-limited until ${until.toLocaleString()}` : '';
@@ -1891,6 +1894,14 @@ class App {
     container.classList.remove('hidden');
     createIcons();
     recurrenceEditorBind(content, 'et-rec');
+    window.CoworkRouting?.upgradeSelect(content, 'et-agent');
+    if (ctx.prefer && typeof ctx.prefer === 'object') {   // show saved v2 preferences
+      const q = (sfx) => content.querySelector('#et-agent' + sfx);
+      if (q('-local')) q('-local').checked = !!ctx.prefer.local;
+      if (q('-family') && ctx.prefer.family) q('-family').value = ctx.prefer.family;
+      if (q('-avoid') && Array.isArray(ctx.prefer.avoid) && ctx.prefer.avoid[0]) q('-avoid').value = ctx.prefer.avoid[0];
+      const adv = content.querySelector('[data-routing-adv="et-agent"]'); if (adv) adv.open = true;
+    }
 
     const close = () => {
       container.classList.add('hidden');
@@ -1907,7 +1918,8 @@ class App {
       const description = content.querySelector('#et-desc').value.trim();
       if (!title) { content.querySelector('#et-title').style.borderColor = '#EF4444'; return; }
       if (!description) { content.querySelector('#et-desc').style.borderColor = '#EF4444'; return; }
-      const agent = content.querySelector('#et-agent').value;
+      const routing = window.CoworkRouting ? window.CoworkRouting.readControl(content, 'et-agent') : { agent: content.querySelector('#et-agent').value };
+      const agent = routing.agent || '';
       const thinking = content.querySelector('#et-thinking').value;
       const when = content.querySelector('#et-when').value;
       const recurrence = readRecurrence(content, 'et-rec');
@@ -1918,7 +1930,7 @@ class App {
       // No persona picker: the orchestrator chooses it. When the title or brief
       // changed, clear the routed persona so the router re-picks for the new work;
       // otherwise leave it as-is. '' clears the agent pin.
-      const context = { agent, thinking };
+      const context = { agent, thinking, prefer: routing.prefer || null };
       if (title !== (task.title || '') || description !== (task.description || '').trim()) {
         context.persona = '';
         context.division = '';
@@ -3353,7 +3365,7 @@ class App {
     const ctx = t.context || {};
     const curAgent = opts.defaultAgent !== undefined ? opts.defaultAgent : (ctx.agentAuto ? '' : (ctx.agent || ''));
     const curSelectable = curAgent && !agents[curAgent]?.disabled;
-    const agentOpts = [`<option value=""${curSelectable ? '' : ' selected'}>Auto — route via agent chain</option>`]
+    const agentOpts = [`<option value=""${curSelectable ? '' : ' selected'}>🤖 Auto — Cowork picks the best available agent</option>`]
       .concat(selectableAgentIds(agents).map(b => {
         const until = agentCooldownUntil(usage[b], agents[b]?.model || b);
         const note = until ? ` (rate-limited until ${until.toLocaleString()})` : '';
@@ -3399,6 +3411,7 @@ class App {
           <button type="button" class="dsh-btn-ghost" data-drawer-close>Cancel</button>
           <button type="button" class="dsh-btn-primary" id="tid-ok">${esc(submitLabel)}</button>
         </div>`;
+      { const s0 = drawer.querySelector('#tid-agent'); window.CoworkRouting?.upgradeSelect(drawer, 'tid-agent', { continueFrom: s0?.value || '' }); }
       bindClose();
       const staged = [];
       if (isContinue) {
@@ -3418,10 +3431,13 @@ class App {
         btn.disabled = true;
         errEl.textContent = '';
         try {
-          const agent = drawer.querySelector('#tid-agent').value;
+          const routing = window.CoworkRouting ? window.CoworkRouting.readControl(drawer, 'tid-agent') : { agent: drawer.querySelector('#tid-agent').value };
+          const agent = routing.agent || '';
           const thinking = drawer.querySelector('#tid-thinking').value;
           const when = drawer.querySelector('#tid-when')?.value || '';
           const body = { agent };
+          if (routing.continuedFromAgent) body.continuedFromAgent = routing.continuedFromAgent;
+          if (routing.prefer) body.prefer = routing.prefer;
           if (thinking) body.thinking = thinking;
           if (when) body.scheduledAt = new Date(when).toISOString();
           if (isContinue) {
@@ -3436,7 +3452,7 @@ class App {
             if (newId) await this.selectInboxTask(newId);
           } else if (isReassign) {
             await this.api.post(`/inbox/${encodeURIComponent(taskId)}/reassign`, body);
-            this.toast('reassigned', agent ? `Pinned to ${agent}.` : 'Auto-routed via agent chain.');
+            this.toast('reassigned', window.CoworkRouting ? window.CoworkRouting.routeNote(routing) + '.' : (agent ? `Pinned to ${agent}.` : 'Cowork will pick the agent.'));
             this.closeTaskInlineDrawer();
             await this.patchInboxTasks([taskId]);
           } else {
@@ -3583,7 +3599,7 @@ class App {
       .concat((pstack.playbooks || []).map(k => `<option value="${esc(k)}">${esc(k)}</option>`)).join('');
     const skillOpts = [`<option value="">${(pstack.skills || []).length ? 'none' : 'none'}</option>`]
       .concat((pstack.skills || []).map(k => `<option value="${esc(k)}">${esc(k)}</option>`)).join('');
-    const agentOpts = [`<option value="">Auto — route via agent chain</option>`]
+    const agentOpts = [`<option value="">🤖 Auto — Cowork picks the best available agent</option>`]
       .concat(selectableAgentIds(agents).map(b => {
         const until = agentCooldownUntil(usage[b], agents[b]?.model || b);
         const note = until ? ` (rate-limited until ${until.toLocaleString()})` : '';
@@ -3677,6 +3693,7 @@ class App {
     createIcons(detailPane);
     recurrenceEditorBind(detailPane, 'nt-rec');
     detailPane.querySelector('#nt-title')?.focus();
+    window.CoworkRouting?.upgradeSelect(detailPane, 'nt-agent');
 
     const cancelComposer = () => {
       this._taskComposerOpen = false;
@@ -3714,7 +3731,8 @@ class App {
       errEl.textContent = '';
       try {
         const inputs = staged.length ? await this.uploadInputFiles(staged) : [];
-        const agent = detailPane.querySelector('#nt-agent').value;
+        const routing = window.CoworkRouting ? window.CoworkRouting.readControl(detailPane, 'nt-agent') : { agent: detailPane.querySelector('#nt-agent').value };
+        const agent = routing.agent || '';
         const thinking = detailPane.querySelector('#nt-thinking').value;
         const when = detailPane.querySelector('#nt-when').value;
         const recurrence = readRecurrence(detailPane, 'nt-rec');
@@ -3723,6 +3741,7 @@ class App {
         const skill = detailPane.querySelector('#nt-skill').value;
         const context = {};
         if (agent) context.agent = agent;
+        window.CoworkRouting?.applyToContext(context, routing);
         if (thinking) context.thinking = thinking;
         if (method) context.playbook = method;
         if (review === 'llm' || review === 'panel') context.review = review;
