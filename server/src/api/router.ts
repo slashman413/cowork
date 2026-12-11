@@ -410,7 +410,10 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
           ? withRouting(updated, { prefer: c.prefer })
           : (() => { const t = store.getTask(updated.id); if (t?.context?.prefer) { delete t.context.prefer; delete t.context.requirements; store.saveTask(t); } return t || updated; })())
         : updated;
-      res.json(task);
+      // "Convert to preference" (V2-UI R3.4): keep the old pin as a soft continue-from affinity.
+      const cont = typeof c.continuedFromAgent === 'string' && c.continuedFromAgent.trim()
+        ? withRouting(task, { continuedFromAgent: c.continuedFromAgent }) : task;
+      res.json(cont);
     } catch (e: any) {
       res.status(400).json({ error: e.message });
     }

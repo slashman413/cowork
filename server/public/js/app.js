@@ -1027,7 +1027,7 @@ class App {
         workers: ['Workers', 'plug'], config: ['Configuration', 'settings'] };
       const pages = {
         overview: { id: 'overview', type: 'dashboard', label: 'Overview', icon: 'layout-dashboard',
-          rows: [{ widgets: [{ type: 'sysbar' }] }, { widgets: [{ type: 'drives' }] }, { widgets: [{ type: 'stats' }] }, { widgets: [{ type: 'quality', days: 7 }] }, { widgets: [{ type: 'rulings', days: 7, limit: 15 }] },
+          rows: [{ widgets: [{ type: 'sysbar' }] }, { widgets: [{ type: 'drives' }] }, { widgets: [{ type: 'stats' }] }, { widgets: [{ type: 'quality', days: 7 }] }, { widgets: [{ type: 'routing', days: 7 }] }, { widgets: [{ type: 'rulings', days: 7, limit: 15 }] },
                  { minWidth: 380, widgets: [{ type: 'dispatcher' }, { type: 'activity' }] }, { widgets: [{ type: 'platforms' }] }] },
         portal: { id: 'portal', type: 'portal', label: 'Portals', icon: 'layout-grid' },
       };
@@ -1705,6 +1705,7 @@ class App {
     if (prefill.scheduledAt) content.querySelector('#nt-when').value = isoToLocalInput(prefill.scheduledAt);
     content.querySelector('#nt-title').focus();
     window.CoworkRouting?.upgradeSelect(content, 'nt-agent');
+    window.CoworkRouting?.attachPreview(content, 'nt-agent', { title: '#nt-title', description: '#nt-desc' });
     let submitting = false;
     const close = () => {
       container.classList.add('hidden');
@@ -2056,7 +2057,8 @@ class App {
     const has = (t) => widgets.some(w => w.type === t);
     const qw = widgets.find(w => w.type === 'quality');
     const rw = widgets.find(w => w.type === 'rulings');
-    const [status, dispatcher, portal, , quality, rulings, drives] = await Promise.all([
+    const routw = widgets.find(w => w.type === 'routing');
+    const [status, dispatcher, portal, , quality, rulings, drives, routing] = await Promise.all([
       (has('stats') || has('platforms')) ? this.api.get('/status') : null,
       has('dispatcher') ? this.api.get('/dispatcher').catch(() => null) : null,
       has('services') ? this.api.get('/portal').catch(() => null) : null,
@@ -2064,8 +2066,9 @@ class App {
       qw ? this.api.get(`/metrics/quality?days=${qw.days || 7}`).catch(() => null) : null,
       rw ? this.api.get(`/rulings?days=${rw.days || 7}`).catch(() => null) : null,
       has('drives') ? this.api.get('/system/drives').catch((e) => ({ drives: [], error: e.message })) : null,
+      routw ? this.api.get(`/orchestration/health?days=${routw.days || 7}`).catch(() => null) : null,
     ]);
-    const ctx = { status, dispatcher, portal, quality, rulings, drives };
+    const ctx = { status, dispatcher, portal, quality, rulings, drives, routing };
 
     const rows = (page.rows || []).map((row) => {
       const cells = row.widgets.map((w) => {
@@ -2087,6 +2090,7 @@ class App {
       el.addEventListener('click', () => this.openSysDetail(el.dataset.sysDetail, el));
     });
     // Pollers live in _viewTimers, so clearViewTimers() stops them on nav.
+    if (routw) this.wireRoutingHealth(this.contentEl);
     if (has('sysbar')) this.startSystemPolling();
     if (has('services')) {
       this.wireServiceControls(this.contentEl);
@@ -2095,9 +2099,34 @@ class App {
     }
   }
 
+  // Routing health card (V2-UI R3.4): "Convert to preference" turns an exact-agent pin on a
+  // recurring task or a lock-mode recipe into Auto + a soft preference for that same agent.
+  wireRoutingHealth(root) {
+    root.querySelectorAll('[data-pin-convert]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const { pinConvert: kind, id, agent } = btn.dataset;
+        btn.disabled = true;
+        try {
+          if (kind === 'recipe') {
+            const r = await this.api.get(`/recipes/${encodeURIComponent(id)}`);
+            const rec = r?.recipe || r;
+            await this.api.put(`/recipes/${encodeURIComponent(id)}`, { carry: { ...(rec.carry || {}), agentMode: 'suggest' } });
+          } else {
+            await this.api.post(`/inbox/${encodeURIComponent(id)}/edit`, { context: { agent: '', continuedFromAgent: agent } });
+          }
+          this.toast('success', `Converted — Cowork picks the agent and prefers ${window.CoworkRouting?.agentShort(agent) || agent}`);
+          btn.closest('li')?.remove();
+        } catch (e) {
+          btn.disabled = false;
+          this.toast('error', `Convert failed: ${e.message}`);
+        }
+      });
+    });
+  }
+
   // One widget's HTML. Options were validated server-side (layout-config.ts);
   // every string that reaches the DOM still goes through esc()/md().
-  renderWidget(w, { status, dispatcher, portal, quality, rulings, drives }) {
+  renderWidget(w, { status, dispatcher, portal, quality, rulings, drives, routing }) {
     const head = (icon, title, extra = '') => `
       <div style="display:flex; align-items:center; gap:8px; margin-bottom:var(--space-md)">
         <i data-lucide="${icon}" style="width:18px;height:18px;color:var(--text-muted)"></i>
@@ -2205,6 +2234,33 @@ class App {
             <tbody>${fsRows}</tbody></table></div>` : '';
         const body = disks + usage;
         return `<div class="card" data-widget="drives">${head('hard-drive', w.title || 'Drives')}${body}</div>`;
+      }
+
+      case 'routing': {
+        const R = window.CoworkRouting;
+        const short = (a) => R ? R.agentShort(a) : a;
+        const role = (r) => R ? R.roleLabel(r) : r;
+        const h = routing;
+        if (!h) return `<div class="card" data-routing-health>${head('bot', w.title || 'Routing health')}<p style="color:var(--text-muted); font-size:0.85rem">Routing stats unavailable.</p></div>`;
+        const stat = (v, label, tip = '') => `<div title="${esc(tip)}" style="min-width:120px"><div class="stat-value" style="font-size:1.4rem">${esc(v)}</div><div class="stat-label">${esc(label)}</div></div>`;
+        const autoPct = h.created ? Math.round((h.auto / h.created) * 1000) / 10 : null;
+        const tr = h.trials;
+        const reviewed = tr.total - tr.pending;
+        const trialTxt = !tr.total ? 'none' : reviewed ? `${tr.approved}/${reviewed} passed` : 'not reviewed yet';
+        const tops = (h.topAgentByRole || []).slice(0, 8).map(t => `<tr><td style="padding:3px 10px 3px 0">${esc(role(t.role))}</td><td style="padding:3px 10px 3px 0" title="${esc(t.agent)}">🤖 ${esc(short(t.agent))}</td><td style="padding:3px 0; color:var(--text-muted)">${t.count} of ${t.of}</td></tr>`).join('');
+        const pins = (h.pinsToMigrate || []).map(p => `<li style="margin:4px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+            <span>📌 ${esc(p.kind === 'recipe' ? 'Recipe' : 'Recurring')} <b>${esc(p.name)}</b> → ${esc(short(p.agent))}</span>
+            <button class="btn" style="font-size:0.75rem; padding:2px 8px" data-pin-convert="${esc(p.kind)}" data-id="${esc(p.id)}" data-agent="${esc(p.agent)}">Convert to preference</button></li>`).join('');
+        return `<div class="card" data-routing-health>${head('bot', w.title || `Routing health · last ${h.windowDays} days`)}
+          <div style="display:flex; flex-wrap:wrap; gap:var(--space-lg); margin-bottom:var(--space-md)">
+            ${stat(autoPct == null ? '—' : `${autoPct}%`, `🤖 Auto (${h.auto} of ${h.created} new tasks)`, 'New tasks Cowork routed itself, vs. tasks that named an exact agent')}
+            ${stat(h.pinnedPct == null ? '—' : `${h.pinnedPct}%`, `📌 Pinned (${h.pinned})`, 'Tasks that named an exact agent (being phased out)')}
+            ${stat(trialTxt, `🧪 Trial picks (${tr.total}${tr.pending && reviewed ? `, ${tr.pending} not reviewed yet` : ''})`, `Approved ${tr.approved} · changes requested ${tr.changesRequested} · failed ${tr.failed} · not reviewed yet ${tr.pending}`)}
+            ${stat(h.belowBar, '⚠ Below the quality bar', 'Routed tasks where no agent met the quality bar, so the best available one ran')}
+          </div>
+          ${tops ? `<h4 class="section-title" style="margin:0 0 4px">Top agent per role</h4><table style="font-size:0.85rem; border-collapse:collapse">${tops}</table>` : '<p style="color:var(--text-muted); font-size:0.85rem">No tasks routed automatically in this window yet.</p>'}
+          ${pins ? `<h4 class="section-title" style="margin:var(--space-md) 0 4px">Pins to migrate (${h.pinsToMigrate.length})</h4><p style="font-size:0.8rem; color:var(--text-muted); margin:0 0 4px">These still name an exact agent and will stop working when exact picks are phased out. Converting keeps the agent as a preference.</p><ul style="list-style:none; padding:0; margin:0; font-size:0.85rem">${pins}</ul>` : ''}
+        </div>`;
       }
 
       case 'rulings': {
@@ -3694,6 +3750,7 @@ class App {
     recurrenceEditorBind(detailPane, 'nt-rec');
     detailPane.querySelector('#nt-title')?.focus();
     window.CoworkRouting?.upgradeSelect(detailPane, 'nt-agent');
+    window.CoworkRouting?.attachPreview(detailPane, 'nt-agent', { title: '#nt-title', description: '#nt-desc' });
 
     const cancelComposer = () => {
       this._taskComposerOpen = false;

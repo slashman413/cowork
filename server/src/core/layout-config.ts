@@ -81,6 +81,7 @@ const WIDGETS: Record<string, readonly string[]> = {
   note: ['text'],
   quality: ['days'],
   rulings: ['days', 'limit'],
+  routing: ['days'],
 };
 
 export interface LayoutWidget {
@@ -163,6 +164,11 @@ function normalizeWidget(raw: any, where: string, errors: string[]): LayoutWidge
   if (w.type === 'quality' && w.days !== undefined) {
     if (!(Number.isInteger(w.days) && (w.days as number) >= 1 && (w.days as number) <= 365)) {
       errors.push(`${where}: quality.days must be 1–365`); delete w.days;
+    }
+  }
+  if (w.type === 'routing' && w.days !== undefined) {
+    if (!(Number.isInteger(w.days) && (w.days as number) >= 1 && (w.days as number) <= 90)) {
+      errors.push(`${where}: routing.days must be 1–90`); delete w.days;
     }
   }
   if (w.type === 'rulings') {

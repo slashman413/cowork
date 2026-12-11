@@ -353,7 +353,11 @@ async function main() {
   dispatcher.start();
 
   // v2.0 dashboard orchestration API (status / route preview / routing health).
-  app.use('/api', createOrchestrationRouter(() => config));
+  app.use('/api', createOrchestrationRouter(() => config, {
+    listTasks: () => store.listTasks(),
+    listRecipes: () => recipes.list({ includeArchived: false }),
+    cooling: (id) => !!store.agentCooldownUntil(id),
+  }));
 
   app.get('/api/dispatcher', (_req, res) => {
     res.json({
