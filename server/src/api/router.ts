@@ -13,6 +13,30 @@ import { mergeWorktree, removeWorktree } from '../core/worktree.js';
 import { sharpenInBackground } from '../core/sharpener.js';
 import { applyPstackCommand, PLAYBOOK_KEYS, DEFAULT_PSTACK_SKILLS_DIR } from '../core/playbooks.js';
 import { boundTaskArtifacts } from '../core/artifact-list.js';
+import { autoRouteConfig, pinPolicy, pinSunset } from '../core/auto-route.js';
+
+/** v2.0 legacy-pin gate (CEO decision 3: converted with a warning for 7 days after P2, then 400).
+ *  Returns false after answering 400 AGENT_PIN_REMOVED; otherwise sets Deprecation/Sunset headers
+ *  when a pin will be converted and returns true. 'honor' (and mode off) = pre-v2 behaviour. */
+function legacyPinGate(store: Store, agent: unknown, res: express.Response): boolean {
+  if (typeof agent !== 'string' || !agent.trim()) return true;
+  const cfg = store.getConfig?.();
+  if (!cfg) return true;
+  const ar = autoRouteConfig(cfg);
+  if (ar.mode !== 'on') return true;
+  const policy = pinPolicy(ar);
+  if (policy === 'reject') {
+    res.status(400).json({ error: 'context.agent pins were removed in cowork v2.0; describe the task with context.requirements (role / constraints) instead', code: 'AGENT_PIN_REMOVED' });
+    return false;
+  }
+  if (policy === 'convert') {
+    res.setHeader('Deprecation', 'true');
+    const sunset = pinSunset(ar);
+    if (sunset) res.setHeader('Sunset', sunset.toUTCString());
+    res.setHeader('Warning', '299 cowork "context.agent is deprecated (v2.0); converted to capability requirements"');
+  }
+  return true;
+}
 
 export function createApiRouter(store: Store, eventBus: EventBus): Router {
   const router = Router();
@@ -147,6 +171,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       }
       if (incomingCtx && typeof incomingCtx.agent === 'string' && incomingCtx.agent.trim() && incomingCtx.agentAuto !== true) {
         incomingCtx.agentAuto = false;
+        if (!legacyPinGate(store, incomingCtx.agent, res)) return;
       }
       const ps = applyPstackCommand({ title: body.title, description: body.description, context: incomingCtx });
       const task = store.createTask({
@@ -235,6 +260,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       // Optional { agent }: '' → route via the role's agent chain, '<id>' → pin that
       // agent, absent → keep the task's existing agent targeting (default).
       const agent = typeof req.body?.agent === 'string' ? req.body.agent : undefined;
+      if (!legacyPinGate(store, agent, res)) return;
       const scheduledAt = typeof req.body?.scheduledAt === 'string' ? req.body.scheduledAt
         : typeof req.body?.scheduled_at === 'string' ? req.body.scheduled_at : undefined;
       const task = withThinking(store.rerunTask(req.params.id, agent, { scheduledAt }), req.body);
@@ -251,6 +277,7 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
   router.post('/inbox/:id/reassign', (req, res) => {
     try {
       const agent = typeof req.body?.agent === 'string' ? req.body.agent : '';
+      if (!legacyPinGate(store, agent, res)) return;
       const task = withThinking(store.reassignTask(req.params.id, agent), req.body);
       if (!task) return res.status(409).json({ error: 'Task not found or already started — only pending/scheduled tasks can be reassigned (re-run a failed one instead)' });
       res.json(task);
@@ -341,7 +368,10 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       if ('persona' in c) patch.persona = c.persona;
       if ('thinking' in c) patch.thinking = c.thinking;
       if ('division' in c) patch.division = c.division;
-      if ('agent' in c) patch.agent = c.agent;
+      if ('agent' in c) {
+        if (!legacyPinGate(store, c.agent, res)) return;
+        patch.agent = c.agent;
+      }
       if ('workspaceId' in b) patch.workspaceId = b.workspaceId;
       else if ('workspaceId' in c) patch.workspaceId = c.workspaceId;
       if ('acceptance' in b) patch.acceptance = b.acceptance;

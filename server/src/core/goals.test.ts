@@ -444,3 +444,30 @@ test('answer on an active goal is a steering note; empty and achieved are refuse
   goals.applyAchieverDecision(g.goalId, { kind: 'evaluate', met: true, reason: 'done' });
   assert.throws(() => goals.answer(g.goalId, 'late'), /achieved/);
 });
+
+// ── Cowork v2.0: internal spawners request capabilities, they don't pin agents ──
+
+test('v2.0 (autoRoute on): emit + Judger tasks carry requirements, no context.agent pin', () => {
+  const { goals } = makeGoals({ agents: {}, autoRoute: { mode: 'on' } } as any);
+  const g = goals.create({ ...seed, phases: [{ key: 'research', title: 'Research' }], judgerAgentChain: ['local-judge'], achieverAgentChain: ['local-achiever'] });
+  goals.activate(g.goalId);
+  goals.applyAchieverDecision(g.goalId, { kind: 'emit', tasks: [{ title: 'Gather data' }, { title: 'Pinned', agent: 'local-cc-opus-5-5' } as any] });
+  const [work, pinned] = goals.generatedTasks(g.goalId).filter(t => t.context!.role === 'goal-achiever');
+  assert.equal(work.context!.agent, undefined, 'Achiever chain head is no longer pinned');
+  assert.equal(work.context!.requirements.role, 'feature');
+  // an explicit pin from the Achiever is an external/legacy pin: kept here, converted by the dispatcher
+  assert.equal(pinned.context!.agent, 'local-cc-opus-5-5');
+  const judger = goals.emitJudgerTask(g.goalId, 'research')!;
+  assert.equal(judger.context!.agent, undefined);
+  assert.equal(judger.context!.requirements.role, 'goal-judger');
+  assert.equal(judger.context!.requirements.primary, 'review');
+});
+
+test('v2.0 (autoRoute off): legacy judger pin unchanged', () => {
+  const { goals } = makeGoals({ agents: {}, autoRoute: { mode: 'off' } } as any);
+  const g = goals.create({ ...seed, phases: [{ key: 'research', title: 'Research' }], judgerAgentChain: ['local-judge'] });
+  goals.activate(g.goalId);
+  const judger = goals.emitJudgerTask(g.goalId, 'research')!;
+  assert.equal(judger.context!.agent, 'local-judge');
+  assert.equal(judger.context!.requirements, undefined);
+});

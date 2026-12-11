@@ -34,6 +34,12 @@ export interface Lesson {
   requiresGuess: string[];          // deterministic extract, ≤10 entries
   questions?: string[];             // for kind:"wait-input"
   panel?: LessonPanel;              // for kind:"gate-panel"
+  /** v2.0 / QWEN O0: how the persona was picked (router | keyword | fallback | memo | card | caller). */
+  personaMatch?: string;
+  workRole?: string;
+  /** Registry role the route was planned for + whether it came from a converted legacy pin. */
+  routeRole?: string;
+  legacyPin?: string;
 }
 
 /** PS-2: one panel review round (gate or judgment-tier spec verifier). */
@@ -138,6 +144,10 @@ export function buildLesson(input: {
   resultText?: string;
   questions?: string[];
   panel?: LessonPanel;
+  personaMatch?: string;
+  workRole?: string;
+  routeRole?: string;
+  legacyPin?: string;
 }): Lesson {
   const reason = (input.reason || '').slice(0, REASON_CAP);
   const requiresGuess = extractRequires(`${input.resultText || ''}\n${input.reason || ''}`);
@@ -153,7 +163,11 @@ export function buildLesson(input: {
     reason,
     requiresGuess,
     ...(input.questions && input.questions.length ? { questions: input.questions.slice(0, 8) } : {}),
-    ...(input.panel ? { panel: input.panel } : {})
+    ...(input.panel ? { panel: input.panel } : {}),
+    ...(input.personaMatch ? { personaMatch: input.personaMatch } : {}),
+    ...(input.workRole ? { workRole: input.workRole } : {}),
+    ...(input.routeRole ? { routeRole: input.routeRole } : {}),
+    ...(input.legacyPin ? { legacyPin: input.legacyPin } : {})
   };
 }
 

@@ -429,6 +429,8 @@ export interface OrchestrationConfig {
    *  KIND of work, which sets context.tier + context.thinking (capped by budget)
    *  when the task did not set them. */
   workRoles?: import('./core/work-roles.js').WorkRolesConfig;
+  /** Cowork v2.0 capability routing (core/auto-route.ts). Default mode 'off' = legacy tiers/pins. */
+  autoRoute?: import('./core/auto-route.js').AutoRouteConfig;
   /** Brief sharpener at intake (PS-1): pre-pass on a cheap agent to generate acceptance criteria. */
   sharpener?: SharpenerConfig;
   /** PS-7: at goal phase close, a different-family agent reviews the phase's

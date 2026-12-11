@@ -4,6 +4,25 @@ All notable changes to **Cowork MCP** (`slashman413/cowork`) are documented in t
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] — Cowork v2.0: pin-free auto-orchestration (main feature) — 2026-12-11
+
+Tasks describe **what they need** (a capability + hard constraints); a pure planner picks the agents.
+Ships dark: `orchestration.autoRoute.mode` defaults to `off`. Rollout: `shadow` (record only) → `on`.
+Design: AUTO-ORCHESTRATION-PLAN.md (cowork tasks b7671475, 5d93b2b8), QWEN-PERSONA-OPTIMIZATION.md (0a82a483).
+
+### Added
+- `server/config/capabilities.json` — capability registry (schema v1): model × capability priors, harness adjustments, role templates; live overlay `~/.cowork/capabilities.json`.
+- `core/capabilities.ts` — pure `planRoute` / `planPanel` / `requirementsFor` / `recordOutcome` / `wantsPersona`.
+- `core/auto-route.ts` — registry loader + validation, legacy-pin conversion, pin deprecation policy, internal-spawner requirements.
+- `core/role-cards.ts` — work-role cards for roster-persona models (qwen3.8-27b) whose persona pick was weak.
+- Lessons carry `personaMatch`, `workRole`, `routeRole`, `legacyPin` (routing-path telemetry).
+
+### Changed (when `autoRoute.mode` is `on`)
+- `Dispatcher.chainFor` serves the planner chain frozen on `context.route` (+ `context.requirements`).
+- CEO decisions enforced in code: **5% cap** on unproven-model exploration (never review/judging/`hardest`); **small budget** ceiling for research/mechanical/sharpener (Sonnet / Hydrogen first); legacy `context.agent` pins **converted** to requirements with `Deprecation`/`Sunset` headers for **7 days after P2** (`autoRoute.p2ShippedAt`), then `400 AGENT_PIN_REMOVED`.
+- Goal emit / judger / attention tasks write capability requirements instead of pinning an agent.
+- Personas only for models whose profile says `persona: "roster"` (qwen3.8-27b); other models get the role line. Empty router replies are retried once.
+
 ## [Unreleased]
 
 ### Added

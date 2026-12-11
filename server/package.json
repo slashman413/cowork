@@ -1,6 +1,6 @@
 {
   "name": "cowork-mcp-server",
-  "version": "1.0.5",
+  "version": "2.0.0",
   "description": "Multi-Agent Cowork MCP Server with Web UI Dashboard",
   "license": "MIT",
   "type": "module",

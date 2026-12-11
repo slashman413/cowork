@@ -29,6 +29,9 @@ import { canonicalAgentId } from '../config.js';
 import { STREAMING_EXECS, streamArgs, createStreamRenderer, claudeUsage, flatUsage, lastAssistantText } from './progress-stream.js';
 import { briefPersona } from './persona-brief.js';
 import { wantsPersonaRouting } from './persona-routing.js';
+import { autoRouteConfig, convertLegacyPinContext, frozenRoute, hasLegacyPin, loadRegistry, pinPolicy, planTask, personaScope, roleCardsEnabled, agentWantsPersona } from './auto-route.js';
+import type { CapabilityRegistry } from './capabilities.js';
+import { roleCard, isCardId } from './role-cards.js';
 import { agyModelSlug, DEFAULT_THINKING, normalizeThinking, splitThinkingSuffix, thinkingArgs, type ThinkingLevel } from './thinking.js';
 import { ClaudeProfile } from './claude-profile.js';
 import { renderVerificationSkillPrompt } from './verification-skill.js';
@@ -271,6 +274,11 @@ export class Dispatcher {
   private chainFor(persona: string, division?: string, ctx?: Record<string, any>): string[] {
     const orch = this.config.orchestration;
     const agents = orch.agents || {};
+    // v2.0: a planner-frozen route owns the chain (auto-route.ts). Disabled agents still drop out.
+    if (autoRouteConfig(this.config).mode === 'on' && Array.isArray(ctx?.route?.chain) && ctx!.route.chain.length) {
+      const frozen = (ctx!.route.chain as string[]).map(id => canonicalAgentId(this.config, id)).filter(id => agents[id] && !agents[id].disabled);
+      if (frozen.length) return frozen;
+    }
     let raw: string[];
     const tier = taskTier(ctx);
     if (this.isSpecial(persona)) {
@@ -815,6 +823,8 @@ export class Dispatcher {
   private planFor(task: Task): { action: 'skip'; reason?: string } | { action: 'remote'; exec?: ExecPlan } | { action: 'route' } | { action: 'execute'; exec: ExecPlan } {
     if (task.tags?.includes('manual')) return { action: 'skip' };
     const agents = this.config.orchestration.agents || {};
+    // v2.0 auto-orchestration: convert a legacy pin, then freeze (on) or shadow-record the planned chain.
+    task = this.applyAutoRoute(task);
     const personaName = this.resolvePersona(task) || '';
     const division = typeof task.context?.division === 'string' ? task.context.division
       : (personaName && !this.isSpecial(personaName) ? this.store.getPersona(personaName)?.division : undefined);
@@ -880,6 +890,81 @@ export class Dispatcher {
       return this.agentPlan(fallbackName, division, agentId, b, { pinned: false, attempt: index, chainLen: chain.length });
     }
     return { action: 'route' };
+  }
+
+  /** Capability registry (repo default + ~/.cowork overlay); null if unreadable (logged once). */
+  private capabilityRegistry(): CapabilityRegistry | null {
+    const ar = autoRouteConfig(this.config);
+    try {
+      return loadRegistry({ repoPath: ar.registryPath || undefined, livePath: ar.registryPath ? '' : undefined });
+    } catch (e: any) {
+      if (!this.registryErrLogged) console.error(`[auto-route] registry unavailable, legacy chains in use: ${e?.message || e}`);
+      this.registryErrLogged = true;
+      return null;
+    }
+  }
+  private registryErrLogged = false;
+
+  /**
+   * v2.0 (AUTO-ORCHESTRATION-PLAN P0–P2). Returns the (possibly updated) task.
+   *   mode off    → untouched.
+   *   mode shadow → context.routeShadow = planner chain, written once; routing unchanged.
+   *   mode on     → a legacy pin is converted to requirements (policy convert/reject; honor keeps it),
+   *                 then the planner chain is frozen on context.route (+ context.requirements).
+   * Special roles without a registry role, conversational turns and manual tasks are left alone.
+   */
+  private applyAutoRoute(task: Task): Task {
+    const ar = autoRouteConfig(this.config);
+    if (ar.mode === 'off' || task.status !== 'pending') return task;
+    const ctx = task.context || {};
+    if (ar.mode === 'shadow') {
+      if (ctx.routeShadow || hasLegacyPin(ctx) || !ctx.persona) return task;
+      const reg = this.capabilityRegistry();
+      if (!reg) return task;
+      const { decision } = planTask(reg, this.config, task, this.planHost(), ctx.persona);
+      const legacy = this.chainFor(String(ctx.persona), ctx.division, ctx);
+      const fresh = this.store.getTask(task.id);
+      if (!fresh) return task;
+      fresh.context = { ...(fresh.context || {}), routeShadow: { ...frozenRoute(decision), legacyHead: legacy[0] || '', agrees: decision.chain[0] === legacy[0] } };
+      this.store.saveTask(fresh);
+      return fresh;
+    }
+    const reg = this.capabilityRegistry();
+    if (!reg) return task;
+    let next = ctx;
+    if (hasLegacyPin(ctx)) {
+      if (pinPolicy(ar) === 'honor') return task;
+      next = convertLegacyPinContext(reg, this.config, ctx, typeof ctx.persona === 'string' ? ctx.persona : undefined);
+      console.log(`[auto-route] task ${task.id.slice(0, 8)}: legacy pin ${next.legacyPin} converted to requirements (${next.requirements.role})`);
+    }
+    // Plan once the router has given the task a persona/work role (or it never will: role/tier set).
+    const ready = !!next.persona || !!next.requirements || !!next.tier || !!next.workRole;
+    if (ready && !(Array.isArray(next.route?.chain) && next.route.chain.length)) {
+      const persona = typeof next.persona === 'string' ? next.persona : undefined;
+      const { requirements, decision } = planTask(reg, this.config, { id: task.id, context: next }, this.planHost(), persona);
+      if (decision.chain.length) {
+        next = { ...next, requirements: next.requirements || requirements, route: frozenRoute(decision) };
+      } else {
+        // RULING: an empty plan falls back to the legacy chain during rollout (logged), not a hold.
+        console.warn(`[auto-route] task ${task.id.slice(0, 8)}: no eligible agent (${decision.rejected.slice(0, 3).map(r => `${r.agentId}: ${r.reason}`).join('; ')}); legacy chain used`);
+        next = { ...next, requirements: next.requirements || requirements };
+      }
+    }
+    if (next === ctx) return task;
+    const fresh = this.store.getTask(task.id);
+    if (!fresh) return task;
+    fresh.context = { ...(fresh.context || {}), ...next };
+    for (const k of ['agent', 'agentAuto']) if (!(k in next)) delete fresh.context[k];
+    this.store.saveTask(fresh);
+    return fresh;
+  }
+
+  /** Host facts for the pure planner. */
+  private planHost() {
+    return {
+      runnable: (id: string) => agentRunnableHere(this.config, id),
+      cooling: (id: string) => !!this.store.agentCooldownUntil(id),
+    };
   }
 
   private agentPlan(
@@ -986,8 +1071,22 @@ export class Dispatcher {
     }
     return { exec: '', model: '' };   // nothing runnable: callers fall back (keyword routing / generalist)
   }
-  private askRouter(prompt: string, timeoutMs: number): Promise<string> {
-    const { exec, model } = this.routerModel();
+  /** Router call. v2.0 (QWEN O2): an empty / rate-limited reply is retried ONCE — on
+   *  autoRoute.routerRetry (another quota pool) when set, else on the same router — before the
+   *  caller falls back to keyword/generalist. 5% of routing decisions were empty replies. */
+  private async askRouter(prompt: string, timeoutMs: number): Promise<string> {
+    const first = await this.askRouterOnce(prompt, timeoutMs);
+    const ar = autoRouteConfig(this.config);
+    if (ar.mode !== 'on' && !ar.routerRetry) return first;
+    if (first.trim() && !isRateLimitFailure(first)) return first;
+    const retry = ar.routerRetry;
+    const second = await this.askRouterOnce(prompt, retry?.timeoutMs ?? Math.min(timeoutMs, 60_000), retry ? { exec: retry.exec, model: retry.model } : undefined);
+    if (second.trim()) console.log(`[auto-route] router retry answered after an empty first reply${retry ? ` (${retry.exec}/${retry.model})` : ''}`);
+    return second;
+  }
+
+  private askRouterOnce(prompt: string, timeoutMs: number, override?: { exec: string; model: string }): Promise<string> {
+    const { exec, model } = override || this.routerModel();
     if (!exec) return Promise.resolve('');
     const argv = this.buildArgv({ exec: exec as RoleConfig['exec'], model }, prompt);
     const graceMs = this.config.orchestration?.killGraceMs ?? 5000;
@@ -2117,7 +2216,21 @@ export class Dispatcher {
     const lines: string[] = [];
     const rules = this.conventions();
     if (rules) lines.push(rules, ``, `---`, ``);
-    if (plan.isRoster) {
+    // v2.0 persona scope (CEO turn 2): roster personas only for models whose capability profile
+    // asks for one (qwen3.8-27b); everyone else gets the role line. A roster model with no real
+    // persona (keyword guess / generalist fallback) gets a work-role card (QWEN O3).
+    const ar = autoRouteConfig(this.config);
+    const runAgent = plan.agentId ? this.config.orchestration?.agents?.[plan.agentId] : undefined;
+    const reg = (ar.mode !== 'off' && plan.agentId) ? this.capabilityRegistry() : null;
+    const wantsRoster = reg ? agentWantsPersona(reg, plan.agentId!, runAgent) : true;
+    const weakPick = task.context?.personaMatch === 'keyword' || task.context?.personaMatch === 'fallback' || isCardId(plan.persona);
+    if (reg && wantsRoster && roleCardsEnabled(ar) && weakPick && (plan.isRoster || plan.persona === 'generalist' || isCardId(plan.persona))) {
+      const wr = typeof task.context?.workRole === 'string' ? task.context.workRole : undefined;
+      lines.push(roleCard(wr), ``, `---`, ``);
+      lines.push(`You have been assigned the following task. Work autonomously and produce your final deliverable as plain text (markdown allowed).`, ``);
+    } else if (plan.isRoster && reg && !wantsRoster && personaScope(ar) === 'roster-models') {
+      lines.push(`You are the "${plan.persona}" agent in a multi-agent company. Work autonomously and produce your final deliverable as plain text output.`, ``);
+    } else if (plan.isRoster) {
       // Run the persona's full .md persona as the system prompt.
       const p = this.store.getPersona(plan.persona);
       // ollama agents have no file tools, so they could not follow the brief's
@@ -3080,7 +3193,12 @@ export class Dispatcher {
         reason: input.reason,
         resultText: input.resultText,
         questions: input.questions,
-        panel: input.panel
+        panel: input.panel,
+        // QWEN O0: routing path on every lesson ('caller' = persona set by the spawner, not routed).
+        personaMatch: typeof t?.context?.personaMatch === 'string' ? t.context.personaMatch : (t?.context?.persona ? 'caller' : undefined),
+        workRole: typeof t?.context?.workRole === 'string' ? t.context.workRole : undefined,
+        routeRole: typeof t?.context?.requirements?.role === 'string' ? t.context.requirements.role : undefined,
+        legacyPin: typeof t?.context?.legacyPin === 'string' ? t.context.legacyPin : undefined
       });
       const ok = appendLesson(this.config.paths.decisions, lesson);
       if (ok) {

@@ -7,6 +7,7 @@ import type { Config, GoalRecord, GoalPhase, GoalDecision, GoalBlockCode, GoalUn
 import { GOAL_TEMPLATES, withLoopDriver } from './goal-templates.js';
 import { appendGoalDecision, goalTrailPath, readGoalTrail, taskTrailRows, trailLine, type GoalDecisionRow } from './goal-trail.js';
 import { agentFamily, reviewChain, taskTier } from './tiers.js';
+import { internalRequirements, TIER_ROLE } from './auto-route.js';
 import { extractEvidenceBlock } from './result-verifier.js';
 import { extractNextMove } from './achiever-prompt.js';
 import {
@@ -876,7 +877,10 @@ export class Goals {
         const specCtxAgent = typeof (spec as any).context?.agent === 'string' && (spec as any).context.agent.trim()
           ? (spec as any).context.agent.trim() : undefined;
         const explicitAgent = (typeof spec.agent === 'string' && spec.agent.trim() ? spec.agent.trim() : undefined) || specCtxAgent;
-        const agent = explicitAgent || (tier ? undefined : rec.achieverAgentChain?.[0]);
+        // v2.0: unpinned emits carry capability requirements, never the Achiever chain head.
+        const emitReq = explicitAgent ? undefined : internalRequirements(this.config, (tier && TIER_ROLE[tier]) || 'feature');
+        if (emitReq) context.requirements = emitReq;
+        const agent = explicitAgent || (tier || emitReq ? undefined : rec.achieverAgentChain?.[0]);
         if (agent) {
           context.agent = agent;
           if (explicitAgent) context.agentAuto = false;
@@ -931,10 +935,13 @@ export class Goals {
     const rec = this.load(goalId);
     if (!rec) return null;
     const phase = rec.phases.find(p => p.key === phaseKey);
-    const agent = rec.judgerAgentChain?.[0];
     const context: Record<string, any> = {
       goalId, phaseKey, goalGenerated: true, role: 'goal-judger'
     };
+    // v2.0: a capability request (review, never explores), not a pin to judgerAgentChain[0].
+    const judgeReq = internalRequirements(this.config, 'goal-judger');
+    const agent = judgeReq ? undefined : rec.judgerAgentChain?.[0];
+    if (judgeReq) context.requirements = judgeReq;
     if (agent) context.agent = agent;
     if (opts.closeout) context.closeout = true;
     // A/B (plan phase 3): half of Judgers get evidence and a length cap inline.
@@ -1038,7 +1045,10 @@ export class Goals {
       goalId, phaseKey, goalGenerated: true, role: 'goal-attention',
       reviewOf: executor ? `${executor} [${agentFamily(agents[executor], executor)}]` : 'unknown'
     };
-    if (reviewer) context.agent = reviewer;
+    // v2.0: cross-family review as a requirement (notFamily executor), not a pinned reviewer.
+    const attnReq = internalRequirements(this.config, 'goal-attention', { reviewOf: executor });
+    if (attnReq) context.requirements = attnReq;
+    else if (reviewer) context.agent = reviewer;
 
     const trailRows = this.decisionTrail(goalId, phaseKey).slice(-60);
     const results = tasks.map(t => {
