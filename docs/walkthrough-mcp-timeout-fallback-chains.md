@@ -108,7 +108,7 @@ For scripts, CI runners, and the Web Dashboard (`http://localhost:6868`), Cowork
 | Re-run / continue | `POST /api/inbox/:id/rerun` · `/continue` | Reset to `pending` from chain top, or spawn follow-up seeded with prior `outputs/` |
 | Answer `wait-input` | `POST /api/inbox/:id/interaction` | Submit `{ "responses": { ... } }` to resume a parked task |
 
-*(Note: On non-loopback `0.0.0.0` binds such as `ghcr.io/slashman413/cowork:1.0.5`, `/api` and `/mcp` require `Authorization: Bearer <COWORK_API_KEY>`, auto-generated on first boot into `/data/api-key` if unset, while `server.blockedClients` / `ClientGuard` can also reject blocked callers with JSON-RPC `-32001` / HTTP `403`.)*
+*(Note: On non-loopback `0.0.0.0` binds such as `ghcr.io/slashman413/cowork:2.0`, `/api` and `/mcp` require `Authorization: Bearer <COWORK_API_KEY>`, auto-generated on first boot into `/data/api-key` if unset, while `server.blockedClients` / `ClientGuard` can also reject blocked callers with JSON-RPC `-32001` / HTTP `403`.)*
 
 ---
 
@@ -150,7 +150,7 @@ Zero Postgres migrations. Zero Redis brokers. Every state transition is an inspe
 Spin up the containerized MCP hub + dark Web Dashboard with a single command:
 
 ```bash
-docker run -d --name cowork -p 6868:6868 -e COWORK_API_KEY=change-me -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.5
+docker run -d --name cowork -p 6868:6868 -e COWORK_API_KEY=change-me -v cowork-data:/data ghcr.io/slashman413/cowork:2.0
 ```
 
 Or clone the repo to run locally with systemd and auto-wire Claude Code, Hermes, and Antigravity:

@@ -8,11 +8,11 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/slashman413/cowork",
-  "version": "1.0.5",
+  "version": "2.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/slashman413/cowork:1.0.5",
+      "identifier": "ghcr.io/slashman413/cowork:2.0",
       "transport": {
         "type": "streamable-http",
         "url": "http://localhost:6868/mcp"

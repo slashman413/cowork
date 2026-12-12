@@ -64,7 +64,7 @@ Then navigate to **http://localhost:6868** in your browser to view the live dash
 #### Running via Docker (Hub-Only Container):
 If you prefer running a containerized hub without local agent CLIs:
 ```bash
-docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:1.0.1
+docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:2.0
 ```
 
 ### Repo & Code:
@@ -90,7 +90,7 @@ If you're running fleets of local LLMs (Ollama / local runners) mixed with cloud
 
 Key highlights:
 • Streamable HTTP MCP server & stdio support (`http://localhost:6868/mcp`)
-• Automated one-shot service bootstrap (`deploy/install-server.sh` or Docker `ghcr.io/slashman413/cowork:1.0.1`)
+• Automated one-shot service bootstrap (`deploy/install-server.sh` or Docker `ghcr.io/slashman413/cowork:2.0`)
 • Zero external database — plain JSON & Markdown file store on disk
 • Dark dashboard with live hardware telemetry (CPU/GPU/RAM/temp) and task inspector
 

@@ -37,7 +37,7 @@ docker run -d --name cowork-mcp \
   -p 6868:6868 \
   -e COWORK_API_KEY="$COWORK_API_KEY" \
   -v cowork-data:/data \
-  ghcr.io/slashman413/cowork:1.0.2
+  ghcr.io/slashman413/cowork:2.0
 ```
 
 Building locally from source instead of pulling from GHCR:
