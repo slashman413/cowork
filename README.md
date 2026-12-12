@@ -1257,9 +1257,13 @@ GitHub stars tell us which agent integrations (Cursor MCP, Windsurf, Roo-Code, G
 
 ### Cowork Pro
 
-[Cowork Pro ($59)](https://slashmaster6.gumroad.com/l/cowork-pro?utm_source=cowork&utm_medium=readme) is the production
-package: advanced workflows, priority support and lifetime updates. It is also part of the
-[AI Developer Stack Bundle ($79)](https://slashmaster6.gumroad.com/l/ai-dev-stack?utm_source=cowork&utm_medium=readme).
+Cowork Pro is the paid add-on for solo developers: a workflow template pack —
+quickstarts for Claude Code, Codex and local LLMs, plus scenario templates for
+parallel development, bug fixing and more, with two new templates every month —
+and priority support, for US$19/month.
+
+Already bought the previous one-time Cowork Pro package? You keep your rights;
+nothing changes for you.
 
 ## License
 
