@@ -1260,7 +1260,7 @@ GitHub stars tell us which agent integrations (Cursor MCP, Windsurf, Roo-Code, G
 Cowork Pro is the paid add-on for solo developers: a workflow template pack —
 quickstarts for Claude Code, Codex and local LLMs, plus scenario templates for
 parallel development, bug fixing and more, with two new templates every month —
-and priority support, for US$19/month.
+and priority support, for US$19/month: https://slashmaster6.gumroad.com/l/cqruyc
 
 Already bought the previous one-time Cowork Pro package? You keep your rights;
 nothing changes for you.
