@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   AgyAccountPool, parseAgyError, parseGoDuration, agyLeaseOutcome, agyQuotaGroup, syncShadowHome,
-  resolveAgyPoolConfig, writeAccountRecord, maskEmail, isValidAccountId, tokenEmail
+  resolveAgyPoolConfig, writeAccountRecord, maskEmail, isValidAccountId, tokenEmail, resolveTokenFile
 } from './agy-pool.js';
 
 // Captured on this host 2026-12-12 (task 400c661f fixtures/agy-429-stderr.txt, error_id redacted).
@@ -123,6 +123,8 @@ test('pool: default first; leases spread least-leased; env patch only for shadow
   assert.equal(b.lease.account.id, 'pool2');
   assert.equal(b.lease.env.HOME, join(dir, 'pool2', 'home'));
   assert.equal(b.lease.env.DBUS_SESSION_BUS_ADDRESS, '');
+  // agy 1.5.30 only reads a file-based `-unified` login when SSH_CONNECTION is present.
+  assert.ok(b.lease.env.SSH_CONNECTION);
   assert.ok(lstatSync(join(dir, 'pool2', 'home', '.priv')).isSymbolicLink(), 'acquire syncs the shadow home');
   a.lease.release({ kind: 'ok' }); a.lease.release({ kind: 'ok' });   // idempotent
   assert.deepEqual(pool.snapshot().map(r => r.leases), [0, 1]);
@@ -193,4 +195,32 @@ test('resolveAgyPoolConfig: off by default', () => {
   const c = resolveAgyPoolConfig(undefined, '/h');
   assert.deepEqual(c, { enabled: false, dir: '/h/.cowork/agy-pool', includeDefault: true });
   void readlinkSync;
+});
+
+test('agy >=1.5 unified token: an account holding only `-unified` is signed in; the real unified file is never shared', () => {
+  const { home, dir, pool, cleanup } = setup();
+  try {
+    // agy 1.5.30 `agy login` writes antigravity-oauth-token-unified (+ an empty -session file), not the legacy name.
+    writeAccountRecord(dir, { id: 'pool2', origin: 'agy-login', createdAt: '2026-12-13T00:00:00Z' });
+    const cli = join(dir, 'pool2', 'home', '.gemini', 'antigravity-cli');
+    mkdirSync(cli, { recursive: true });
+    const uni = join(cli, 'antigravity-oauth-token-unified');
+    writeFileSync(uni, JSON.stringify({ id_token_email: 'pool2@example.com', unified: true, token: { refresh_token: 'U' } }));
+    assert.equal(resolveTokenFile(join(dir, 'pool2', 'home')), uni);
+    const a = pool.accounts().find(x => x.id === 'pool2')!;
+    assert.equal(a.tokenFile, uni);
+    assert.equal(a.disabled, false);
+    assert.equal(tokenEmail(a.tokenFile), 'pool2@example.com');
+    // Legacy-only homes still resolve to the legacy file.
+    assert.match(resolveTokenFile(home), /antigravity-oauth-token$/);
+    // A unified token in the REAL home must not be symlinked into a fresh shadow home (it would log the
+    // shadow account in as the real one and agy's refresh would write through to the real file).
+    writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'), JSON.stringify({ id_token_email: 'real@x.com' }));
+    writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified-session'), '');
+    const fresh = join(dir, 'pool3', 'home');
+    syncShadowHome(home, fresh);
+    for (const n of ['antigravity-oauth-token-unified', 'antigravity-oauth-token-unified-session']) {
+      assert.equal(existsSync(join(fresh, '.gemini', 'antigravity-cli', n)), false, n + ' leaked into the shadow home');
+    }
+  } finally { cleanup(); }
 });

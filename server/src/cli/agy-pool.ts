@@ -19,8 +19,8 @@ import { copyFileSync, existsSync, readFileSync, unlinkSync, writeFileSync, real
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AgyAccountPool, DEFAULT_ACCOUNT_ID, isValidAccountId, readAccountRecord, resolveAgyPoolConfig,
-  syncShadowHome, tokenEmail, writeAccountRecord, type AgyAccount
+  AGY_HEADLESS_SSH_CONNECTION, AgyAccountPool, DEFAULT_ACCOUNT_ID, isValidAccountId, readAccountRecord, resolveAgyPoolConfig,
+  resolveTokenFile, syncShadowHome, tokenEmail, writeAccountRecord, type AgyAccount
 } from '../core/agy-pool.js';
 
 const HOME = homedir();
@@ -34,6 +34,12 @@ function poolConfig() {
 
 function sha(p: string): string {
   try { return createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 16); } catch { return '(none)'; }
+}
+
+/** Guard value for the real login: the legacy token, plus the agy ≥1.5 `-unified` file if one ever appears. */
+function realSha(): string {
+  const u = REAL_TOKEN + '-unified';
+  return existsSync(u) ? `${sha(REAL_TOKEN)}+unified:${sha(u)}` : sha(REAL_TOKEN);
 }
 
 function agyBin(): string {
@@ -51,7 +57,9 @@ function caBundle(): string {
 }
 
 function envFor(acct: AgyAccount): NodeJS.ProcessEnv {
-  return acct.home ? { ...process.env, HOME: acct.home, DBUS_SESSION_BUS_ADDRESS: '', COWORK_AGY_ACCOUNT: acct.id } : { ...process.env };
+  return acct.home
+    ? { ...process.env, HOME: acct.home, DBUS_SESSION_BUS_ADDRESS: '', SSH_CONNECTION: AGY_HEADLESS_SSH_CONNECTION, COWORK_AGY_ACCOUNT: acct.id }
+    : { ...process.env };
 }
 
 function findAccount(pool: AgyAccountPool, id: string): AgyAccount {
@@ -164,8 +172,8 @@ switch (cmd) {
     writeAccountRecord(dir, prev || { id, origin: 'agy-login', createdAt: new Date().toISOString() });
     const home = join(dir, id, 'home');
     syncShadowHome(HOME, home);
-    const realBefore = sha(REAL_TOKEN);
-    const env = { ...process.env, HOME: home, DBUS_SESSION_BUS_ADDRESS: '', SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 22' };
+    const realBefore = realSha();
+    const env = { ...process.env, HOME: home, DBUS_SESSION_BUS_ADDRESS: '', SSH_CONNECTION: AGY_HEADLESS_SSH_CONNECTION };
     let status: number | null;
     if (relay) {
       status = await relayLogin(dir, id, home, env);
@@ -174,9 +182,9 @@ switch (cmd) {
       console.log(`with the Google account you want for "${id}", approve, then paste the code here.\n`);
       status = spawnSync(agyBin(), ['login', '--no-browser'], { stdio: 'inherit', cwd: home, env }).status;
     }
-    const tok = join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+    const tok = resolveTokenFile(home);
     const email = tokenEmail(tok);
-    const realAfter = sha(REAL_TOKEN);
+    const realAfter = realSha();
     if (realBefore !== realAfter) console.error(`WARNING: the real ~/.gemini token changed during login (${realBefore} → ${realAfter}).`);
     if (status !== 0 || !email) { console.error(`login failed (exit ${status}); account "${id}" stays disabled until a token exists.`); process.exit(1); }
     writeAccountRecord(dir, { ...(readAccountRecord(dir, id) || { id, origin: 'agy-login', createdAt: new Date().toISOString() }), email });
@@ -192,7 +200,7 @@ switch (cmd) {
 
   case 'doctor': {
     const only = rest[0];
-    const realBefore = sha(REAL_TOKEN);
+    const realBefore = realSha();
     let bad = 0;
     for (const a of pool.accounts()) {
       if (only && a.id !== only) continue;
@@ -205,7 +213,7 @@ switch (cmd) {
       console.log(`${pass ? 'PASS' : 'FAIL'} ${a.id.padEnd(16)} ${st.line}  models=${m.n}${m.err ? ` (${m.err})` : ''}${a.disabled ? ' DISABLED' : ''}`
         + `${email ? '' : ' no-token'}${fork.length ? ` forked: ${fork.join(',')}` : ''}`);
     }
-    const realAfter = sha(REAL_TOKEN);
+    const realAfter = realSha();
     console.log(`${realBefore === realAfter ? 'PASS' : 'WARN'} real ~/.gemini token sha ${realBefore} → ${realAfter}`);
     process.exit(bad ? 1 : 0);
   }
@@ -242,7 +250,7 @@ switch (cmd) {
     const cwd = process.cwd().startsWith(HOME) ? process.cwd() : HOME;
     const args = ['run', '--rm', '-i', ...(process.stdin.isTTY ? ['-t'] : []), '--init', '--name', name,
       '--user', `${process.getuid!()}:${process.getgid!()}`, '--network', 'host',
-      '-e', `HOME=${a.home || HOME}`, '-e', 'DBUS_SESSION_BUS_ADDRESS=', '-e', 'SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22',
+      '-e', `HOME=${a.home || HOME}`, '-e', 'DBUS_SESSION_BUS_ADDRESS=', '-e', `SSH_CONNECTION=${AGY_HEADLESS_SSH_CONNECTION}`,
       '-e', `LANG=${process.env.LANG || 'C.UTF-8'}`, '-e', `TERM=${process.env.TERM || 'xterm-256color'}`, '-e', `COWORK_AGY_ACCOUNT=${id}`,
       // The host docker guard refuses bind-mounting /etc/ssl/certs, and debian:bookworm ships
       // no CA bundle: hand agy (Go) a copy of the host's public bundle under $HOME instead.

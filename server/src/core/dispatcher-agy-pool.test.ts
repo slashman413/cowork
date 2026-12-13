@@ -29,7 +29,7 @@ function rig(poolEnabled: boolean) {
   const log = join(root, 'agy-calls.log');
   writeFileSync(join(bin, 'agy'), `#!/bin/sh
 # only the task run itself (execute() adds --output-format stream-json); other reasoning spawns are not pooled yet
-case "$*" in *stream-json*) echo "HOME=$HOME ACCT=\${COWORK_AGY_ACCOUNT:-unset} DBUS=\${DBUS_SESSION_BUS_ADDRESS-unset}" >> ${log};; esac
+case "$*" in *stream-json*) echo "HOME=$HOME ACCT=\${COWORK_AGY_ACCOUNT:-unset} DBUS=\${DBUS_SESSION_BUS_ADDRESS-unset} SSH=\${SSH_CONNECTION:+set}" >> ${log};; esac
 for a in $FAKE_AGY_429; do if [ "$a" = "\${COWORK_AGY_ACCOUNT:-unset}" ]; then echo '${STDERR_429}' >&2; exit 3; fi; done
 printf '%s\\n' '{"event":"result","result":{"status":"SUCCESS","response":"${ANSWER}","duration_seconds":1}}'
 `);
@@ -75,7 +75,7 @@ test('V2: pool disabled → agy spawns with the real HOME and no account env (to
     process.env.FAKE_AGY_429 = '';
     const task = r.store.createTask({ title: 'pool off', from: { platform: 'p', agent: 'a' } } as any);
     await (r.d as any).execute(r.store.getTask(task.id), r.plan);
-    assert.deepEqual(r.calls(), [`HOME=${r.home} ACCT=unset DBUS=${process.env.DBUS_SESSION_BUS_ADDRESS ?? 'unset'}`]);
+    assert.deepEqual(r.calls(), [`HOME=${r.home} ACCT=unset DBUS=${process.env.DBUS_SESSION_BUS_ADDRESS ?? 'unset'} SSH=${process.env.SSH_CONNECTION ? 'set' : ''}`]);
     const t = r.store.getTask(task.id)!;
     assert.equal(t.status, 'done');
     assert.equal(t.context?.agyAccount, undefined);
@@ -107,8 +107,8 @@ test('V3 (fake agy): 429 on default rotates the SAME agent to the next account w
     assert.equal(t.context?.agyAccount, 'acct2');
     const c = r.calls();
     assert.equal(c.length, 2);
-    assert.equal(c[0], `HOME=${r.home} ACCT=default DBUS=${process.env.DBUS_SESSION_BUS_ADDRESS ?? 'unset'}`);
-    assert.equal(c[1], `HOME=${join(dir, 'acct2', 'home')} ACCT=acct2 DBUS=`);
+    assert.equal(c[0], `HOME=${r.home} ACCT=default DBUS=${process.env.DBUS_SESSION_BUS_ADDRESS ?? 'unset'} SSH=${process.env.SSH_CONNECTION ? 'set' : ''}`);
+    assert.equal(c[1], `HOME=${join(dir, 'acct2', 'home')} ACCT=acct2 DBUS= SSH=set`);
     // progress.log is an async WriteStream: poll until it has flushed (slow under the full suite).
     let progress = '';
     for (let i = 0; i < 40 && !/agy account:/.test(progress); i++) {

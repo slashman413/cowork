@@ -73,8 +73,14 @@ export type LeaseOutcome =
 export interface AgyLeaseEnv {
   HOME?: string;
   DBUS_SESSION_BUS_ADDRESS?: string;
+  /** Set for shadow accounts: agy ≥1.5 reads a `-unified` login from the keyring unless it sees
+   *  SSH_CONNECTION (headless), in which case it uses the file in $HOME. Measured 2026-12-13, agy 1.5.30. */
+  SSH_CONNECTION?: string;
   COWORK_AGY_ACCOUNT: string;
 }
+
+/** Value used for SSH_CONNECTION in shadow-account env (loopback; only its presence matters to agy). */
+export const AGY_HEADLESS_SSH_CONNECTION = '127.0.0.1 0 127.0.0.1 22';
 
 export interface AgyLease {
   account: AgyAccount;
@@ -96,8 +102,17 @@ export interface AgyPoolSnapshotRow { account: AgyAccount; leases: number; cooli
 export const DEFAULT_ACCOUNT_ID = 'default';
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 /** Real files inside the shadow `.gemini/antigravity-cli` (everything else is a symlink). */
-const OWNED_FILES = new Set(['antigravity-oauth-token', 'installation_id']);
-const TOKEN_REL = join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+const OWNED_FILES = new Set(['antigravity-oauth-token', 'antigravity-oauth-token-unified',
+  'antigravity-oauth-token-unified-session', 'installation_id']);
+/** agy ≥1.5 writes `-unified` on a fresh `agy login`; older logins keep the legacy name. */
+const TOKEN_NAMES = ['antigravity-oauth-token-unified', 'antigravity-oauth-token'];
+const TOKEN_DIR_REL = join('.gemini', 'antigravity-cli');
+
+/** The credential file agy uses under `home` (unified first, then legacy); legacy path if neither exists. */
+export function resolveTokenFile(home: string): string {
+  for (const n of TOKEN_NAMES) { const f = join(home, TOKEN_DIR_REL, n); if (existsSync(f)) return f; }
+  return join(home, TOKEN_DIR_REL, TOKEN_NAMES[1]);
+}
 /** Fallback cooldown when agy gives no reset time. */
 const FALLBACK_COOLDOWN_MS = 15 * 60_000;
 
@@ -252,7 +267,7 @@ export class AgyAccountPool {
   accounts(): AgyAccount[] {
     const out: AgyAccount[] = [];
     if (this.cfg.includeDefault) {
-      const tokenFile = join(this.realHome, TOKEN_REL);
+      const tokenFile = resolveTokenFile(this.realHome);
       const email = tokenEmail(tokenFile);
       out.push({ id: DEFAULT_ACCOUNT_ID, label: email ? maskEmail(email) : 'default', home: '', tokenFile, origin: 'live',
         disabled: existsSync(join(this.cfg.dir, DEFAULT_ACCOUNT_ID, 'DISABLED')) });
@@ -263,8 +278,9 @@ export class AgyAccountPool {
       const rec = readAccountRecord(this.cfg.dir, id);
       if (!rec) continue;
       const home = join(this.cfg.dir, id, 'home');
-      out.push({ id, label: rec.email ? maskEmail(rec.email) : id, home, tokenFile: join(home, TOKEN_REL), origin: rec.origin,
-        disabled: existsSync(join(this.cfg.dir, id, 'DISABLED')) || !existsSync(join(home, TOKEN_REL)) });
+      const tokenFile = resolveTokenFile(home);
+      out.push({ id, label: rec.email ? maskEmail(rec.email) : id, home, tokenFile, origin: rec.origin,
+        disabled: existsSync(join(this.cfg.dir, id, 'DISABLED')) || !existsSync(tokenFile) });
     }
     return out;
   }
@@ -296,7 +312,7 @@ export class AgyAccountPool {
       account: pick,
       group,
       env: pick.home
-        ? { HOME: pick.home, DBUS_SESSION_BUS_ADDRESS: '', COWORK_AGY_ACCOUNT: pick.id }
+        ? { HOME: pick.home, DBUS_SESSION_BUS_ADDRESS: '', SSH_CONNECTION: AGY_HEADLESS_SSH_CONNECTION, COWORK_AGY_ACCOUNT: pick.id }
         : { COWORK_AGY_ACCOUNT: pick.id },
       release: (outcome) => {
         if (released) return;
