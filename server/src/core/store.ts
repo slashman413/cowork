@@ -1156,6 +1156,10 @@ export class Store {
    * exhausted windows reset). Undefined when the agent has room or isn't metered.
    */
   public agentCooldownUntil(agentId: string): string | undefined {
+    // Another owner decides this agent's cooldown (the agy account pool: an agy agent
+    // cools only when EVERY account is out of quota for its model group).
+    const override = this.cooldownOverride?.(agentId);
+    if (override) return override.until;
     const now = Date.now();
     let until = 0;
     const u = this.agentUsage.get(agentId);
@@ -1178,6 +1182,12 @@ export class Store {
       if (used >= 100 && Number.isFinite(at) && at > now) until = Math.max(until, at);
     }
     return until ? new Date(until).toISOString() : undefined;
+  }
+
+  /** Returns `{until}` to decide an agent's cooldown, or undefined for "no opinion". */
+  private cooldownOverride: ((agentId: string) => { until?: string } | undefined) | null = null;
+  public setCooldownOverride(fn: ((agentId: string) => { until?: string } | undefined) | null): void {
+    this.cooldownOverride = fn;
   }
 
   /** Agents seen failing on a rate limit → epoch ms the cooldown ends (in-memory). */

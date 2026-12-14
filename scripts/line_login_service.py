@@ -15,11 +15,14 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 # Paths
-COWORK_ROOT = Path('/home/wayne/workspace/github/slashman413/cowork')
-PUBLIC_DIR = COWORK_ROOT / 'server/public/line-login'
+COWORK_ROOT = Path(__file__).resolve().parents[1]
+# Runtime files go into this page's plugin dir (~/.cowork/portal-pages/line-login/),
+# which the cowork server serves at the site root — see server/src/core/portal-pages.ts.
+PORTAL_PAGES = Path(os.path.expanduser(os.environ.get('COWORK_PORTAL_PAGES', '~/.cowork/portal-pages')))
+PUBLIC_DIR = PORTAL_PAGES / 'line-login' / 'line-login'
 ARTIFACTS_LINE_DIR = COWORK_ROOT / 'artifacts/line-login'
 CANONICAL_COOKIES = Path.home() / '.priv/line_creators_cookies.json'
-TASK_DIR = Path('/home/wayne/workspace/github/slashman413/cowork/artifacts/99c73f74-aefe-4cdd-ad1d-9cebbbe908c4')
+TASK_DIR = COWORK_ROOT / 'artifacts/99c73f74-aefe-4cdd-ad1d-9cebbbe908c4'
 
 MYPAGE = 'https://creator.line.me/my/W92XqLPqBOQfJ2Ro/sticker/'
 SCAN_HINT = '請開啟智慧手機版LINE中的行動條碼掃描器'

@@ -338,6 +338,8 @@ export interface OrchestrationConfig {
   /** Grace between SIGTERM and SIGKILL when an agent's process tree is killed
    *  (task deleted / timed out). Default 5000. */
   killGraceMs?: number;
+  /** agy multi-account pool (core/agy-pool.ts). Off unless `enabled: true`. */
+  agyPool?: Partial<import('./core/agy-pool.js').AgyPoolConfig>;
   /** Silence allowed after an agent prints a "Reconnecting... n/m" retry line
    *  (codex) before the run is declared hung and killed. Default 600000 (10 min);
    *  0 disables. See core/reconnect-stall.ts. */

@@ -1,0 +1,130 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Dispatcher } from './dispatcher.js';
+import { EventBus } from './events.js';
+import { Store } from './store.js';
+import { writeAccountRecord } from './agy-pool.js';
+import type { Config } from '../types.js';
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const AGENT = 'local-agy-gemini-4-hydrogen';
+const STDERR_429 = 'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 2h0m0s.","error_code":429,"retryable":true}';
+const ANSWER = '# Result\\n\\nThe requested work is complete and every step was checked against the real output.\\n\\nSTATUS: DONE\\nEVIDENCE:\\n- fake agy run -> exit 0';
+
+/**
+ * End-to-end through Dispatcher.execute() with a fake `agy` on PATH. The fake logs
+ * the HOME / COWORK_AGY_ACCOUNT it was spawned with, answers 429 when its env says
+ * it is an account listed in $FAKE_AGY_429 (space-separated), else a stream-json result.
+ */
+function rig(poolEnabled: boolean) {
+  const root = mkdtempSync(join(tmpdir(), 'cowork-agypool-'));
+  const home = join(root, 'home');
+  mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  mkdirSync(join(home, '.priv'));
+  writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), JSON.stringify({ id_token_email: 'default@x.com', token: {} }));
+  const bin = join(root, 'bin'); mkdirSync(bin);
+  const log = join(root, 'agy-calls.log');
+  writeFileSync(join(bin, 'agy'), `#!/bin/sh
+# only the task run itself (execute() adds --output-format stream-json); other reasoning spawns are not pooled yet
+case "$*" in *stream-json*) echo "HOME=$HOME ACCT=\${COWORK_AGY_ACCOUNT:-unset} DBUS=\${DBUS_SESSION_BUS_ADDRESS-unset} SSH=\${SSH_CONNECTION:+set}" >> ${log};; esac
+for a in $FAKE_AGY_429; do if [ "$a" = "\${COWORK_AGY_ACCOUNT:-unset}" ]; then echo '${STDERR_429}' >&2; exit 3; fi; done
+printf '%s\\n' '{"event":"result","result":{"status":"SUCCESS","response":"${ANSWER}","duration_seconds":1}}'
+`);
+  chmodSync(join(bin, 'agy'), 0o755);
+  const paths: Record<string, string> = {};
+  for (const k of ['inbox', 'artifacts', 'inputs', 'status', 'decisions', 'workflows', 'goals', 'agencyAgents']) {
+    paths[k] = join(root, k); mkdirSync(paths[k], { recursive: true });
+  }
+  const config = {
+    paths, server: { port: 0 }, inbox: { maxRetries: 3 },
+    orchestration: {
+      taskTimeoutMs: 30_000, killGraceMs: 200,
+      verifier: { enabled: false },
+      agents: { [AGENT]: { exec: 'agy', model: 'gemini-4-hydrogen', location: 'local' } },
+      ...(poolEnabled ? { agyPool: { enabled: true, dir: join(home, '.cowork', 'agy-pool') } } : {})
+    }
+  } as unknown as Config;
+  const saved = { HOME: process.env.HOME, PATH: process.env.PATH, FAKE: process.env.FAKE_AGY_429 };
+  process.env.HOME = home;
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  const bus = new EventBus();
+  const store = new Store(config, bus);
+  const d = new Dispatcher(config, store, bus);
+  (d as any).workerId = store.registerWorker({ platform: 'cowork', workerName: 'orchestrator', capabilities: [] } as any).id;
+  (d as any).buildPrompt = () => 'prompt';
+  (d as any).llmVerdict = async () => ({ ok: true });
+  (d as any).qualityGateVerdict = async () => ({ ok: true });
+  const plan = { persona: 'x', label: 'agy', platform: 'agy', exec: 'agy', model: 'gemini-4-hydrogen', agentId: AGENT,
+    attempt: 0, chainLen: 2, pinned: true, isRoster: false };
+  const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+  const cleanup = async () => {
+    process.env.HOME = saved.HOME; process.env.PATH = saved.PATH;
+    if (saved.FAKE === undefined) delete process.env.FAKE_AGY_429; else process.env.FAKE_AGY_429 = saved.FAKE;
+    await sleep(100);
+    rmSync(root, { recursive: true, force: true });
+  };
+  return { root, home, store, d, plan, calls, cleanup };
+}
+
+test('V2: pool disabled → agy spawns with the real HOME and no account env (today\'s behaviour)', async () => {
+  const r = rig(false);
+  try {
+    process.env.FAKE_AGY_429 = '';
+    const task = r.store.createTask({ title: 'pool off', from: { platform: 'p', agent: 'a' } } as any);
+    await (r.d as any).execute(r.store.getTask(task.id), r.plan);
+    assert.deepEqual(r.calls(), [`HOME=${r.home} ACCT=unset DBUS=${process.env.DBUS_SESSION_BUS_ADDRESS ?? 'unset'} SSH=${process.env.SSH_CONNECTION ? 'set' : ''}`]);
+    const t = r.store.getTask(task.id)!;
+    assert.equal(t.status, 'done');
+    assert.equal(t.context?.agyAccount, undefined);
+  } finally { await r.cleanup(); }
+});
+
+test('V3 (fake agy): 429 on default rotates the SAME agent to the next account without using an attempt', async () => {
+  const r = rig(true);
+  try {
+    const dir = join(r.home, '.cowork', 'agy-pool');
+    writeAccountRecord(dir, { id: 'acct2', email: 'second@x.com', origin: 'agy-login', createdAt: 'x' });
+    mkdirSync(join(dir, 'acct2', 'home', '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(join(dir, 'acct2', 'home', '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), JSON.stringify({ id_token_email: 'second@x.com', token: {} }));
+    process.env.FAKE_AGY_429 = 'default';
+
+    const task = r.store.createTask({ title: 'pool on', from: { platform: 'p', agent: 'a' } } as any);
+    await (r.d as any).execute(r.store.getTask(task.id), r.plan);
+    let t = r.store.getTask(task.id)!;
+    assert.equal(t.status, 'pending', 'rotated, not failed');
+    assert.equal(t.context?.attempts ?? 0, 0, 'rotation does not consume a fallback attempt');
+    assert.equal(t.context?.agyRotations, 1);
+    assert.equal(t.context?.agyAccount, 'default');
+    assert.match(String(t.result), /retrying local-agy-gemini-4-hydrogen on another account/);
+    assert.equal(r.store.agentCooldownUntil(AGENT), undefined, 'agent not cooling: acct2 still has quota');
+
+    await (r.d as any).execute(r.store.getTask(task.id), r.plan);
+    t = r.store.getTask(task.id)!;
+    assert.equal(t.status, 'done');
+    assert.equal(t.context?.agyAccount, 'acct2');
+    const c = r.calls();
+    assert.equal(c.length, 2);
+    assert.equal(c[0], `HOME=${r.home} ACCT=default DBUS=${process.env.DBUS_SESSION_BUS_ADDRESS ?? 'unset'} SSH=${process.env.SSH_CONNECTION ? 'set' : ''}`);
+    assert.equal(c[1], `HOME=${join(dir, 'acct2', 'home')} ACCT=acct2 DBUS= SSH=set`);
+    // progress.log is an async WriteStream: poll until it has flushed (slow under the full suite).
+    let progress = '';
+    for (let i = 0; i < 40 && !/agy account:/.test(progress); i++) {
+      await sleep(50);
+      try { progress = readFileSync(join(r.root, 'artifacts', task.id, 'progress.log'), 'utf8'); } catch { /* not yet */ }
+    }
+    assert.match(progress, /agy account: se…@x\.com \(acct2\)/);
+
+    // Both accounts exhausted → the agent itself cools until the EARLIEST reset (~2h, not the 15-min guess).
+    process.env.FAKE_AGY_429 = 'default acct2';
+    const t2 = r.store.createTask({ title: 'pool on 2', from: { platform: 'p', agent: 'a' } } as any);
+    await (r.d as any).execute(r.store.getTask(t2.id), r.plan);       // lands on acct2 (default cooling) → 429
+    const until = r.store.agentCooldownUntil(AGENT);
+    assert.ok(until, 'every account cooling → agent cooling');
+    const ms = Date.parse(until!) - Date.now();
+    assert.ok(ms > 110 * 60_000 && ms <= 120 * 60_000, `cooldown ≈ 2h from agy's reset, got ${Math.round(ms / 60000)} min`);
+    assert.notEqual(r.store.getTask(t2.id)!.context?.agyRotations, 1, 'no rotation when no account is free');
+  } finally { await r.cleanup(); }
+});

@@ -151,6 +151,19 @@ hard-coded in the UI — the whole catalog comes from **`portal.json`**:
 - The file is **hot-reloaded** — save it and refresh the Portal, no restart.
   Invalid entries are listed in a warning box above the cards; a file that fails
   to parse keeps serving the last good catalog.
+- **Host-specific pages are plugins, not repo files.** `server/public` only ships
+  the built-in pages backed by this server's own routes (dashboard, `obsidian.html`,
+  `integrations.html`). Any other same-origin page a card points at (login relays,
+  operator tools) lives in **`~/.cowork/portal-pages/<id>/`** (override with
+  `COWORK_PORTAL_PAGES`); each directory is served at the site root after the
+  built-ins, so `~/.cowork/portal-pages/<id>/<page>.html` answers `/<page>.html`.
+  Add a directory to add a page, rename it `<id>.disabled` to hide it — no restart.
+  A built-in file always wins a name clash; `/api`, `/mcp` and `/plugins` are never
+  answered by a page plugin. Relay services write their runtime files (QR codes,
+  screenshots, `status.json`) into their own page directory. `GET /api/portal`
+  reports the directory and the enabled page ids under `pages`. Unlike
+  `/plugins/<id>` (third-party integrations, CSP-sandboxed), page plugins are
+  operator-installed and run same-origin. See `server/src/core/portal-pages.ts`.
 
 ```jsonc
 {

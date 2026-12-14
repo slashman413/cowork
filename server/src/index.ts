@@ -29,6 +29,7 @@ import { SystemMetrics } from './core/system-metrics.js';
 import { UsagePoller, isMeteredExec } from './core/usage-probe.js';
 import { probeServices, unitState } from './core/service-probe.js';
 import { PortalStore } from './core/portal-config.js';
+import { activePortalPagesDir, listPortalPages, portalPagesMiddleware } from './core/portal-pages.js';
 import { setChain, ChainEditError, EDITABLE_TIERS, type ChainKind } from './core/chain-edit.js';
 import { LayoutStore } from './core/layout-config.js';
 import { systemDetails, DETAIL_KINDS, type DetailKind } from './core/system-details.js';
@@ -323,6 +324,11 @@ async function main() {
   } else {
     console.warn(`Public dir ${publicDir} not found, skipping static file serving.`);
   }
+  // Host-specific portal pages (login relays etc.) are plugins under
+  // ~/.cowork/portal-pages/<id>/, served after the built-ins — never hard-coded
+  // here or in server/public. See core/portal-pages.ts.
+  const portalPagesDir = activePortalPagesDir();
+  app.use(portalPagesMiddleware(portalPagesDir));
 
   // Multiplexed listener: supports both HTTPS (with signed TLS certificate & SNI)
   // and plain HTTP (for localhost secure context & automatic redirect from IP to trusted domain).
@@ -455,7 +461,11 @@ async function main() {
   // into the freshly seeded file.
   const portal = new PortalStore(undefined, config.services);
   app.get('/api/portal', (_req, res) => {
-    res.json({ ...portal.get(), controlEnabled: config.serviceControl?.enabled === true });
+    res.json({
+      ...portal.get(),
+      controlEnabled: config.serviceControl?.enabled === true,
+      pages: { dir: portalPagesDir, ids: listPortalPages(portalPagesDir).map((p) => p.id) },
+    });
   });
 
   // ── Dashboard layout (layout.json: nav sections, pages, Overview widgets) ──
