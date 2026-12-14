@@ -214,6 +214,10 @@ export interface RoutePlannerInput {
   maxChain?: number;
   /** 0..100, deterministic per taskId. Default 5; clamped to EXPLORE_CAP_PCT (5). */
   explorePct?: number;
+  /** Operator preference (orchestration.autoRoute.preferAgents): agent id → additive score bonus,
+   *  clamped to ±PREFER_MAX. SOFT: changes order only, never eligibility or the minScore bar, and
+   *  is dropped while the agent is cooling so a preferred-but-exhausted agent falls back normally. */
+  preferAgents?: Record<string, number>;
 }
 
 export interface ScoreBreakdown {
@@ -255,6 +259,15 @@ const COST_INDEX: Record<CostClass, number> = { free: 0, low: 0.33, mid: 0.66, h
  *  leads mechanical ahead of the free-but-slow qwen (0.818 vs 0.800). */
 const COST_WEIGHT: Record<Budget, number> = { small: 0.25, medium: 0.10, large: 0.05, unlimited: 0 };
 const BUDGET_RANK: Record<Budget, number> = { small: 0, medium: 1, large: 2, unlimited: 3 };
+
+/** Largest operator preference bonus (|preferAgents[id]|). Big enough to reorder close peers
+ *  (Neon vs Opus on coding is ~0.05), too small to beat a cooldown (−0.5) or a full quota (−0.3). */
+export const PREFER_MAX = 0.15;
+
+export function preferBonus(prefer: Record<string, number> | undefined, agentId: string): number {
+  const v = prefer?.[agentId];
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(-PREFER_MAX, Math.min(PREFER_MAX, v)) : 0;
+}
 
 /** Exploration hard cap (CEO decision 2026-12-11): at most 5% of tasks may lead with an unproven agent. */
 export const EXPLORE_CAP_PCT = 5;
@@ -373,7 +386,7 @@ function hashPct(s: string): number {
  * The whole routing decision. PURE: same input, same output.
  *   1. hard filter (runnable, status, servesOnly, constraints)
  *   2. score = blended(primary)·0.7 + mean(blended(secondary))·0.3
- *              − costWeight(budget)·costIndex + affinity − cooling demotion − quota pressure
+ *              − costWeight(budget)·costIndex + affinity (+ operator preferAgents) − cooling demotion − quota pressure
  *   3. minScore bar (fallback: best two below-bar, flagged)
  *   4. top maxChain, then guarantee a second family in the chain (provider-outage resilience)
  *   5. deterministic exploration: swap a provisional / low-sample agent into rung 0 for explorePct% of tasks
@@ -405,10 +418,12 @@ export function planRoute(input: RoutePlannerInput): RouteDecision {
     if (r.affinity?.continueFromAgent === agentId) affinity += 0.08;
     if (r.affinity?.preferFamily === profile.family) affinity += 0.03;
     if (r.affinity?.avoidFamily === profile.family) affinity -= 0.10;
+    const isCooling = !!host.cooling?.(agentId);
+    if (!isCooling) affinity += preferBonus(input.preferAgents, agentId);
     // Quota pressure: free above 50% used, then up to −0.3 at 100% (cooldown handles the hard stop).
     const used = host.quotaUsedPct?.(agentId) ?? 0;
     const quota = -Math.max(0, used - 50) / 50 * 0.3;
-    const cooling = (host.cooling?.(agentId) ? -0.5 : 0) + quota;
+    const cooling = (isCooling ? -0.5 : 0) + quota;
     const total = quality + cost + affinity + cooling;
     cands.push({
       agentId, modelKey: key, family: profile.family, status: profile.status, score: total,

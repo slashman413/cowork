@@ -363,6 +363,7 @@ async function main() {
     listTasks: () => store.listTasks(),
     listRecipes: () => recipes.list({ includeArchived: false }),
     cooling: (id) => !!store.agentCooldownUntil(id),
+    quotaUsedPct: (id) => dispatcher.quotaUsedPct(id),
   }));
 
   app.get('/api/dispatcher', (_req, res) => {

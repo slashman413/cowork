@@ -213,6 +213,8 @@ export interface OrchestrationDeps {
   listTasks?: () => Task[];
   listRecipes?: () => Array<{ id: string; name?: string; archived?: boolean; carry?: { agent?: string; agentMode?: string } }>;
   cooling?: (agentId: string) => boolean;
+  /** Same quota-pressure signal the dispatcher plans with (Dispatcher.quotaUsedPct). */
+  quotaUsedPct?: (agentId: string) => number | undefined;
   /** Test seam: defaults to the dispatcher's registry (repo default + live overlay). */
   registry?: () => CapabilityRegistry;
 }
@@ -237,6 +239,7 @@ export function createOrchestrationRouter(getConfig: () => Config, deps: Orchest
       const host: PlanHost = {
         runnable: (id) => agentRunnableHere(config, id),
         cooling: deps.cooling,
+        quotaUsedPct: deps.quotaUsedPct,
         observed: deps.registry ? undefined : loadStats(),
       };
       res.json(routePreview(config, reg, req.body || {}, host));

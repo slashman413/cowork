@@ -363,6 +363,12 @@ export class AgyAccountPool {
     return new Date(earliest).toISOString();
   }
 
+  /** Enrolled, enabled accounts NOT cooling for the model's quota group (what a run could lease now). */
+  usableAccounts(model: string): AgyAccount[] {
+    const group = agyQuotaGroup(model);
+    return this.accounts().filter(a => !a.disabled && this.coolingFor(a.id, group) === undefined);
+  }
+
   snapshot(): AgyPoolSnapshotRow[] {
     return this.accounts().map(account => {
       const cooling: Partial<Record<QuotaGroup, string>> = {};

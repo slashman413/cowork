@@ -317,6 +317,25 @@ export class Store {
     return u.windows.filter(w => agyWindowMatchesModel(target, w));
   }
 
+  /**
+   * Highest usedPct (0–100) across `agentId`'s live, applicable quota windows, for the route
+   * planner's quota pressure (capabilities.ts planRoute). Skips disabled windows, windows whose
+   * reset time has passed (stale snapshot), and Claude's `credits` window (pay-as-you-go
+   * extra usage, not a subscription cap). undefined = no meter for this agent.
+   */
+  public agentQuotaUsedPct(agentId: string): number | undefined {
+    const now = Date.now();
+    let max: number | undefined;
+    for (const w of this.matchingUsageWindows(agentId)) {
+      if (w.disabledNote || w.label === 'credits') continue;
+      const at = w.resetsAt ? Date.parse(w.resetsAt) : NaN;
+      if (Number.isFinite(at) && at <= now) continue;
+      const used = this.windowUsedPct(w);
+      if (Number.isFinite(used)) max = Math.max(max ?? 0, Math.min(100, Math.max(0, used)));
+    }
+    return max;
+  }
+
   /** True when at least one active window is at or above `threshold`% used and has not yet reset. */
   private hasNearExhaustedWindow(windows: AgentUsage['windows'], threshold = 80): boolean {
     const now = Date.now();
