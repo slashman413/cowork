@@ -3,7 +3,7 @@
  *
  *   npm run agy-pool -- list
  *   npm run agy-pool -- login <id>            # human step: open URL, paste code (agy login --no-browser)
- *   npm run agy-pool -- login <id> --relay    # same, but the code comes from the portal's remote browser (/web-login.html?p=agy)
+ *   npm run agy-pool -- login <id> --relay    # same, but the code comes from the portal's remote browser (the portal's Web Login page, platform "agy")
  *   npm run agy-pool -- doctor [id]           # per account: signed-in email, `agy models` count, forks
  *   npm run agy-pool -- shell <id> [--docker] [-- agy args]   # run agy interactively as <id>
  *   npm run agy-pool -- disable|enable <id>
@@ -83,7 +83,7 @@ function agyModelsCount(acct: AgyAccount): { n: number; err?: string } {
  * `login <id> --relay`: no terminal needed. Keeps `agy login --no-browser` alive (its PKCE
  * verifier lives in that process), publishes the sign-in URL as <pool>/.pending-login.json,
  * and waits for the OAuth callback URL to appear in <pool>/<id>/login-callback.txt. The
- * cowork portal's remote browser (/web-login.html?p=agy, relay platform "agy" in
+ * cowork portal's remote browser (Web Login page plugin, relay platform "agy" in
  * scripts/gmail_agent_browser_relay.py) opens the URL, lets the human sign in, intercepts
  * https://antigravity.google/oauth-callback and writes that file. Run it detached, e.g.
  *   systemd-run --user --unit agy-pool-login-<id> --collect npm --prefix <server> run agy-pool -- login <id> --relay
@@ -124,7 +124,7 @@ async function relayLoginOnce(pending: string, cbFile: string, id: string, home:
     if (m && !published) {
       published = true;
       writeFileSync(pending, JSON.stringify({ id, url: m[0], attempt, pid: process.pid, startedAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
-      console.log(`relay: sign-in URL published for "${id}" — open /web-login.html?p=agy and press Start.`);
+      console.log(`relay: sign-in URL published for "${id}" — open the portal's Web Login page (platform agy) and press Start.`);
     }
   };
   child.stdout.on('data', onData);

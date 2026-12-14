@@ -6,9 +6,10 @@ import path from 'path';
 /**
  * server/public is served as-is by express.static, so a page that is deleted
  * while something still links to it becomes a bare Express 404 in the browser.
- * That happened to /line-login.html on 2026-12-10 (e892f48): the portal cleanup
- * removed the page, but line-login.service kept publishing its QR/status into
- * server/public/line-login/ and the web-login registry still linked the page.
+ * That happened to the LINE login page on 2026-12-10 (e892f48): the portal
+ * cleanup removed it from server/public while its relay service and the
+ * unified login registry still pointed at it. Host-specific pages now live in
+ * ~/.cowork/portal-pages/ instead (core/portal-pages.ts).
  */
 
 const SERVER_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
@@ -54,19 +55,35 @@ test('every same-origin portal.json card url resolves to a file in server/public
   assert.deepEqual(missing, []);
 });
 
-test('the LINE login page exists for the line-login relay service and reads what it publishes', () => {
-  // scripts/line_login_service.py writes qr.png + status.json/status.txt into
-  // server/public/line-login/ for this page; without the page that output is unreachable.
-  const service = fs.readFileSync(path.join(REPO_DIR, 'scripts/line_login_service.py'), 'utf-8');
-  assert.match(service, /server\/public\/line-login'/);
-  assert.match(service, /\/line-login\.html/);
+/**
+ * Built-in pages: the ones backed by this server's own routes and shipped with
+ * the repo. Everything else on the Portal (login relays, host tools) is a page
+ * plugin under ~/.cowork/portal-pages/ (core/portal-pages.ts) — the 2026-12-10
+ * cleanup (e892f48) trimmed the repo's portal.json to built-ins for that reason.
+ */
+const BUILT_IN_PAGES = ['index.html', 'integrations.html', 'obsidian.html'];
+const BUILT_IN_DIRS = ['css', 'js'];
 
-  const page = path.join(PUBLIC_DIR, 'line-login.html');
-  assert.ok(fs.existsSync(page), 'server/public/line-login.html is missing');
-  const html = fs.readFileSync(page, 'utf-8');
-  assert.match(html, /^<!DOCTYPE html>/i);
-  assert.match(html, /<\/html>\s*$/i);
-  for (const published of ['/line-login/qr.png', '/line-login/status.json', '/line-login/status.txt']) {
-    assert.ok(html.includes(published), `line-login.html does not read ${published}`);
-  }
+test('server/public holds only the built-in pages (host pages are ~/.cowork/portal-pages plugins)', () => {
+  const entries = fs.readdirSync(PUBLIC_DIR, { withFileTypes: true });
+  const pages = entries.filter((e) => e.isFile() && /\.html?$/.test(e.name)).map((e) => e.name).sort();
+  const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  assert.deepEqual(pages, BUILT_IN_PAGES);
+  assert.deepEqual(dirs, BUILT_IN_DIRS);
+});
+
+test('no helper script publishes runtime files into server/public', () => {
+  // Relay services (LINE / web login) used to drop QR codes, screenshots and
+  // status into server/public/<page>/; they now write into their page plugin dir.
+  const scriptsDir = path.join(REPO_DIR, 'scripts');
+  const offenders = fs.readdirSync(scriptsDir)
+    .filter((f) => /\.(?:py|sh|mjs|js|ts)$/.test(f))
+    .filter((f) => fs.readFileSync(path.join(scriptsDir, f), 'utf-8').includes('server/public'));
+  assert.deepEqual(offenders, []);
+});
+
+test('the LINE login relay publishes into its portal-pages plugin dir, not a hard-coded path', () => {
+  const service = fs.readFileSync(path.join(REPO_DIR, 'scripts/line_login_service.py'), 'utf-8');
+  assert.match(service, /COWORK_PORTAL_PAGES/);
+  assert.doesNotMatch(service, /\/home\/\w+\/workspace/);
 });
