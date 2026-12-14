@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
+import { execFileSync } from 'child_process';
 
 /**
  * server/public is served as-is by express.static, so a page that is deleted
@@ -86,4 +87,17 @@ test('the LINE login relay publishes into its portal-pages plugin dir, not a har
   const service = fs.readFileSync(path.join(REPO_DIR, 'scripts/line_login_service.py'), 'utf-8');
   assert.match(service, /COWORK_PORTAL_PAGES/);
   assert.doesNotMatch(service, /\/home\/\w+\/workspace/);
+});
+
+test('no tracked helper script hard-codes a task artifact dir (artifacts/<task-uuid>)', () => {
+  // scripts/line_login_service.py once pinned one sticker task's artifact dir
+  // as a mirror target + login hook. Task dirs are throwaway run output, so a
+  // script that needs one must take it from config/env, never from source.
+  // Only git-tracked files count: other agents' untracked WIP is not shipped.
+  const tracked = execFileSync('git', ['ls-files', '-z', 'scripts'], { cwd: REPO_DIR, encoding: 'utf-8' })
+    .split('\0')
+    .filter((f) => /\.(?:py|sh|mjs|js|ts|json)$/.test(f));
+  const TASK_DIR = /artifacts\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+  const offenders = tracked.filter((f) => TASK_DIR.test(fs.readFileSync(path.join(REPO_DIR, f), 'utf-8')));
+  assert.deepEqual(offenders, []);
 });

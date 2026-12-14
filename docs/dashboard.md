@@ -164,6 +164,11 @@ hard-coded in the UI — the whole catalog comes from **`portal.json`**:
   reports the directory and the enabled page ids under `pages`. Unlike
   `/plugins/<id>` (third-party integrations, CSP-sandboxed), page plugins are
   operator-installed and run same-origin. See `server/src/core/portal-pages.ts`.
+  Relay scripts never hard-code a location (and never a task's `artifacts/<uuid>`
+  dir): e.g. `scripts/line_login_service.py` takes `COWORK_PORTAL_PAGES`, the
+  config's `paths.artifacts` (via `COWORK_CONFIG`), and optional
+  `LINE_LOGIN_REQUEST_DIR`, `LINE_COOKIES_FILE` and `LINE_LOGIN_ON_SUCCESS` (a
+  command run after a successful login) — set them in the systemd unit.
 
 ```jsonc
 {

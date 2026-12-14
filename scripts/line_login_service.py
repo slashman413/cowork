@@ -2,7 +2,19 @@
 """
 Interactive LINE Creators Market Login Daemon & Session Relay.
 Maintains live QR code and status for the Cowork Portal (/line-login.html).
-Saves authenticated cookies permanently to ~/.priv/line_creators_cookies.json.
+Saves authenticated cookies to ~/.priv/line_creators_cookies.json.
+
+Every location comes from configuration, never from source:
+  COWORK_PORTAL_PAGES     page-plugin root (default ~/.cowork/portal-pages); runtime
+                          files (qr.png, status.json, log.txt) go to
+                          <root>/line-login/line-login/, served by the cowork server.
+  COWORK_CONFIG           cowork config (default ~/.cowork/config.json); its
+                          paths.artifacts locates the page's request channel
+                          (/api/artifacts/line-login/* -> <artifacts>/line-login/).
+  LINE_LOGIN_REQUEST_DIR  override that request dir.
+  LINE_COOKIES_FILE       where to save the session cookies.
+  LINE_LOGIN_ON_SUCCESS   optional command run after a successful login (split
+                          shell-style, no shell); it gets LINE_COOKIES_FILE in env.
 """
 
 import os
@@ -10,27 +22,66 @@ import sys
 import time
 import json
 import re
+import shlex
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from typing import Mapping, Optional
 
-# Paths
 COWORK_ROOT = Path(__file__).resolve().parents[1]
-# Runtime files go into this page's plugin dir (~/.cowork/portal-pages/line-login/),
-# which the cowork server serves at the site root — see server/src/core/portal-pages.ts.
-PORTAL_PAGES = Path(os.path.expanduser(os.environ.get('COWORK_PORTAL_PAGES', '~/.cowork/portal-pages')))
-PUBLIC_DIR = PORTAL_PAGES / 'line-login' / 'line-login'
-ARTIFACTS_LINE_DIR = COWORK_ROOT / 'artifacts/line-login'
-CANONICAL_COOKIES = Path.home() / '.priv/line_creators_cookies.json'
-TASK_DIR = COWORK_ROOT / 'artifacts/99c73f74-aefe-4cdd-ad1d-9cebbbe908c4'
+
+
+@dataclass(frozen=True)
+class Paths:
+    public_dir: Path
+    request_dir: Path
+    cookies_file: Path
+    on_success: Optional[str]
+
+
+def _expand(path: str, env: Mapping[str, str]) -> Path:
+    if path == '~' or path.startswith('~/'):
+        home = env.get('HOME') or str(Path.home())
+        path = home + path[1:]
+    return Path(path)
+
+
+def _artifacts_root(env: Mapping[str, str]) -> Path:
+    """Same rule as the server (server/src/config.ts): paths.artifacts, relative to the repo."""
+    cfg_path = _expand(env.get('COWORK_CONFIG', '~/.cowork/config.json'), env)
+    try:
+        configured = json.loads(cfg_path.read_text(encoding='utf-8')).get('paths', {}).get('artifacts')
+    except (OSError, ValueError, AttributeError):
+        configured = None
+    root = _expand(configured or './artifacts', env)
+    return root if root.is_absolute() else (COWORK_ROOT / root).resolve()
+
+
+def resolve_paths(env: Mapping[str, str] = os.environ) -> Paths:
+    portal_pages = _expand(env.get('COWORK_PORTAL_PAGES', '~/.cowork/portal-pages'), env)
+    request_dir = env.get('LINE_LOGIN_REQUEST_DIR')
+    return Paths(
+        public_dir=portal_pages / 'line-login' / 'line-login',
+        request_dir=_expand(request_dir, env) if request_dir else _artifacts_root(env) / 'line-login',
+        cookies_file=_expand(env.get('LINE_COOKIES_FILE', '~/.priv/line_creators_cookies.json'), env),
+        on_success=env.get('LINE_LOGIN_ON_SUCCESS') or None,
+    )
+
+
+def run_on_success_hook(command: Optional[str], cookies_file: Path) -> Optional[subprocess.Popen]:
+    """Start the configured post-login command, if any. Returns the process."""
+    if not command:
+        return None
+    return subprocess.Popen(shlex.split(command), env={**os.environ, 'LINE_COOKIES_FILE': str(cookies_file)})
+
+
+PATHS = resolve_paths()
+PUBLIC_DIR = PATHS.public_dir
+REQUEST_DIR = PATHS.request_dir
+CANONICAL_COOKIES = PATHS.cookies_file
 
 MYPAGE = 'https://creator.line.me/my/W92XqLPqBOQfJ2Ro/sticker/'
 SCAN_HINT = '請開啟智慧手機版LINE中的行動條碼掃描器'
-
-# Ensure directories exist
-PUBLIC_DIR.mkdir(parents=True, exist_ok=True)
-ARTIFACTS_LINE_DIR.mkdir(parents=True, exist_ok=True)
-CANONICAL_COOKIES.parent.mkdir(parents=True, exist_ok=True)
 
 def log(*args):
     msg = time.strftime('%Y-%m-%d %H:%M:%S ') + ' '.join(str(a) for a in args)
@@ -48,8 +99,8 @@ def write_status(status, pin=None, countdown=None, qr_age=0, detail=""):
         "detail": detail,
         "log": detail
     }
-    # Write JSON to public & artifacts
-    for d in [PUBLIC_DIR, ARTIFACTS_LINE_DIR]:
+    # Write JSON to the page plugin dir and the page's request dir
+    for d in [PUBLIC_DIR, REQUEST_DIR]:
         try:
             tmp = d / 'status.json.tmp'
             with open(tmp, 'w', encoding='utf-8') as f:
@@ -67,33 +118,24 @@ def write_status(status, pin=None, countdown=None, qr_age=0, detail=""):
     if detail:
         txt += f"\n{detail}\n"
 
-    for p in [PUBLIC_DIR / 'status.txt', TASK_DIR / 'LINE_LOGIN_STATUS.txt']:
-        try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            with open(p, 'w', encoding='utf-8') as f:
-                f.write(txt)
-        except Exception:
-            pass
+    try:
+        with open(PUBLIC_DIR / 'status.txt', 'w', encoding='utf-8') as f:
+            f.write(txt)
+    except Exception:
+        pass
 
 def save_qr_image(page):
     tmp_path = PUBLIC_DIR / 'qr.tmp.png'
     try:
         page.screenshot(path=str(tmp_path))
         os.replace(tmp_path, PUBLIC_DIR / 'qr.png')
-        # Also copy to task dir for existing links
-        if TASK_DIR.exists():
-            try:
-                page.screenshot(path=str(TASK_DIR / 'LINE_LOGIN_QR.png'))
-            except Exception:
-                pass
     except Exception as e:
         log('Error capturing QR screenshot:', e)
 
 def check_manual_refresh():
     candidates = [
-        ARTIFACTS_LINE_DIR / 'refresh_req.txt',
+        REQUEST_DIR / 'refresh_req.txt',
         PUBLIC_DIR / 'refresh_req.txt',
-        TASK_DIR / 'work/refresh_req.txt'
     ]
     requested = False
     for p in candidates:
@@ -127,33 +169,25 @@ def on_login_success(ctx, page):
         json.dump(cookies, f, indent=2)
     log('Saved cookies to canonical path:', CANONICAL_COOKIES)
 
-    # Save to line-login artifacts
-    with open(ARTIFACTS_LINE_DIR / 'cookies_after.json', 'w', encoding='utf-8') as f:
-        json.dump(cookies, f, indent=2)
-
-    # Save to task directory
-    task_cookies = TASK_DIR / 'line_submit/cookies_after.json'
-    task_cookies.parent.mkdir(parents=True, exist_ok=True)
-    with open(task_cookies, 'w', encoding='utf-8') as f:
-        json.dump(cookies, f, indent=2)
-
     page.screenshot(path=str(PUBLIC_DIR / 'login_done.png'))
-    if TASK_DIR.exists():
-        page.screenshot(path=str(TASK_DIR / 'LINE_LOGIN_DONE.png'))
 
     write_status('LOGGED_IN', detail="LINE Creators Market 登入成功！Session 已就緒。")
 
-    # Trigger task run_all.sh if present
-    run_script = TASK_DIR / 'scripts/run_all.sh'
-    if run_script.exists():
-        log('Triggering automated pipeline run_all.sh...')
+    if PATHS.on_success:
+        log('Running LINE_LOGIN_ON_SUCCESS hook:', PATHS.on_success)
         try:
-            subprocess.Popen(['/bin/bash', str(run_script)], cwd=str(TASK_DIR))
+            run_on_success_hook(PATHS.on_success, CANONICAL_COOKIES)
         except Exception as e:
-            log('Error triggering run_all.sh:', e)
+            log('Error starting LINE_LOGIN_ON_SUCCESS hook:', e)
 
 def main():
+    from playwright.sync_api import sync_playwright
+
+    for d in (PUBLIC_DIR, REQUEST_DIR, CANONICAL_COOKIES.parent):
+        d.mkdir(parents=True, exist_ok=True)
+
     log('=== Starting LINE Login Service ===')
+    log('page dir:', PUBLIC_DIR, '| request dir:', REQUEST_DIR)
     write_status('WAITING_SCAN', detail="正在啟動 Chromium 與載入登入頁面…")
 
     with sync_playwright() as p:
