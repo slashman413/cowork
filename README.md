@@ -1266,8 +1266,8 @@ It includes:
 - **10 workflow templates** (English + 繁體中文) — quickstarts for Claude Code,
   Codex and Ollama (the direct local-model path), plus scenario templates for
   parallel development, bug fixing and more, with two new templates every month.
-- **9 portal plugins** — Video Studio, Voice Briefing, Shotcraft, ComfyUI,
-  Forgejo, Vault Viewer, Filebrowser, DeepTutor and Mautic. Video Studio lets
+- **10 portal plugins** — Video Studio, Voice Briefing, Shotcraft, ComfyUI,
+  Forgejo, Vault Viewer, Filebrowser, DeepTutor, Mautic and SGLang. Video Studio lets
   you dispatch your coding agent to produce 15–90s narrated videos from the
   dashboard (needs Claude Code, no GPU).
 - **LLM Cost Tools** and **priority support**.
