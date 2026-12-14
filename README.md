@@ -1258,10 +1258,23 @@ GitHub stars tell us which agent integrations (Cursor MCP, Windsurf, Roo-Code, G
 
 ### Cowork Pro
 
-Cowork Pro is the paid add-on for solo developers: a workflow template pack —
-quickstarts for Claude Code, Codex and local LLMs, plus scenario templates for
-parallel development, bug fixing and more, with two new templates every month —
-and priority support, for US$19/month: https://slashmaster6.gumroad.com/l/cqruyc
+Cowork Pro is the paid add-on for solo developers, for US$19/month:
+https://slashmaster6.gumroad.com/l/cqruyc
+
+It includes:
+
+- **10 workflow templates** (English + 繁體中文) — quickstarts for Claude Code,
+  Codex and Ollama (the direct local-model path), plus scenario templates for
+  parallel development, bug fixing and more, with two new templates every month.
+- **9 portal plugins** — Video Studio, Voice Briefing, Shotcraft, ComfyUI,
+  Forgejo, Vault Viewer, Filebrowser, DeepTutor and Mautic. Video Studio lets
+  you dispatch your coding agent to produce 15–90s narrated videos from the
+  dashboard (needs Claude Code, no GPU).
+- **LLM Cost Tools** and **priority support**.
+
+The portal plugins are integration/packaging for third-party apps you run
+yourself, not bundled copies of those apps. Cowork is an independent project,
+not affiliated with Anthropic.
 
 Already bought the previous one-time Cowork Pro package? You keep your rights;
 nothing changes for you.
