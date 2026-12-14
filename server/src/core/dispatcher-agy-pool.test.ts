@@ -128,3 +128,106 @@ test('V3 (fake agy): 429 on default rotates the SAME agent to the next account w
     assert.notEqual(r.store.getTask(t2.id)!.context?.agyRotations, 1, 'no rotation when no account is free');
   } finally { await r.cleanup(); }
 });
+
+// ── Auto routing × agy pool capacity (task 6aa657c3) ────────────────────────────────────────────
+// The agy usage meter reads ONE Google account (the default login). With the pool on, a run can
+// lease any non-cooling account, so a hot default meter must not push Auto off Gemini Neon.
+
+function autoRig(opts: { pool: boolean; shadowAccounts?: string[]; preferNeon?: boolean }) {
+  const root = mkdtempSync(join(tmpdir(), 'cowork-agyauto-'));
+  const home = join(root, 'home');
+  mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), JSON.stringify({ id_token_email: 'default@x.com', token: {} }));
+  const poolDir = join(home, '.cowork', 'agy-pool');
+  for (const id of opts.shadowAccounts || []) {
+    writeAccountRecord(poolDir, { id, email: `${id}@x.com`, origin: 'agy-login', createdAt: '2026-12-14T00:00:00Z' });
+    const cli = join(poolDir, id, 'home', '.gemini', 'antigravity-cli');
+    mkdirSync(cli, { recursive: true });
+    writeFileSync(join(cli, 'antigravity-oauth-token'), JSON.stringify({ id_token_email: `${id}@x.com`, token: {} }));
+  }
+  const bin = join(root, 'bin'); mkdirSync(bin);
+  for (const b of ['agy', 'claude']) { writeFileSync(join(bin, b), '#!/bin/sh\nexit 0\n'); chmodSync(join(bin, b), 0o755); }
+  const paths: Record<string, string> = {};
+  for (const k of ['inbox', 'artifacts', 'inputs', 'status', 'decisions', 'workflows', 'goals', 'agencyAgents']) {
+    paths[k] = join(root, k); mkdirSync(paths[k], { recursive: true });
+  }
+  const NEON = 'local-agy-gemini-4-neon';
+  const config = {
+    paths, server: { port: 0 }, inbox: { maxRetries: 3 },
+    orchestration: {
+      verifier: { enabled: false }, classifier: { enabled: false },
+      agents: {
+        'local-cc-opus-5-5': { exec: 'claude', model: 'claude-opus-5-5', location: 'local' },
+        'local-cc-sonnet-5-5': { exec: 'claude', model: 'claude-sonnet-5-5', location: 'local' },
+        [NEON]: { exec: 'agy', model: 'gemini-4-neon', location: 'local' },
+      },
+      autoRoute: { mode: 'on', explorePct: 0, ...(opts.preferNeon ? { preferAgents: { [NEON]: 0.08 } } : {}) },
+      ...(opts.pool ? { agyPool: { enabled: true, dir: poolDir } } : {}),
+    }
+  } as unknown as Config;
+  const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
+  process.env.HOME = home;
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  const bus = new EventBus();
+  const store = new Store(config, bus);
+  const d = new Dispatcher(config, store, bus);
+  const at = new Date().toISOString();
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+  // live-shaped meters: the default agy login is nearly out of gemini quota; claude at 30%
+  store.setAgentUsage(NEON, { exec: 'agy', at, windows: [{ label: '5h', group: 'Gemini Models', usedPct: 95, resetsAt }] } as any);
+  for (const id of ['local-cc-opus-5-5', 'local-cc-sonnet-5-5']) {
+    store.setAgentUsage(id, { exec: 'claude', at, windows: [{ label: '5h', usedPct: 30, resetsAt }, { label: 'credits', usedPct: 100 }] } as any);
+  }
+  const route = (workRole = 'bug-fix') => {
+    const t = store.createTask({ title: 'fix a bug', description: 'auto', from: { platform: 'p', agent: 'a' }, context: { workRole } } as any);
+    return ((d as any).applyAutoRoute(store.getTask(t.id)) as any).context.route.chain as string[];
+  };
+  const cleanup = () => { process.env.HOME = saved.HOME; process.env.PATH = saved.PATH; rmSync(root, { recursive: true, force: true }); };
+  return { d, store, route, poolDir, NEON, cleanup };
+}
+
+test('auto × pool: store meter → quota pressure skips claude `credits`, stale and disabled windows', () => {
+  const r = autoRig({ pool: false });
+  try {
+    assert.equal(r.store.agentQuotaUsedPct('local-cc-opus-5-5'), 30, 'credits (pay-as-you-go) window is not a cap');
+    assert.equal(r.store.agentQuotaUsedPct(r.NEON), 95);
+    assert.equal(r.store.agentQuotaUsedPct('nobody'), undefined);
+    r.store.setAgentUsage('x', { exec: 'claude', at: new Date().toISOString(), windows: [
+      { label: '5h', usedPct: 99, resetsAt: new Date(Date.now() - 1000).toISOString() },
+      { label: '7d', usedPct: 99, disabledNote: 'off' }, { label: '7d-opus', usedPct: 12 }] } as any);
+    assert.equal(r.store.agentQuotaUsedPct('x'), 12);
+  } finally { r.cleanup(); }
+});
+
+test('auto × pool OFF (regression): the default-account meter is the truth → hot Neon falls back to Claude', () => {
+  const r = autoRig({ pool: false, preferNeon: true });
+  try {
+    assert.equal(r.d.quotaUsedPct(r.NEON), 95);
+    assert.equal(r.route()[0], 'local-cc-opus-5-5');
+  } finally { r.cleanup(); }
+});
+
+test('auto × pool ON with 3 accounts: hot default meter ignored while a shadow account has gemini quota → Neon leads', () => {
+  const r = autoRig({ pool: true, shadowAccounts: ['acct2', 'acct3'], preferNeon: true });
+  try {
+    assert.equal(r.d.quotaUsedPct(r.NEON), undefined, 'another account can take the run');
+    assert.equal(r.d.quotaUsedPct('local-cc-opus-5-5'), 30, 'non-agy agents keep their meter');
+    const chain = r.route();
+    assert.equal(chain[0], r.NEON, chain.join(' > '));
+    assert.ok(chain.includes('local-cc-opus-5-5'), 'Opus remains a fallback rung');
+    // one shadow account rate-limited: still capacity → still Neon
+    const pool = (r.d as any).agyPool();
+    const soon = new Date(Date.now() + 3_600_000).toISOString();
+    pool.noteRateLimited('acct2', 'gemini', soon);
+    assert.equal(r.d.quotaUsedPct(r.NEON), undefined);
+    assert.equal(r.route()[0], r.NEON);
+    // only the metered default left → the meter applies again (95% → demoted)
+    pool.noteRateLimited('acct3', 'gemini', soon);
+    assert.equal(r.d.quotaUsedPct(r.NEON), 95);
+    assert.equal(r.route()[0], 'local-cc-opus-5-5');
+    // every account out → the agent cools (store override) and Claude leads
+    pool.noteRateLimited('default', 'gemini', soon);
+    assert.ok(r.store.agentCooldownUntil(r.NEON));
+    assert.equal(r.route()[0], 'local-cc-opus-5-5');
+  } finally { r.cleanup(); }
+});

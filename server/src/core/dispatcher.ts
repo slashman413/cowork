@@ -43,7 +43,7 @@ import { isAgyModelRejection, diagnoseAgyModelFailure, listAgyModels } from './a
 import { dshFailureReason } from './dsh-failure.js';
 import { createReconnectStallWatchdog, DEFAULT_RECONNECT_STALL_MS } from './reconnect-stall.js';
 import { liveConventions } from './conventions.js';
-import { AgyAccountPool, agyLeaseOutcome, resolveAgyPoolConfig, type AgyLease, type LeaseOutcome } from './agy-pool.js';
+import { AgyAccountPool, agyLeaseOutcome, resolveAgyPoolConfig, DEFAULT_ACCOUNT_ID as DEFAULT_AGY_ACCOUNT_ID, type AgyLease, type LeaseOutcome } from './agy-pool.js';
 export { renderConventions } from './conventions.js';
 
 /** Remove ANSI CSI/OSC escape sequences and lone carriage returns. */
@@ -975,7 +975,24 @@ export class Dispatcher {
     return {
       runnable: (id: string) => agentRunnableHere(this.config, id),
       cooling: (id: string) => !!this.store.agentCooldownUntil(id),
+      quotaUsedPct: (id: string) => this.quotaUsedPct(id),
     };
+  }
+
+  /**
+   * Quota pressure input for the planner (0..100 used, undefined = no signal).
+   * The usage meter of an agy agent reads ONE Google account (the default login). With the agy
+   * account pool on, a run leases any non-cooling account, so that meter says nothing about the
+   * capacity actually available: while another pool account (not the metered default) can take
+   * the run, report no pressure. Pool off, or only the metered default left → the meter, as before.
+   */
+  public quotaUsedPct(agentId: string): number | undefined {
+    const a = this.config.orchestration?.agents?.[agentId];
+    if (a?.exec === 'agy') {
+      const pool = this.agyPool();
+      if (pool && pool.usableAccounts(a.model || agentId).some(acc => acc.id !== DEFAULT_AGY_ACCOUNT_ID)) return undefined;
+    }
+    return typeof (this.store as any)?.agentQuotaUsedPct === 'function' ? this.store.agentQuotaUsedPct(agentId) : undefined;
   }
 
   private agentPlan(

@@ -250,3 +250,74 @@ test('planTask excludes agents that already failed this task', () => {
   const { decision } = planTask(reg, cfg({ mode: 'on' }), t, { runnable: () => true });
   assert.ok(!decision.chain.includes('local-agy-gemini-4-hydrogen'));
 });
+
+// ── Operator preference: Auto picks Gemini Neon ahead of Opus (task 6aa657c3) ──────────────────
+// The CEO's Auto tasks went to Opus because the registry priors rank it ~0.05 above Neon on every
+// coding role and nothing else in the score could close that gap. preferAgents is the soft knob.
+
+const NEON = 'local-agy-gemini-4-neon';
+const ORCH_NEON = 'local-agy-gemini-pro-orchestrator-neon';
+const OPUS = 'local-cc-opus-5-5';
+const PREFER = { [NEON]: 0.08, [ORCH_NEON]: 0.08 };
+const planHead = (ctx: Record<string, any>, ar: Record<string, any> = {}, h: Record<string, any> = {}) =>
+  planTask(reg, cfg({ explorePct: 0, ...ar }), { id: 'fixed-task', context: ctx }, { runnable: () => true, ...h }).decision;
+
+test('auto preference: without preferAgents Opus still heads coding (default unchanged)', () => {
+  for (const workRole of ['bug-fix', 'feature']) assert.equal(planHead({ workRole }).chain[0], OPUS, workRole);
+});
+
+test('auto preference: preferAgents puts Gemini Neon ahead of Opus for eligible Auto roles; Opus stays as fallback', () => {
+  for (const workRole of ['bug-fix', 'feature', 'perf-issue', 'research', 'prose']) {
+    const d = planHead({ workRole }, { preferAgents: PREFER });
+    assert.equal(d.chain[0], NEON, `${workRole}: ${d.chain.join(' > ')}`);
+    assert.ok(d.chain.some(id => !id.startsWith('local-agy-gemini')), `${workRole}: a non-gemini fallback stays in the chain`);
+  }
+  // generalist (no work role) as well
+  assert.equal(planHead({ tier: 'standard' }, { preferAgents: PREFER }).chain[0], NEON);
+  // orchestration → the orchestrator-tuned Neon
+  assert.equal(planHead({ workRole: 'orchestrator' }, { preferAgents: PREFER }).chain[0], ORCH_NEON);
+  // the bonus never lowers the minScore bar: it is not part of breakdown.blended
+  const c = planHead({ workRole: 'bug-fix' }, { preferAgents: PREFER }).candidates.find(x => x.agentId === NEON)!;
+  assert.ok(Math.abs(c.breakdown.total - (c.breakdown.blended + c.breakdown.cost + c.breakdown.affinity + c.breakdown.cooling)) < 1e-9);
+});
+
+test('auto preference: hardest is exempt by default; preferExemptRoles: [] opts it in', () => {
+  assert.equal(planHead({ workRole: 'hardest' }, { preferAgents: PREFER }).chain[0], OPUS);
+  assert.equal(planHead({ workRole: 'hardest' }, { preferAgents: PREFER, preferExemptRoles: [] }).chain[0], NEON);
+});
+
+test('auto preference honours hard constraints (location / exclude / notFamily)', () => {
+  const ar = { preferAgents: PREFER };
+  const excl = planHead({ workRole: 'bug-fix', prefer: { avoid: [NEON] } }, ar);
+  assert.ok(!excl.chain.includes(NEON));
+  assert.equal(excl.rejected.find(r => r.agentId === NEON)?.reason, 'excluded');
+  const remote = planHead({ workRole: 'bug-fix', requirements: { ...requirementsFor(reg, 'bug-fix', { source: 'template' }), constraints: [{ kind: 'location', value: 'remote' }] } }, ar);
+  assert.ok(!remote.chain.includes(NEON) && remote.chain.length > 0);
+  // a review of a gemini executor must not be judged by gemini
+  const rev = planHead({ role: 'spec-judge', reviewOf: NEON }, ar);
+  assert.ok(rev.chain.length > 0 && rev.chain.every(id => !id.includes('gemini')), rev.chain.join(' > '));
+  // failed rungs are excluded even when preferred
+  const failed = planTask(reg, cfg({ explorePct: 0, preferAgents: PREFER }),
+    { id: 'fixed-task', context: { workRole: 'bug-fix', failedAgents: [NEON] } }, { runnable: () => true }).decision;
+  assert.ok(!failed.chain.includes(NEON));
+});
+
+test('auto preference: a cooling (all pool accounts exhausted) Neon loses the bonus and Opus leads; bonus clamped', () => {
+  // every pool account out of gemini quota → every agy gemini agent cools together (one quota group)
+  const geminiCooling = (id: string) => id.startsWith('local-agy-gemini');
+  const d = planHead({ workRole: 'bug-fix' }, { preferAgents: PREFER }, { cooling: geminiCooling });
+  assert.equal(d.chain[0], OPUS);
+  assert.equal(d.candidates.find(c => c.agentId === NEON)!.breakdown.affinity, 0);
+  // an absurd value is clamped to PREFER_MAX (0.15): still cannot beat a cooldown
+  const huge = planHead({ workRole: 'bug-fix' }, { preferAgents: { [NEON]: 9 } }, { cooling: geminiCooling });
+  assert.notEqual(huge.chain[0], NEON);
+  assert.equal(planHead({ workRole: 'bug-fix' }, { preferAgents: { [NEON]: 9 } }).candidates.find(c => c.agentId === NEON)!.breakdown.affinity, 0.15);
+});
+
+test('auto quota pressure: Claude meter at 65% (live 2026-12-14) demotes Opus below an unmetered Neon', () => {
+  // live meters: claude 5h 65%, codex 30d 100%, agy gemini 32%
+  const quotaUsedPct = (id: string) => (id.startsWith('local-cc-') ? 65 : id.startsWith('local-codex-') ? 100 : id.includes('gemini') ? 32 : undefined);
+  assert.equal(planHead({ workRole: 'bug-fix' }, {}, { quotaUsedPct }).chain[0], NEON);
+  // the gemini meter at its cap demotes Neon (and its quota-group siblings) again (pool off: the meter is the truth)
+  assert.equal(planHead({ workRole: 'bug-fix' }, { preferAgents: PREFER }, { quotaUsedPct: (id: string) => (id.includes('gemini') ? 100 : 0) }).chain[0], OPUS);
+});

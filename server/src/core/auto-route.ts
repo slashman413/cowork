@@ -51,11 +51,27 @@ export interface AutoRouteConfig {
   /** QWEN-PERSONA-OPTIMIZATION O3: a roster-persona model that the router could not give a
    *  persona gets a work-role card instead of a keyword guess / the generalist one-liner. Default on in v2. */
   roleCards?: boolean;
+  /** Operator preference: agent id → soft score bonus (clamped ±PREFER_MAX = 0.15). Use it to favour
+   *  agents with spare capacity (e.g. agy Gemini Neon behind a multi-account pool) over equally capable
+   *  but scarcer ones. Never a pin: hard constraints (location / exclude / notFamily …) still filter
+   *  first, and a cooling agent loses the bonus. */
+  preferAgents?: Record<string, number>;
+  /** Roles that ignore preferAgents and route on capability alone. Default: ['hardest']. */
+  preferExemptRoles?: string[];
   /** O2: retry an empty router reply once on this exec/model before falling back. */
   routerRetry?: { exec: string; model: string; timeoutMs?: number };
 }
 
 export const DEFAULT_AUTO_ROUTE: AutoRouteConfig = { mode: 'off', legacyPins: 'honor', deprecationDays: 7 };
+export const DEFAULT_PREFER_EXEMPT_ROLES = ['hardest'];
+
+/** The operator preference that applies to a task of `role` (undefined = none). */
+export function preferAgentsFor(ar: AutoRouteConfig, role: string): Record<string, number> | undefined {
+  const p = ar.preferAgents;
+  if (!p || typeof p !== 'object' || Array.isArray(p) || !Object.keys(p).length) return undefined;
+  const exempt = Array.isArray(ar.preferExemptRoles) ? ar.preferExemptRoles : DEFAULT_PREFER_EXEMPT_ROLES;
+  return exempt.includes(role) ? undefined : p;
+}
 
 export function autoRouteConfig(config: Pick<Config, 'orchestration'>): AutoRouteConfig {
   const raw = (config.orchestration as any)?.autoRoute || {};
@@ -324,6 +340,7 @@ export function planTask(
     agents: config.orchestration?.agents || {}, observed: host.observed,
     host: { runnable: host.runnable, cooling: host.cooling, quotaUsedPct: host.quotaUsedPct },
     maxChain: ar.maxChain, explorePct: ar.explorePct,
+    preferAgents: preferAgentsFor(ar, requirements.role),
   });
   return { requirements, decision };
 }

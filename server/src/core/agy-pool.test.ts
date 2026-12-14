@@ -224,3 +224,18 @@ test('agy >=1.5 unified token: an account holding only `-unified` is signed in; 
     }
   } finally { cleanup(); }
 });
+
+test('pool: usableAccounts lists non-disabled accounts not cooling for the model group', () => {
+  const t = 1_000_000;
+  const { dir, pool, cleanup } = setup(() => t);
+  enrol(dir, 'pool2', 'pool2@example.com');
+  enrol(dir, 'pool3', 'pool3@example.com');
+  assert.deepEqual(pool.usableAccounts('gemini-4-neon').map(a => a.id), ['default', 'pool2', 'pool3']);
+  pool.noteRateLimited('pool2', 'gemini', new Date(t + 60_000).toISOString());
+  pool.noteRateLimited('default', 'claude-gpt', new Date(t + 60_000).toISOString());
+  assert.deepEqual(pool.usableAccounts('gemini-4-neon').map(a => a.id), ['default', 'pool3']);
+  assert.deepEqual(pool.usableAccounts('claude-opus-5-5').map(a => a.id), ['pool2', 'pool3']);
+  writeFileSync(join(dir, 'pool3', 'DISABLED'), 'x');
+  assert.deepEqual(pool.usableAccounts('gemini-4-neon').map(a => a.id), ['default']);
+  cleanup();
+});
