@@ -19,6 +19,8 @@
 
 [![slashman413/cowork MCP server](https://glama.ai/mcp/servers/slashman413/cowork/badges/score.svg)](https://glama.ai/mcp/servers/slashman413/cowork)
 
+> **Cowork Pro (US$19/month)** — the playbook layer: 10 workflow templates (EN + 繁體中文), 10 portal plugins, LLM Cost Tools, priority support, 2 new templates every month. The core above is free and open source; Pro is optional. → https://slashmaster6.gumroad.com/l/cqruyc
+
 <br/>
 
 <a href="#-run--connect-in-30-seconds">
