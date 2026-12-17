@@ -52,7 +52,7 @@ export interface AutoRouteConfig {
    *  persona gets a work-role card instead of a keyword guess / the generalist one-liner. Default on in v2. */
   roleCards?: boolean;
   /** Operator preference: agent id → soft score bonus (clamped ±PREFER_MAX = 0.15). Use it to favour
-   *  agents with spare capacity (e.g. agy Gemini Neon behind a multi-account pool) over equally capable
+   *  agents with spare capacity (e.g. agy Gemini Neon) over equally capable
    *  but scarcer ones. Never a pin: hard constraints (location / exclude / notFamily …) still filter
    *  first, and a cooling agent loses the bonus. */
   preferAgents?: Record<string, number>;
