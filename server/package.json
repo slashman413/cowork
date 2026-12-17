@@ -11,8 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "audit-skills": "tsx src/cli/audit-skills.ts",
-    "integrate": "tsx src/cli/integrate.ts",
-    "agy-pool": "tsx src/cli/agy-pool.ts"
+    "integrate": "tsx src/cli/integrate.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

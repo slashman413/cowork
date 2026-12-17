@@ -43,7 +43,6 @@ import { isAgyModelRejection, diagnoseAgyModelFailure, listAgyModels } from './a
 import { dshFailureReason } from './dsh-failure.js';
 import { createReconnectStallWatchdog, DEFAULT_RECONNECT_STALL_MS } from './reconnect-stall.js';
 import { liveConventions } from './conventions.js';
-import { AgyAccountPool, agyLeaseOutcome, resolveAgyPoolConfig, DEFAULT_ACCOUNT_ID as DEFAULT_AGY_ACCOUNT_ID, type AgyLease, type LeaseOutcome } from './agy-pool.js';
 export { renderConventions } from './conventions.js';
 
 /** Remove ANSI CSI/OSC escape sequences and lone carriage returns. */
@@ -153,16 +152,6 @@ export class Dispatcher {
     this.store = store;
     this.eventBus = eventBus;
     this.goals = goals;
-    // agy account pool (off by default): an agy agent cools only when every pool
-    // account is out of quota for its model group, not when one account 429s.
-    if (typeof (store as any)?.setCooldownOverride === 'function') {
-      store.setCooldownOverride((agentId) => {
-        const pool = this.agyPool();
-        const a = pool ? this.config.orchestration.agents?.[agentId] : undefined;
-        if (!pool || !a || a.exec !== 'agy') return undefined;
-        return { until: pool.coolingUntil(a.model || agentId) };
-      });
-    }
     // Deleting a task must stop its agent. Store.deleteTask only removes files;
     // without this the agent (e.g. a dsh run on the local SGLang engine) kept
     // running — and burning GPU — with nobody left to collect its result.
@@ -979,19 +968,8 @@ export class Dispatcher {
     };
   }
 
-  /**
-   * Quota pressure input for the planner (0..100 used, undefined = no signal).
-   * The usage meter of an agy agent reads ONE Google account (the default login). With the agy
-   * account pool on, a run leases any non-cooling account, so that meter says nothing about the
-   * capacity actually available: while another pool account (not the metered default) can take
-   * the run, report no pressure. Pool off, or only the metered default left → the meter, as before.
-   */
+  /** Quota pressure input for the planner (0..100 used, undefined = no signal): the store's usage meter. */
   public quotaUsedPct(agentId: string): number | undefined {
-    const a = this.config.orchestration?.agents?.[agentId];
-    if (a?.exec === 'agy') {
-      const pool = this.agyPool();
-      if (pool && pool.usableAccounts(a.model || agentId).some(acc => acc.id !== DEFAULT_AGY_ACCOUNT_ID)) return undefined;
-    }
     return typeof (this.store as any)?.agentQuotaUsedPct === 'function' ? this.store.agentQuotaUsedPct(agentId) : undefined;
   }
 
@@ -3173,17 +3151,6 @@ export class Dispatcher {
 
   /** Append a failed-agent record to the task's inbox entry so the fallback trail
    *  is visible on the dashboard: which agents failed, in order, and why. */
-  private agyPoolInst: AgyAccountPool | null = null;
-  private agyPoolKey = '';
-  /** The agy account pool, or null when `orchestration.agyPool.enabled` is not true. */
-  private agyPool(): AgyAccountPool | null {
-    const cfg = resolveAgyPoolConfig(this.config.orchestration.agyPool);
-    if (!cfg.enabled) return null;
-    const key = JSON.stringify(cfg);
-    if (!this.agyPoolInst || this.agyPoolKey !== key) { this.agyPoolInst = new AgyAccountPool(cfg); this.agyPoolKey = key; }
-    return this.agyPoolInst;
-  }
-
   private recordFailedAgent(taskId: string, entry: { agent: string; persona: string; attempt: number; reason: string }, rateLimited = false): void {
     const t = this.store.getTask(taskId);
     if (!t) return;
@@ -3512,14 +3479,6 @@ export class Dispatcher {
     if (wtNote) logProgress(wtNote);
     else if (task.worktree) logProgress(`worktree: ${task.worktree.path} (branch ${task.worktree.branch})\n\n`);
 
-    // agy account pool: lease one Google account for this run (shadow HOME). No pool → no lease → today's spawn.
-    let agyLease: AgyLease | null = null;
-    if (plan.exec === 'agy' && !plan.command) {
-      const acq = this.agyPool()?.acquire(plan.model || plan.agentId || '');
-      if (acq?.ok) { agyLease = acq.lease; logProgress(`agy account: ${acq.lease.account.label} (${acq.lease.account.id})\n\n`); }
-      else if (acq) logProgress(`agy account pool: every account is cooling until ${acq.coolingUntil}; running on the default login\n\n`);
-    }
-
     const output = await new Promise<{ ok: boolean; text: string; stderr?: string }>((resolve) => {
       try {
         const child = spawn(argv[0], argv.slice(1), {
@@ -3556,9 +3515,7 @@ export class Dispatcher {
             ...(this.config.server.tls ? { NODE_EXTRA_CA_CERTS: this.config.server.tls.certFile } : {}),
             // Children that call COWORK_API (orchestrator curls, scripts) send this
             // as "Authorization: Bearer $COWORK_API_KEY".
-            ...(this.config.server.apiKey ? { COWORK_API_KEY: this.config.server.apiKey } : {}),
-            // Last, so the leased account's HOME wins. {COWORK_AGY_ACCOUNT} only for `default`.
-            ...(agyLease ? agyLease.env : {})
+            ...(this.config.server.apiKey ? { COWORK_API_KEY: this.config.server.apiKey } : {})
           },
           stdio: ['ignore', 'pipe', 'pipe']
         });
@@ -3615,15 +3572,6 @@ export class Dispatcher {
       }
     });
 
-    // Release the agy lease first (before any early return) so per-account cooldowns are recorded.
-    let agyOutcome: LeaseOutcome | null = null;
-    if (agyLease) {
-      agyOutcome = agyLeaseOutcome(output);
-      agyLease.release(agyOutcome);
-      if (agyOutcome.kind === 'rate-limited') logProgress(`\nagy account ${agyLease.account.label} is out of quota${agyOutcome.resetsAt ? ` until ${agyOutcome.resetsAt}` : ''}\n`);
-      const t = this.store.getTask(task.id);
-      if (t) { t.context = { ...(t.context || {}), agyAccount: agyLease.account.id }; this.store.saveTask(t); }
-    }
     logProgress(`\n[${new Date().toISOString()}] ■ finished — ${output.ok ? 'ok' : 'failed/empty'} (verifying result…)\n`);
     try { plog?.end(); } catch { /* best-effort */ }
     if (task.worktree) {
@@ -3715,24 +3663,6 @@ export class Dispatcher {
     // (or, for a pinned agent, retry it up to inbox.maxRetries).
     const bound = plan.pinned ? this.config.inbox.maxRetries : plan.chainLen;
     if (!verdict.ok) {
-      // agy account rotation: this account hit its quota but another pool account still
-      // has room for the model's group → run the SAME agent again (attempts unchanged)
-      // instead of handing over down the chain. Bounded by the pool size per task.
-      if (agyLease && agyOutcome?.kind === 'rate-limited') {
-        const pool = this.agyPool();
-        const fresh = this.store.getTask(task.id);
-        const rotations = Number(fresh?.context?.agyRotations || 0);
-        if (pool && fresh && !pool.coolingUntil(plan.model || plan.agentId) && rotations < pool.accounts().length) {
-          fresh.status = 'pending';
-          delete fresh.claimedAt;
-          delete fresh.claimedBy;
-          fresh.context = { ...(fresh.context || {}), agyRotations: rotations + 1, dispatched: false };
-          fresh.result = `agy account ${agyLease.account.label} is out of quota — retrying ${plan.agentId} on another account (rotation ${rotations + 1})`;
-          this.store.saveTask(fresh);
-          console.log(`Dispatcher: agy rotation — task ${task.id} on ${plan.agentId}: account ${agyLease.account.id} rate-limited, retrying on another account`);
-          return;
-        }
-      }
       // The `agy models` probe inside (≤60 s) runs after this task's slot was released
       // (running.delete above) and execute() is fire-and-forget, so it only delays
       // this task's own completion — never other tasks' dispatch or completion.
