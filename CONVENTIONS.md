@@ -138,24 +138,25 @@ agent is required.
   a persona with `context.persona`. Never pin an agent id that is not in the
   list above.
 
-## 7. Create tasks ONLY on the local server (strict)
+## 7. Create tasks ONLY on your own cowork server (strict)
 
-Every task, subtask, or goal you create goes to the **local cowork server on
-`ai-code-gen`** — nowhere else. No exceptions, no fallbacks.
+Every task, subtask, or goal you create goes to the **cowork server that
+dispatched you**, nowhere else. No exceptions, no fallbacks.
 
-- **Use:** `http://localhost:6868` (`POST /api/inbox`, `POST /api/goals`) or the
-  `cowork-local` MCP server (`mcp__cowork-local__create_task` / `create_goal`).
-- **Never use** the remotely-registered server — the `cowork` MCP server
-  (`https://<remote-cowork-host>.tailXXXX.ts.net:6868`, tools `mcp__cowork__*`) or any
-  other non-local cowork URL — to create, dispatch, or decompose tasks. That server
-  is where this host is a *client*; tasks filed there are invisible to the local
-  dashboard and run on the wrong fleet.
-- If the local server is unreachable, do **not** fall back to the remote one: stop
+- **Use:** the server in `$COWORK_API` (`POST $COWORK_API/inbox`,
+  `POST $COWORK_API/goals`), or the MCP server for it. On hosts that are also a
+  client of another hub, that MCP server is `cowork-local`
+  (`mcp__cowork-local__create_task` / `create_goal`).
+- **Never use** a cowork server where this host is only a *client* (another hub,
+  usually the `cowork` MCP server, tools `mcp__cowork__*`, on such hosts) or any
+  other non-local cowork URL to create, dispatch, or decompose tasks. Tasks filed
+  there are invisible to the local dashboard and run on the wrong fleet.
+- If your own server is unreachable, do **not** fall back to another one: stop
   and report it (`STATUS: BLOCKED`).
-- On `ai-code-gen` this is enforced: claude runs get `cowork-local` instead of
-  `cowork`, and `mcp__cowork__create_task` / `create_goal` are denied in
-  `~/.claude/settings.json`. Other agents (hermes, codex, agy, dsh) must follow it
-  by this rule alone. (Added 2026-11-03 at the CEO's request.)
+- Hosts may enforce this: claude runs get `cowork-local` instead of `cowork`, and
+  the other hub's `create_task` / `create_goal` are denied in
+  `~/.claude/settings.json`. Agents without that guard (hermes, codex, agy, dsh)
+  must follow this rule on their own. (Added 2026-11-03 at the CEO's request.)
 
 ---
 
