@@ -273,7 +273,7 @@ export function agentArgv(b: Pick<AgentConfig, 'exec' | 'model'>, prompt: string
     case 'agy': return ['agy', '-p', prompt, '--print-timeout', `${timeoutMs}ms`, ...(b.model ? ['--model', b.model] : []), '--dangerously-skip-permissions'];
     case 'codex': return ['codex', 'exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...(b.model ? ['-m', b.model] : []), prompt];
     case 'hermes': return b.model ? ['hermes', '-m', b.model, '-z', prompt] : ['hermes', '-z', prompt];
-    case 'dsh': return ['env', `DSH_HOME=${process.env.HOME}/.dsh`, 'SGLANG_API_KEY=dummy', 'dsh', '--profile', 'headless', prompt];
+    case 'dsh': return ['env', `DSH_HOME=${process.env.HOME}/.dsh`, ...(process.env.SGLANG_API_KEY ? [] : ['SGLANG_API_KEY=dummy']), 'dsh', '--profile', 'headless', prompt];
     default: throw new Error(`eval harness cannot run exec:${b.exec} agents`);
   }
 }

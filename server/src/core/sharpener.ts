@@ -211,7 +211,7 @@ export function buildSharpenerArgv(agent: AgentConfig, prompt: string, timeoutMs
     case 'ollama':
       return ['ollama', 'run', agent.model || 'qwen2.5:latest', prompt];
     case 'dsh':
-      return ['env', `DSH_HOME=${process.env.HOME}/.dsh`, 'SGLANG_API_KEY=dummy', 'dsh', '--profile', 'headless', prompt];
+      return ['env', `DSH_HOME=${process.env.HOME}/.dsh`, ...(process.env.SGLANG_API_KEY ? [] : ['SGLANG_API_KEY=dummy']), 'dsh', '--profile', 'headless', prompt];
     default:
       return ['hermes', '-z', prompt];
   }

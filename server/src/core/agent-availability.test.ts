@@ -157,3 +157,21 @@ test('planFor: a pin to a local agent whose CLI is missing runs on the chain ins
   assert.equal(plan.exec.agentId, 'local-cc-opus-5-5');
   assert.equal(plan.exec.pinned, false);
 });
+
+test('buildArgv: dsh inherits the real SGLANG_API_KEY instead of overriding it with a dummy', () => {
+  // SGLang :8001 enforces --api-key (2026-12-14); a hardcoded env(1) override made
+  // every local-dsh run fail with `AUTH: 401 "Unauthorized"`.
+  const prev = process.env.SGLANG_API_KEY;
+  try {
+    const d = dispatcherFor(cfg({}, {})) as any;
+    d.ensureDshPatch = () => null; // patch overlay needs config.paths; not under test
+    process.env.SGLANG_API_KEY = 'sk-real';
+    const withKey: string[] = d.buildArgv({ exec: 'dsh', model: '' }, 'hi');
+    assert.ok(!withKey.some((a) => a.startsWith('SGLANG_API_KEY=')), withKey.join(' '));
+    delete process.env.SGLANG_API_KEY;
+    const noKey: string[] = d.buildArgv({ exec: 'dsh', model: '' }, 'hi');
+    assert.ok(noKey.includes('SGLANG_API_KEY=dummy'), noKey.join(' '));
+  } finally {
+    if (prev === undefined) delete process.env.SGLANG_API_KEY; else process.env.SGLANG_API_KEY = prev;
+  }
+});

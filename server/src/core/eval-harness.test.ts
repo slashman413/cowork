@@ -212,3 +212,15 @@ test('eval judge prompt + rubric v2 carry the three judging rules', async () => 
   assert.match(completion, /never deduct for missing non-public data/);
   assert.match(completion, /documented operational constraint/);
 });
+
+test('agentArgv: dsh does not override an inherited SGLANG_API_KEY', () => {
+  const prev = process.env.SGLANG_API_KEY;
+  try {
+    process.env.SGLANG_API_KEY = 'sk-real';
+    assert.ok(!agentArgv({ exec: 'dsh', model: '' }, 'hi', 1000).some((a) => a.startsWith('SGLANG_API_KEY=')));
+    delete process.env.SGLANG_API_KEY;
+    assert.ok(agentArgv({ exec: 'dsh', model: '' }, 'hi', 1000).includes('SGLANG_API_KEY=dummy'));
+  } finally {
+    if (prev === undefined) delete process.env.SGLANG_API_KEY; else process.env.SGLANG_API_KEY = prev;
+  }
+});

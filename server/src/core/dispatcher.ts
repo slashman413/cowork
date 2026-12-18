@@ -2533,12 +2533,16 @@ export class Dispatcher {
         // Hermetic env is essential: execute() spawns agents with cwd = the task's
         // artifacts dir and a bare env, but dsh resolves its settings.yaml + the
         // `headless` profile from $DSH_HOME (default is the launch cwd — wrong here),
-        // and the provider needs its apiKeyEnv present (SGLang ignores the value).
-        // env(1) sets both regardless of spawn cwd so the agent is self-contained.
+        // and the provider needs its apiKeyEnv present. SGLang :8001 enforces
+        // --api-key since 2026-12-14 (~/.priv/sglang-api-key.env, loaded into
+        // cowork-mcp by the sglang-key.conf drop-in), so the child must inherit the
+        // REAL SGLANG_API_KEY from process.env — a hardcoded value here overrides it
+        // and every run dies with `AUTH: 401 "Unauthorized"`. `dummy` is only a
+        // fallback for a keyless engine; it also keeps the key out of argv/ps.
         // The dsh-cowork-progress patch overlay streams turn-by-turn tool executions
         // and live compaction status/progress to stderr -> progress.log.
         const patch = this.ensureDshPatch();
-        return ['env', `DSH_HOME=${process.env.HOME}/.dsh`, 'SGLANG_API_KEY=dummy',
+        return ['env', `DSH_HOME=${process.env.HOME}/.dsh`, ...(process.env.SGLANG_API_KEY ? [] : ['SGLANG_API_KEY=dummy']),
           'DSH_PERMISSION_MODE=danger-full-access',
           'dsh', '--profile', 'headless', ...(patch ? ['--patch', patch] : []), prompt];
       }

@@ -668,15 +668,16 @@ function runModel(agent, prompt, artDir, ctx, onOutput = () => {}) {
   const thinking = asked || 'medium';
   const dshPatch = agent.exec === 'dsh' ? ensureDshPatch() : null;
   const argv = agent.exec === 'claude' ? ['claude', '-p', prompt, ...(agent.model ? ['--model', agent.model] : []), '--effort', thinking, '--dangerously-skip-permissions']
-    : agent.exec === 'hermes' ? ['hermes', ...(agent.model ? ['-m', agent.model] : []), ...(asked ? ['--reasoning', thinking === 'xhigh' || thinking === 'max' ? 'high' : thinking] : []), '-z', prompt]
+    : agent.exec === 'hermes' ? ['hermes', 'chat', ...(agent.model ? ['-m', agent.model] : []), ...(asked ? ['--reasoning', thinking === 'xhigh' || thinking === 'max' ? 'high' : thinking] : []), '-Q', '--yolo', '--accept-hooks', '-q', prompt]
     : agent.exec === 'agy' ? ['agy', '-p', prompt, ...(agent.model ? ['--model', agySlug(agent.model, thinking)] : []), '--dangerously-skip-permissions']
     : agent.exec === 'codex' ? ['codex', 'exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...(agent.profile ? ['--profile', agent.profile] : []), ...(agent.model ? ['-m', agent.model] : []), '-c', `model_reasoning_effort="${thinking === 'max' ? 'xhigh' : thinking}"`, prompt]
     : agent.exec === 'ollama' ? (agent.model ? ['ollama', 'run', agent.model, prompt] : null)
     // dsh (DeepSeek Harness) headless profile: answer one task, print it, exit.
     // Talks to a local OpenAI-compatible endpoint via the provider in
     // $DSH_HOME/settings.yaml; DSH_HOME + the provider apiKeyEnv are pinned so the
-    // agent is self-contained regardless of spawn cwd (SGLang ignores the value).
-    : agent.exec === 'dsh' ? ['env', `DSH_HOME=${process.env.HOME}/.dsh`, 'SGLANG_API_KEY=dummy', 'DSH_PERMISSION_MODE=danger-full-access', 'dsh', '--profile', 'headless', ...(dshPatch ? ['--patch', dshPatch] : []), prompt]
+    // agent is self-contained regardless of spawn cwd. The real SGLANG_API_KEY is
+    // inherited from the env when the engine enforces --api-key; 'dummy' is only a fallback.
+    : agent.exec === 'dsh' ? ['env', `DSH_HOME=${process.env.HOME}/.dsh`, ...(process.env.SGLANG_API_KEY ? [] : ['SGLANG_API_KEY=dummy']), 'DSH_PERMISSION_MODE=danger-full-access', 'dsh', '--profile', 'headless', ...(dshPatch ? ['--patch', dshPatch] : []), prompt]
     : null;
   if (!argv) return Promise.resolve({ ok: false, text: `unknown/misconfigured exec ${agent.exec}` });
   return new Promise((resolve) => {
