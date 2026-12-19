@@ -715,9 +715,8 @@ agent resolves it against what THIS host can run (`server/src/core/agent-availab
   run, the dispatcher uses every runnable local agent. A task pinned to an
   uninstalled local agent runs on its chain instead.
 - **Defaults pick from what is installed.** Router/classifier, LLM verifier, brief
-  sharpener, spec judges, install advisor and the Video Studio / Shotcraft / Audio
-  Overview agent pickers use their configured agents when they can run here, else
-  the runnable local agents (claude, codex, agy, hermes, dsh, ollama order).
+  sharpener, spec judges and install advisor use their configured agents when they
+  can run here, else the runnable local agents (claude, codex, agy, hermes, dsh, ollama order).
 - **Per-host tuning stays in `~/.cowork/config.json`**: `tiers`, `verifier.spec.judges`,
   `sharpener.agent`, `integrations.adviseChain`, `classifier.exec/model`. The boot log
   warns about any configured local agent whose CLI is missing.

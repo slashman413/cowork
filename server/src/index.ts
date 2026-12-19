@@ -41,7 +41,7 @@ import { OUTPUTS_SUBDIR } from './core/artifact-lint.js';
 import { registerInboxArtifactRoutes } from './core/inbox-artifact-route.js';
 import { sharedIntegrations, defaultAuditTargets, defaultWrapAgent } from './core/integrations.js';
 import { IntegrationJobs, DEFAULT_ADVISE_CHAIN } from './core/integration-jobs.js';
-import { offeredAgents, preferAvailable, runnableLocalAgents } from './core/agent-availability.js';
+import { preferAvailable, runnableLocalAgents } from './core/agent-availability.js';
 import { auditPath, mergeReports } from './core/skill-auditor.js';
 import { AUTH_COOKIE, KeylessLog, keyMatches, readCookie, resolveApiKey } from './core/auth.js';
 import { ClientGuard } from './core/client-guard.js';
@@ -782,7 +782,7 @@ async function main() {
     if (!st.isFile()) return res.status(400).json({ error: 'not a file' });
 
     // ?inline=1 serves without Content-Disposition: attachment, so <video>/<img>
-    // on the Video Studio page play in place (send() handles Range for seeking).
+    // on a page play in place (send() handles Range for seeking).
     if (req.query.inline === '1') return res.sendFile(file);
     res.download(file, path.basename(file), (err) => {
       if (err && !res.headersSent) {
