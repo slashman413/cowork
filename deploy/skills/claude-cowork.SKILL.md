@@ -46,17 +46,18 @@ Resources: `cowork://status`, `cowork://roster`.
 
 1. **Register once** before other calls. Declare your local Claude agents only if this
    box's agent client isn't already doing it (check `GET /api/agents` first —
-   `local-cc-opus-5-5/-sonnet-5-5/-fable-5-1/-default` are usually already registered by the local
+   `local-cc-opus-5-5/-sonnet-5-5/-fable-5-2/-haiku-5-5/-default` are usually already registered by the local
    agent service, and re-declaring the **same ids** is a harmless idempotent refresh):
    ```
    register_agent(
      platform: "claude",
      agent_name: "<short name for this session/box>",
-     capabilities: ["local-cc-opus-5-5", "local-cc-sonnet-5-5", "local-cc-fable-5-1"],
+     capabilities: ["local-cc-opus-5-5", "local-cc-sonnet-5-5", "local-cc-fable-5-2", "local-cc-haiku-5-5"],
      agents: [
        { id: "local-cc-opus-5-5",   location: "local", exec: "claude", model: "claude-opus-5-5" },
        { id: "local-cc-sonnet-5-5", location: "local", exec: "claude", model: "claude-sonnet-5-5" },
-       { id: "local-cc-fable-5-1",  location: "local", exec: "claude", model: "claude-fable-5-1" }
+       { id: "local-cc-fable-5-2",  location: "local", exec: "claude", model: "claude-fable-5-2" },
+       { id: "local-cc-haiku-5-5",  location: "local", exec: "claude", model: "claude-haiku-5-5" }
      ]
    )
    ```
@@ -153,7 +154,7 @@ When *you* are the agent running a dispatched task:
 
 **Agent = model × exec × location.** `exec` ∈ `claude | hermes | agy | codex | ollama | script | dsh`.
 On this box today: `local-hermes-qwen3.8-27b` (Hermes), `local-dsh-*` (DeepSeek Harness),
-`local-agy-*` (Antigravity: gemini-4-argon, gemini-3.8-flash, claude-opus-5-5, claude-sonnet-5-5, gpt-oss-120b),
+`local-agy-*` (Antigravity: gemini-4-neon, gemini-4-carbon, gemini-4-hydrogen, gemini-helium, gemini-pro-orchestrator-neon, gemini-pro-orchestrator, claude-opus-5-5, claude-sonnet-5-5; Argon/3.8 Flash/GPT-OSS retired 2026-11-30),
 `local-cc-*` (Claude Code), `local-codex-*` (Codex on this host, claimed by the codex client), `local-comfy-ltx` (LTX video — never
 Wan/Hunyuan), `remote-ai-code-gen-cc-*` (another machine). The `local-`/`remote-` prefix
 names the machine an agent runs on; `location` (local = dispatcher spawns, remote = a client

@@ -687,7 +687,7 @@ can reference. The **Agents** view lists every registered agent — its platform
 | `local-hermes-qwen3.8-27b` | local | Hermes on that model |
 | `local-dsh-qwen3-8-27b` | local | DeepSeek Harness (`dsh`) on that model |
 | `local-cc-opus-5-5` / `-sonnet-5-5` / `-fable-5-2` | local | Claude Code on that model |
-| `local-agy-*` / `local-comfy-ltx` | local | Antigravity/Gemini / ComfyUI-LTX video |
+| `local-agy-*` / `local-comfy-ltx` | local | Antigravity/Gemini (incl. `local-agy-gemini-helium`) / ComfyUI-LTX video |
 | `local-codex-gpt-6-luna` / `-gpt-5-6-terra` / `-gpt-5-6-luna` / `-default` | remote | Codex on this host, claimed by the codex client |
 | `local-script-eval-harness` | local | The `eval-prompt-change` harness (`exec: script`) |
 | `remote-ai-code-gen-cc-*` | remote | Claude Code on the ai-code-gen machine |

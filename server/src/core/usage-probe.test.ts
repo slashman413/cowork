@@ -469,14 +469,14 @@ test('installedAgyUserAgent: a failed version lookup is retried, a successful on
     _resetAgyUserAgent();
     let calls = 0;
     const fail = async () => { calls++; throw new Error('ETIMEDOUT'); };
-    assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.5\.27 /);
+    assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.6\.1 /);
     const ok = async () => { calls++; return { stdout: 'agy 1.9.2\n' }; };
     assert.match(await installedAgyUserAgent(ok), /antigravity\/cli\/1\.9\.2 /, 'fallback must not be pinned');
     assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.9\.2 /, 'success is memoised');
     assert.equal(calls, 2);
     // Unparseable output is a failure too.
     _resetAgyUserAgent();
-    assert.match(await installedAgyUserAgent(async () => ({ stdout: 'garbage' })), /1\.5\.27/);
+    assert.match(await installedAgyUserAgent(async () => ({ stdout: 'garbage' })), /1\.6\.1/);
     assert.match(await installedAgyUserAgent(ok), /1\.9\.2/);
   } finally {
     if (saved === undefined) delete process.env.AGY_USER_AGENT; else process.env.AGY_USER_AGENT = saved;
@@ -545,6 +545,19 @@ test('agyWindowMatchesModel: partitions Antigravity quota groups by model family
   assert.equal(agyWindowMatchesModel('local-agy-gpt-oss-120b', claudeWin), true);
   assert.equal(agyWindowMatchesModel('local-agy-gpt-oss-120b', geminiWin), false);
   assert.equal(agyWindowMatchesModel('local-agy-gpt-oss-120b', argonWin), false);
+});
+
+test('agyWindowMatchesModel: Helium bills the shared Gemini group (agy 1.6.1), or its own window if one appears', () => {
+  const models = ['Gemini Neon', 'Gemini Carbon', 'Gemini Helium', 'Gemini Hydrogen'];
+  const gemini = { label: '7d', usedPct: 100, group: 'Gemini Models', groupModels: models };
+  const claude = { label: '7d', usedPct: 10, group: 'Claude and GPT models', groupModels: ['Claude Opus 5.5', 'Claude Sonnet 5.5'] };
+  const helium = { label: '7d', usedPct: 10, group: 'Gemini Helium' };
+  for (const id of ['agy-helium', 'local-agy-gemini-helium', 'gemini-helium-xhigh']) {
+    assert.equal(agyWindowMatchesModel(id, gemini), true, id);
+    assert.equal(agyWindowMatchesModel(id, claude), false, id);
+    assert.equal(agyWindowMatchesModel(id, helium), true, id);
+  }
+  assert.equal(agyWindowMatchesModel('local-agy-gemini-4-hydrogen', helium), false);
 });
 
 test('agy: live 1.5.25 two-group payload with disabled 5h bucket and Neon/Carbon/Hydrogen models', () => {

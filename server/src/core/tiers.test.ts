@@ -117,4 +117,5 @@ test('helpers: taskTier / assertTier / mergeTierChain / agentFamily', () => {
   assert.equal(agentFamily(AGENTS['local-agy-claude-opus-5-5']), 'claude');
   assert.equal(agentFamily(AGENTS['local-dsh-qwen3-8-27b']), 'qwen');
   assert.equal(agentFamily(AGENTS['local-agy-gemini-4-carbon']), 'gemini');
+  assert.equal(agentFamily({ exec: 'agy', model: '' }, 'agy-helium'), 'gemini');
 });

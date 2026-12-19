@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "2026-12-11.1",
-  "updatedAt": "2026-12-11T00:00:00Z",
+  "version": "2026-12-19.1",
+  "updatedAt": "2026-12-19T00:00:00Z",
   "staleAfterDays": 30,
   "observed": { "priorWeight": 8, "halfLifeDays": 14, "minSamples": 5 },
   "exploration": { "maxPct": 5, "neverFor": ["review-primary roles", "hardest"], "_decided": "CEO 2026-12-11: 5% cap" },
@@ -69,6 +69,14 @@
         { "kind": "observed", "note": "137 ok / 2 handovers (99%); runs the classifier since 2026-11-30; but 25 CHANGES_REQUESTED of 128 judged" }
       ],
       "notes": "Fast executor: mechanical, routing, classification. It almost always finishes, but its output gets more spec-judge pushback than Neon/Opus."
+    },
+    "gemini-helium": {
+      "family": "gemini", "status": "provisional", "costClass": "low", "latencyClass": "fast", "reviewedAt": "2026-12-19",
+      "scores": { "code": 0.74, "plan": 0.65, "orchestrate": 0.60, "review": 0.62, "research": 0.72, "writing": 0.70, "mechanical": 0.90, "route": 0.90, "long-horizon": 0.60, "computer-use": 0.70 },
+      "sources": [
+        { "kind": "vendor-docs", "url": "https://antigravity.google/docs/models", "note": "fast, high-efficiency model for focused execution and parallel subagent tasks; on all plans; shared Gemini quota" }
+      ],
+      "notes": "Provisional: scores and cost class copied from gemini-4-hydrogen until observed data or a benchmark exists."
     },
     "gemini-pro-orchestrator-neon": {
       "family": "gemini", "status": "active", "costClass": "high", "latencyClass": "slow", "reviewedAt": "2026-12-10",
@@ -151,6 +159,7 @@
     { "match": "orchestrator",       "family": "gemini", "seed": "gemini-pro-orchestrator" },
     { "match": "carbon",             "family": "gemini", "seed": "gemini-4-carbon" },
     { "match": "neon|argon",         "family": "gemini", "seed": "gemini-4-neon" },
+    { "match": "helium",             "family": "gemini", "seed": "gemini-helium" },
     { "match": "hydrogen|flash",     "family": "gemini", "seed": "gemini-4-hydrogen" },
     { "match": "terra|sol",          "family": "openai", "seed": "gpt-5.6-terra" },
     { "match": "luna|mini",          "family": "openai", "seed": "gpt-5.6-luna" },

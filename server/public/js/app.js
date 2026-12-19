@@ -602,8 +602,10 @@ function agyWindowMatchesModel(modelOrAgentId, w) {
   if (isCarbonWindow) return target.includes('carbon');
   const isHydrogenWindow = group.includes('hydrogen') || title.includes('hydrogen');
   if (isHydrogenWindow) return target.includes('hydrogen');
+  const isHeliumWindow = group.includes('helium') || title.includes('helium');
+  if (isHeliumWindow) return target.includes('helium');
 
-  if (target.includes('gemini') || target.includes('neon') || target.includes('carbon') || target.includes('hydrogen') || target.includes('flash')) return group.includes('gemini');
+  if (target.includes('gemini') || target.includes('neon') || target.includes('carbon') || target.includes('hydrogen') || target.includes('helium') || target.includes('flash')) return group.includes('gemini');
   if (target.includes('claude') || target.includes('opus') || target.includes('sonnet') || target.includes('haiku')) return group.includes('claude');
   if (target.includes('gpt')) return group.includes('gpt');
 
