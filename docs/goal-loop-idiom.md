@@ -94,7 +94,7 @@ default budget (24) is fine. The loop is event-driven: one phase emitted → aud
   irreversible/credential/product calls and record every other call as a `RULING:`.
 - **Code lands on the local Forgejo, never `gh`.** Code-producing goals carry
   `FORGE_LANDING` (pstack `opening-a-pr` + `shipping`): repo on Forgejo
-  (`wayne/<repo>`), branch, ready PR with a Conventional Commits title, a PASS verdict
+  (`<forgejo-user>/<repo>`), branch, ready PR with a Conventional Commits title, a PASS verdict
   on the current head SHA from an agent that did not write the code, squash merge,
   read-back as merged, then fast-forward main and push to every remote. Upstream stays a
   push mirror because the user declined `gh` for the remote forge (see).
@@ -128,7 +128,7 @@ curl -s $COWORK/api/goals/templates | jq '.[].key'
 
 # 2. Author a goal from a template (edit fields freely; {project} → the real name)
 curl -s -X POST $COWORK/api/goals -H 'content-type: application/json' -d '{
-  "title": "Grow slashmantools to $10,000/month",
+  "title": "Grow my-tools-site to $10,000/month",
   "successCriteria": "Does a dated revenue snapshot in this goal'\''s artifacts show at least $10,000 collected in the trailing 30 days?",
   "phases": [
     {"key":"baseline","title":"Baseline current revenue and inventory earning assets"},

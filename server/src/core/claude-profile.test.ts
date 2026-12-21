@@ -43,7 +43,7 @@ test('a task that asks for skills, subagents, or an installed /skill needs the f
   assert.ok(needsFullProfile('Install these skills', []));
   assert.ok(needsFullProfile('use a subagent to review', []));
   assert.ok(needsFullProfile('run /graphify on the repo', ['graphify']));
-  assert.ok(!needsFullProfile('save it to /home/wayne/graphify/out', ['graphify']));
+  assert.ok(!needsFullProfile('save it to /home/user/graphify/out', ['graphify']));
   assert.ok(!needsFullProfile('write a blog post', ['graphify']));
 });
 

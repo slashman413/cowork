@@ -24,8 +24,8 @@ test('titleSlug kebabs the first 6 words', () => {
 });
 
 test('1-03: extractRequires pulls path + tool from a failure text', () => {
-  const text = 'Tried to open /home/wayne but got: No such file or directory.\nxurl: command not found';
-  assert.deepEqual(extractRequires(text), ['path:/home/wayne', 'tool:xurl']);
+  const text = 'Tried to open /home/user but got: No such file or directory.\nxurl: command not found';
+  assert.deepEqual(extractRequires(text), ['path:/home/user', 'tool:xurl']);
 });
 
 test('extractRequires ignores absolute paths with no missing-context', () => {
@@ -52,12 +52,12 @@ test('buildLesson caps reason to 500 chars and derives fields', () => {
     at: '2026-08-04T00:00:00.000Z', kind: 'verify-fail', task: 't1',
     title: 'Deploy Blog Batch', persona: 'workflow-architect',
     agent: 'remote-ai-code-gen-cc-opus', attempt: 1,
-    reason: 'x'.repeat(900), resultText: '/home/wayne: No such file'
+    reason: 'x'.repeat(900), resultText: '/home/user: No such file'
   });
   assert.equal(l.reason.length, 500);
   assert.equal(l.agentFamily, 'remote-ai-code-gen-cc');
   assert.equal(l.titleSlug, 'deploy-blog-batch');
-  assert.deepEqual(l.requiresGuess, ['path:/home/wayne']);
+  assert.deepEqual(l.requiresGuess, ['path:/home/user']);
 });
 
 test('1-01/1-05: appendLesson writes one valid JSONL line, newlines escaped', () => {

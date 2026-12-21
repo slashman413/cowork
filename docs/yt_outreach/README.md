@@ -47,7 +47,7 @@ Runner: `scripts/yt_outreach.py` (stdlib only, OAuth token at `~/.priv/ai_gaowan
   flag in the payload records which comments carry the pitch.
 
 ## Scheduling
-- crontab (installed 2026-11-01, user wayne):
+- crontab (installed 2026-11-01, in the operator account's crontab):
   `0 2,8,14,20 * * * flock -n /tmp/yt_outreach.lock /usr/bin/python3 .../scripts/yt_outreach.py --hours 48 --consider 6 --post 3`
   → daily (in fact 4×/day) live runs; logs to `logs/yt_outreach_cron.log`.
 - Payload per run: `logs/yt_outreach_YYYY-MM-DD_HHMM.json` (UTC timestamp keeps
