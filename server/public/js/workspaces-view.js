@@ -821,7 +821,7 @@
               </div>
               <div class="dsh-inline-field">
                 <label for="ws-f-path">Project directory path (optional)</label>
-                <input id="ws-f-path" placeholder="/home/wayne/workspace/..." autocomplete="off">
+                <input id="ws-f-path" placeholder="/path/to/your/project" autocomplete="off">
               </div>
               <div class="dsh-inline-field">
                 <label for="ws-f-desc">Project brief / conventions (optional)</label>

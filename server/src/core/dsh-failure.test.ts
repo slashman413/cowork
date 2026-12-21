@@ -13,7 +13,7 @@ const ctxErr = { kind: 'error', error: { message: CTX_MSG, code: 'CONTEXT_WINDOW
 
 test('dshSessionKey matches dsh\'s sessions/<cwd-key> layout', () => {
   assert.equal(dshSessionKey('/tmp'), '--tmp--');
-  assert.equal(dshSessionKey('/home/wayne/x/artifacts/8a5c'), '--home-wayne-x-artifacts-8a5c--');
+  assert.equal(dshSessionKey('/home/user/x/artifacts/8a5c'), '--home-user-x-artifacts-8a5c--');
 });
 
 test('stderr: takes the LAST plugin turn/end error line', () => {

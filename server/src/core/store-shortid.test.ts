@@ -87,7 +87,7 @@ test('claimTask holds a task awaiting human input, then releases it once submitt
     'a remote client cannot claim while awaiting input either');
   assert.equal(store.getTask(task.id)?.status, 'wait-input', 'task stays on wait-input, not claimed');
 
-  const answered = store.submitInteraction({ taskId: task.id, responses: { q1: 'staging' }, submittedBy: 'wayne' });
+  const answered = store.submitInteraction({ taskId: task.id, responses: { q1: 'staging' }, submittedBy: 'operator' });
   assert.equal(answered?.interaction?.status, 'submitted');
   assert.equal(answered?.status, 'pending', 'released to pending for scheduling once answers are submitted');
   assert.equal(answered?.context?.humanInput?.['Which env?'], 'staging', 'answer mirrored into humanInput');

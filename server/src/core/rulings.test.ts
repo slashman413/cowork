@@ -48,7 +48,7 @@ test('legacy auto-answered task falls back to its submitted interaction packet',
   assert.equal(rows.length, 1);
   assert.equal(rows[0].ruling, 'AUTO-ANSWER: Which account? → acme');
   // A human answer is not a ruling.
-  t.interaction!.submittedBy = 'wayne';
+  t.interaction!.submittedBy = 'operator';
   assert.equal(rulingRowsForTask(t).length, 0);
 });
 

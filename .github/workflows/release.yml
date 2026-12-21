@@ -1,6 +1,6 @@
 name: Release image + MCP Registry
 
-# Push a v* tag (matching server.json's version) to build ghcr.io/slashman413/cowork for
+# Push a v* tag (matching server.json's version) to build ghcr.io/<owner>/<repo> for
 # amd64 + arm64 and publish that version to the official MCP Registry.
 on:
   push:
@@ -29,7 +29,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/slashman413/cowork
+          images: ghcr.io/${{ github.repository }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -62,7 +62,8 @@ jobs:
       - name: Check server.json matches the tag
         run: |
           v="${GITHUB_REF_NAME#v}"
-          jq -e --arg v "$v" '.version == $v and .packages[0].identifier == "ghcr.io/slashman413/cowork:" + $v' server.json
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          jq -e --arg v "$v" --arg image "$image" '.version == $v and .packages[0].identifier == $image + ":" + $v' server.json
       - name: Install mcp-publisher
         env:
           MCP_PUBLISHER_VERSION: v1.8.1

@@ -4,7 +4,7 @@ import type { GoalTemplate } from '../types.js';
  *  runs on the LOCAL Forgejo, never `gh`: the user declined `gh` for GitHub, and the
  *  forge-side approve/squash-merge/read-back loop is verified only on Forgejo
  *. GitHub stays a push mirror. */
-export const FORGE_LANDING = 'Land code through the local Forgejo (http://localhost:3001), never `gh`: create the repo there if it is missing (wayne/<repo>, add it as the `forgejo` remote), push a branch, open a ready PR titled `type(scope): subject`, get a PASS verdict on the current head SHA from an agent that did not write the code, squash-merge, read the PR back as merged, then fast-forward local main and push it to every remote (`git remote` lists them).';
+export const FORGE_LANDING = 'Land code through the local Forgejo (http://localhost:3001), never `gh`: create the repo there if it is missing (`<forgejo-user>/<repo>` under the Forgejo account you push as, add it as the `forgejo` remote), push a branch, open a ready PR titled `type(scope): subject`, get a PASS verdict on the current head SHA from an agent that did not write the code, squash-merge, read the PR back as merged, then fast-forward local main and push it to every remote (`git remote` lists them).';
 
 /** pstack's autonomous-run loop (poteto-mode playbooks/autonomous-run.md), made
  *  the shared contract every template's driver inherits. */

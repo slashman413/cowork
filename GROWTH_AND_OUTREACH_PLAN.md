@@ -63,7 +63,7 @@ An audit of `slashman413/cowork` reveals why an extraordinary technical product 
 |---|---|---|
 | **Repository Name** | `slashman413/cowork` | `slashman413/cowork` (Maintain stable slug) |
 | **Short Description** | *Multi-Agent Cowork MCP Server — cross-platform AI agent coordination with Web UI Dashboard. Ships as Cowork Pro on Gumroad.* | **🤝 The Open-Source Mission Control & MCP Task Queue for Claude Code, Codex, Gemini CLI & Hermes agents. Web UI, automatic fallback chains, and remote fleet coordination.** |
-| **Website URL** | `https://slashmantools.us/` | `https://github.com/slashman413/cowork#quick-start` or dedicated live demo / landing page |
+| **Website URL** | _(personal site — replace)_ | `https://github.com/slashman413/cowork#quick-start` or dedicated live demo / landing page |
 | **Topics / Tags** | `ai-agents`, `automation`, `claude-code`, `mcp-server`, `multi-agent`, `agent-dashboard`, `ai-agent-orchestration`, `claude`, `codex`, `gemini-cli`, `llm`, `mcp`, `model-context-protocol`, `self-hosted` | **Add:** `autonomous-agents`, `hacktoberfest`, `open-source`, `homelab`, `orchestration`, `developer-tools`, `docker`, `anthropic`, `local-ai`, `ollama` |
 
 ---
@@ -567,7 +567,7 @@ It’s 100% free and MIT licensed. We think your audience would love a hands-on 
 Happy to provide a dedicated setup walkthrough or answer any technical questions if you're interested in covering it!
 
 Best,
-Wayne / Slashman
+The Cowork maintainers
 GitHub: https://github.com/slashman413/cowork
 ```
 
