@@ -150,12 +150,37 @@ async function main() {
     .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   if (loopbackBind || extraHosts.length) {
     const allowedHosts = new Set(['127.0.0.1', 'localhost', '[::1]', ...extraHosts]);
+    // On a non-loopback bind, this machine's own names and addresses are always
+    // legitimate (a rebinding attacker's hostname is never one of them). Computed
+    // per request (cached briefly) so a hostname change, DHCP renewal, VPN or
+    // Tailscale address doesn't need an env edit + restart.
+    let localCache = { at: 0, hosts: new Set<string>() };
+    const loggedHosts = new Set<string>();
+    const localHosts = (): Set<string> => {
+      if (loopbackBind) return localCache.hosts;
+      if (Date.now() - localCache.at < 30_000) return localCache.hosts;
+      const hosts = new Set<string>();
+      const hn = os.hostname().toLowerCase();
+      if (hn) { hosts.add(hn); hosts.add(hn.split('.')[0]); }
+      for (const list of Object.values(os.networkInterfaces())) {
+        for (const a of list || []) {
+          const addr = a.address.toLowerCase().replace(/%.*$/, '');
+          hosts.add(String(a.family) === 'IPv6' || String(a.family) === '6' ? `[${addr}]` : addr);
+        }
+      }
+      localCache = { at: Date.now(), hosts };
+      return hosts;
+    };
     app.use((req, res, next) => {
-      const host = (req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
-      if (allowedHosts.has(host)) return next();
-      res.status(421).json({ error: 'host not allowed' });
+      const host = (req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+      if (allowedHosts.has(host) || localHosts().has(host)) return next();
+      if (!loggedHosts.has(host) && loggedHosts.size < 100) {
+        loggedHosts.add(host);
+        console.warn(`host allowlist: rejected Host "${host}" (add it to COWORK_ALLOWED_HOSTS to allow)`);
+      }
+      res.status(421).json({ error: 'host not allowed', host, hint: 'add this hostname to COWORK_ALLOWED_HOSTS' });
     });
-    console.log(`Host allowlist: ${[...allowedHosts].join(', ')}`);
+    console.log(`Host allowlist: ${[...allowedHosts].join(', ')}${loopbackBind ? '' : ' + this machine\'s hostname/interface IPs'}`);
   }
 
   // API-key auth on /api and /mcp. Required whenever the server listens on a
