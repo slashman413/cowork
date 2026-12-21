@@ -8,7 +8,7 @@ import https from 'https';
 import tlsModule from 'tls';
 import { execFileSync } from 'child_process';
 import express from 'express';
-import { extractCertDomains, getPrimaryTrustedDomain, createMultiplexedServer } from './server-listener.js';
+import { extractCertDomains, getPrimaryTrustedDomain, createMultiplexedServer, KEEP_ALIVE_TIMEOUT_MS } from './server-listener.js';
 import { ServerConfig } from '../types.js';
 
 test('server-listener: extractCertDomains and getPrimaryTrustedDomain', () => {
@@ -53,6 +53,9 @@ test('server-listener: plain HTTP mode when tls is null', async () => {
   const { server, scheme, trustedDomain } = createMultiplexedServer(app, config);
   assert.equal(scheme, 'http');
   assert.equal(trustedDomain, null);
+  // Browsers reuse an idle socket for up to 300s; the server must not close it first.
+  assert.ok(KEEP_ALIVE_TIMEOUT_MS > 300_000);
+  assert.equal((server as http.Server).keepAliveTimeout, KEEP_ALIVE_TIMEOUT_MS);
 
   try {
     const res = await new Promise<{ status: number; body: string }>((resolve, reject) => {

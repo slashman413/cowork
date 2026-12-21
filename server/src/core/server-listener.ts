@@ -14,6 +14,9 @@ export interface ServerListenerOptions {
   tls?: { certFile: string; keyFile: string } | null;
 }
 
+/** Idle keep-alive timeout: longer than Chrome's 300s used-idle-socket timeout. */
+export const KEEP_ALIVE_TIMEOUT_MS = 310_000;
+
 export type ServerConfigInput = Config | { server: ServerListenerOptions } | ServerListenerOptions;
 
 export interface MultiplexedServerResult {
@@ -87,7 +90,9 @@ export function createMultiplexedServer(
         `(${tls.certFile}, ${tls.keyFile}); falling back to http://.`
       );
     }
-    const server = http.createServer(app).listen(serverCfg.port, serverCfg.host, onListen);
+    const server = http.createServer(app);
+    server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
+    server.listen(serverCfg.port, serverCfg.host, onListen);
     return {
       server,
       scheme: 'http',
@@ -179,6 +184,15 @@ export function createMultiplexedServer(
     res.redirect(302, redirectUrl);
   });
   const httpServer = http.createServer(httpApp);
+
+  // Node closes an idle keep-alive socket after 5s (+1s buffer), but Chrome keeps
+  // a used idle socket for up to 300s and reuses it. A request sent on a socket
+  // the server is closing at that moment fails as ERR_CONNECTION_RESET (Chrome
+  // does not retry non-idempotent requests). Outlast the browser's idle timeout
+  // so the client is always the side that closes an idle connection.
+  for (const s of [httpsServer, httpServer]) {
+    s.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
+  }
 
   // Master net.Server multiplexing TLS (0x16) vs plain HTTP
   const masterServer = net.createServer((socket) => {
