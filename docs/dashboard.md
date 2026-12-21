@@ -169,6 +169,21 @@ hard-coded in the UI — the whole catalog comes from **`portal.json`**:
   config's `paths.artifacts` (via `COWORK_CONFIG`), and optional
   `LINE_LOGIN_REQUEST_DIR`, `LINE_COOKIES_FILE` and `LINE_LOGIN_ON_SUCCESS` (a
   command run after a successful login) — set them in the systemd unit.
+- **A page plugin's API is config too.** The server source names no plugin:
+  an entry's `backend` in `portal.json` mounts its API at `/api/<key>/`
+  (hot-reloaded, after every built-in `/api` route, behind the API key):
+  - `{"proxy": "http://127.0.0.1:8791/api", "tokenFile": "~/.config/x.token"}`
+    reverse-proxies to a local service. The dashboard's own credentials never
+    reach the upstream. The bearer token comes from `tokenFile`. Mutating
+    methods need the API key on the request itself.
+  - `{"module": "<id>/.server/index.mjs", "options": {…}}` loads an ES module
+    from the plugin's directory. It exports `register(router, ctx)` and is
+    re-imported when the file changes. A module that fails to load answers 503.
+    Keep it under a dot-dir so static serving never exposes it. Its tests
+    (`<id>/.server/*.test.mjs`) run with `npm run test:plugins`.
+- **Built-in pages opt into a built-in health check by config.** A same-origin
+  `probe` path (for example `"probe": "/api/obsidian"`) uses this server's
+  in-process check instead of an HTTP request. Any entry key can use it.
 
 ```jsonc
 {
@@ -185,8 +200,13 @@ hard-coded in the UI — the whole catalog comes from **`portal.json`**:
       "order": 1,                            // position inside its category
       "accent": "#F97316",                   // per-card colour
       "probe": "http://localhost:3001/api/healthz", // health-check URL, or false
+      "caCert": "~/certs/ca.crt",            // optional private CA for an https probe
       "unit": "forgejo.service",             // systemd --user unit → Start/Stop/Restart
       "controllable": true                   // also expose Autostart toggle
+    },
+    "my-tool": {
+      "url": "/my-tool.html",                // page in ~/.cowork/portal-pages/my-tool/
+      "backend": { "proxy": "http://127.0.0.1:8791/api" } // its API at /api/my-tool/
     }
   }
 }
@@ -196,7 +216,8 @@ hard-coded in the UI — the whole catalog comes from **`portal.json`**:
 other machines. Status dots come from `GET /api/services`, probed server-side every
 3s. Lifecycle buttons additionally need `serviceControl.enabled` and
 `server.apiKey` in `config.json` (that security switch stays there on purpose).
-The `obsidian` key is special: its status is "vault exists on disk", not an HTTP probe.
+No key is special: the Obsidian card reports "vault exists on disk" because its
+entry sets `"probe": "/api/obsidian"`.
 
 ---
 

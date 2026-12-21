@@ -113,3 +113,32 @@ export class KeylessLog {
     return [...this.callers.values()].sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
   }
 }
+
+type KeyReq = { headers: Record<string, string | string[] | undefined> };
+type KeyRes = { status(code: number): { json(body: unknown): unknown } };
+
+/**
+ * Stricter gate for routes that change host state (a plugin backend's
+ * mutations: ban an IP, start a job, drive hardware). Unlike the global /api
+ * check, this demands a valid key on the request itself even in soft
+ * (migration) mode, and refuses outright (403) when the server has no API key
+ * at all — so keyless clients can never reach them. `allowKeylessLoopback`
+ * lets a keyless, loopback-bound server through (dev box). The ?apiKey= query
+ * form is deliberately not accepted here: it ends up in logs and history.
+ */
+export function requireExplicitKey(getKey: () => string | null | undefined, what = 'this action',
+  opts: { allowKeylessLoopback?: () => boolean } = {}) {
+  return (req: KeyReq, res: KeyRes, next: () => void) => {
+    const key = getKey();
+    if (!key && opts.allowKeylessLoopback?.()) return next();
+    if (!key) return res.status(403).json({ error: `${what} requires server.apiKey to be set`, code: 'forbidden' });
+    const header = req.headers.authorization;
+    const bearer = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : undefined;
+    const xKey = req.headers['x-api-key'];
+    const cookie = req.headers.cookie;
+    const provided = bearer || (typeof xKey === 'string' ? xKey : undefined)
+      || readCookie(typeof cookie === 'string' ? cookie : undefined, AUTH_COOKIE);
+    if (!keyMatches(provided, key)) return res.status(401).json({ error: 'unauthorized' });
+    next();
+  };
+}

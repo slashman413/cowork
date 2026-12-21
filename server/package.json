@@ -10,6 +10,7 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"src/**/*.test.ts\"",
+    "test:plugins": "node ../scripts/test-portal-plugins.mjs",
     "audit-skills": "tsx src/cli/audit-skills.ts",
     "integrate": "tsx src/cli/integrate.ts"
   },

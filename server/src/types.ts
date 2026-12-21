@@ -29,6 +29,30 @@ export interface ServiceConfig {
   order?: number;
   /** Health-check URL when it differs from `url`; false = never probe. */
   probe?: string | false;
+  /** PEM CA certificate used to validate a self-signed HTTPS health probe. */
+  caCert?: string;
+  /** Server-side half of a page plugin, mounted at /api/<service key>/. */
+  backend?: PortalBackendConfig;
+}
+
+/**
+ * A Portal entry's API backend (core/portal-backends.ts). The server knows no
+ * plugin by name: everything a plugin needs on the server side is declared
+ * here, in portal.json. Exactly one of `proxy` / `module`.
+ */
+export interface PortalBackendConfig {
+  /** Reverse-proxy /api/<key>/* to this http(s) base URL (e.g. a local service). */
+  proxy?: string;
+  /** File holding a bearer token the proxy sends upstream (~ = home). */
+  tokenFile?: string;
+  /**
+   * ES module, relative to the portal-pages dir (e.g. "fail2ban/.server/index.mjs"),
+   * exporting `register(router, ctx)`. Keep it under a dot-dir so the page
+   * plugin's static serving never exposes it.
+   */
+  module?: string;
+  /** Plugin-specific JSON settings handed to the module as ctx.options. */
+  options?: Record<string, unknown>;
 }
 
 /** Shape of portal.json — the Portal's fully config-driven launcher catalog. */

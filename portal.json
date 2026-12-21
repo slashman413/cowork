@@ -1,5 +1,5 @@
 {
-  "$comment": "Portal launcher catalog — services of SW1-ai-code-gen (192.168.200.31). Live copy: ~/.cowork/portal.json (override with COWORK_PORTAL), seeded from this file on first run and hot-reloaded on save. Per service: url (required; http(s)://… or a /path on the dashboard), label, description, icon (lucide name), category, enabled, order, accent (#hex), probe (health-check URL, or false), unit + controllable (systemd --user lifecycle buttons; also needs serviceControl.enabled in config.json). localhost URLs are rewritten to the dashboard's host for remote viewers.",
+  "$comment": "Portal launcher catalog — services of SW1-ai-code-gen (192.168.200.31). Live copy: ~/.cowork/portal.json (override with COWORK_PORTAL), seeded from this file on first run and hot-reloaded on save. Per service: url (required; http(s)://… or a /path on the dashboard), label, description, icon (lucide name), category, enabled, order, accent (#hex), probe (health-check URL; a same-origin path such as \"/api/obsidian\" uses this server's built-in check; or false), caCert (optional PEM CA path for private HTTPS probes), backend (a page plugin's API, mounted at /api/<key>/: {\"proxy\": \"http://127.0.0.1:<port>/api\", \"tokenFile\"?} or {\"module\": \"<plugin>/.server/index.mjs\", \"options\"?} inside the portal-pages dir), unit + controllable (systemd --user lifecycle buttons; also needs serviceControl.enabled in config.json). localhost URLs are rewritten to the dashboard's host for remote viewers.",
   "accent": "#2563EB",
   "categories": [
     "Knowledge",
@@ -13,7 +13,8 @@
       "description": "Shared knowledge base (vault ~/obsidian on SW1-ai-code-gen) — search and read the team vault in a web viewer.",
       "icon": "book-open",
       "category": "Knowledge",
-      "enabled": true
+      "enabled": true,
+      "probe": "/api/obsidian"
     },
     "dsh-web": {
       "url": "https://192.168.200.31:3082/",
