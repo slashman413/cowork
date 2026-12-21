@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import type { PortalFile, ServiceConfig } from '../types.js';
+import type { PortalBackendConfig, PortalFile, ServiceConfig } from '../types.js';
 import { UNIT_RE } from './service-probe.js';
 
 /**
@@ -53,6 +53,46 @@ function isLaunchable(u: string): boolean {
 const str = (v: unknown, max = 500): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
 
+const MODULE_RE = /\.(?:mjs|js)$/;
+
+/**
+ * A plugin backend (see core/portal-backends.ts): a proxy to an http(s) base
+ * URL, or an ES module inside the portal-pages dir. Returns the clean config or
+ * the reason it was refused. A module path may not be absolute or climb out
+ * with "..", so editing portal.json can only activate code the operator put in
+ * a plugin directory.
+ */
+export function normalizeBackend(raw: unknown): PortalBackendConfig | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'must be an object';
+  const b = raw as Record<string, unknown>;
+  const proxy = str(b.proxy, 2000);
+  const mod = str(b.module, 500);
+  if (proxy && mod) return 'must set only one of "proxy" or "module"';
+  if (!proxy && !mod) return 'needs "proxy" (http(s) base URL) or "module" (plugin .mjs path)';
+  const out: PortalBackendConfig = {};
+  if (proxy) {
+    let u: URL;
+    try { u = new URL(proxy); } catch { return `proxy "${proxy}" is not a URL`; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return `proxy "${proxy}" must be http(s)://`;
+    if (u.username || u.password) return 'proxy URL must not embed credentials (use tokenFile)';
+    out.proxy = proxy.replace(/\/+$/, '');
+    const tokenFile = str(b.tokenFile, 2000);
+    if (tokenFile) out.tokenFile = tokenFile;
+  } else if (mod) {
+    const parts = mod.split('/');
+    if (mod.startsWith('/') || mod.includes('\\') || mod.includes('\0') || parts.some((p) => p === '' || p === '.' || p === '..')) {
+      return `module "${mod}" must be a relative path inside the portal-pages dir`;
+    }
+    if (!MODULE_RE.test(mod)) return `module "${mod}" must be a .mjs/.js ES module`;
+    out.module = mod;
+  }
+  if (b.options !== undefined) {
+    if (!b.options || typeof b.options !== 'object' || Array.isArray(b.options)) return 'options must be an object';
+    out.options = b.options as Record<string, unknown>;
+  }
+  return out;
+}
+
 /**
  * Validate + normalise a parsed portal.json. Bad entries are dropped (or bad
  * fields ignored) with a message, never thrown — one broken card must not take
@@ -97,11 +137,21 @@ export function normalizePortal(raw: unknown, file: string): PortalView {
     if (typeof v.order === 'number' && Number.isFinite(v.order)) svc.order = v.order;
     if (v.probe === false) svc.probe = false;
     else if (str(v.probe, 2000)) svc.probe = str(v.probe, 2000);
+    if (v.caCert !== undefined) {
+      const caCert = str(v.caCert, 2000);
+      if (caCert) svc.caCert = caCert;
+      else errors.push(`${key}: caCert must be a non-empty PEM file path`);
+    }
     if (v.unit !== undefined) {
       if (typeof v.unit === 'string' && UNIT_RE.test(v.unit)) svc.unit = v.unit;
       else errors.push(`${key}: unit "${String(v.unit)}" is not a valid systemd unit name`);
     }
     if (v.controllable === true) svc.controllable = true;
+    if (v.backend !== undefined) {
+      const b = normalizeBackend(v.backend);
+      if (typeof b === 'string') errors.push(`${key}: backend ${b}`);
+      else svc.backend = b;
+    }
     services[key] = svc;
   }
   return { path: file, accent, categories, services, errors };

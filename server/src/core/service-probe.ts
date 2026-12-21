@@ -1,5 +1,10 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import fs from 'fs';
+import os from 'os';
+import http from 'http';
+import https from 'https';
+import { URL } from 'url';
 import type { ServiceConfig } from '../types.js';
 
 const pexecFile = promisify(execFile);
@@ -45,14 +50,26 @@ export interface ServiceStatus {
   autostart?: string;
 }
 
+/** Result of an in-process health check for a feature this server serves itself. */
+export interface LocalHealth { ok: boolean; reason?: string }
+
+/**
+ * In-process health checks, keyed by the same-origin path a portal.json entry
+ * names as its `probe` (e.g. "probe": "/api/obsidian"). The server registers
+ * checks for the features it serves itself; which Portal entry uses one is
+ * decided in portal.json only — no entry key is named in code.
+ */
+export type LocalHealthChecks = Record<string, () => LocalHealth | Promise<LocalHealth>>;
+
 export async function probeServices(
   services: Record<string, ServiceConfig> | undefined,
-  timeoutMs = 2500
+  timeoutMs = 2500,
+  localChecks: LocalHealthChecks = {},
 ): Promise<Record<string, ServiceStatus>> {
   // services comes from portal.json (core/portal-config.ts) — the same catalog
   // the Portal renders, so every card has a matching probe result.
   const entries = Object.entries(services || {});
-  const results = await Promise.all(entries.map(([key, svc]) => probeOne(key, svc, timeoutMs)));
+  const results = await Promise.all(entries.map(([key, svc]) => probeOne(key, svc, timeoutMs, localChecks)));
   const out: Record<string, ServiceStatus> = {};
   for (const r of results) out[r.key] = r;
   return out;
@@ -94,32 +111,69 @@ export async function unitState(unit: string): Promise<{ active: string; autosta
 /** Proxy-says-the-backend-is-down statuses: the port answers, the app doesn't. */
 const GATEWAY_DOWN = new Set([502, 503, 504]);
 
-async function probeOne(key: string, svc: ServiceConfig, timeoutMs: number): Promise<ServiceStatus> {
+function expandHome(file: string): string {
+  return file.startsWith('~') ? `${os.homedir()}${file.slice(1)}` : file;
+}
+
+/**
+ * Make a status-only request. Node's built-in fetch does not expose a per-
+ * request CA option, so HTTPS probes with a configured private CA use the
+ * native https client instead of weakening TLS verification process-wide.
+ */
+function requestStatus(url: string, timeoutMs: number, caCert?: string): Promise<number> {
+  const parsed = new URL(url);
+  const transport = parsed.protocol === 'https:' ? https : parsed.protocol === 'http:' ? http : null;
+  if (!transport) return Promise.reject(new Error('unsupported protocol'));
+  const ca = parsed.protocol === 'https:' && caCert ? fs.readFileSync(expandHome(caCert)) : undefined;
+  return new Promise<number>((resolve, reject) => {
+    const req = transport.request({
+      protocol: parsed.protocol,
+      hostname: parsed.hostname,
+      port: parsed.port || undefined,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: 'GET',
+      ...(ca ? { ca } : {}),
+    }, (res) => {
+      res.resume();
+      resolve(res.statusCode || 0);
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error('probe timeout'), { code: 'ETIMEDOUT' })));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function probeOne(key: string, svc: ServiceConfig, timeoutMs: number, localChecks: LocalHealthChecks): Promise<ServiceStatus> {
   const enabled = svc?.enabled !== false;
   if (!svc?.url) return { key, enabled, online: false, code: null, ms: null, reason: 'no url' };
   if (!enabled) return { key, enabled, online: false, code: null, ms: null, reason: 'disabled' };
-  // probe:false opts out; a relative url (e.g. "/obsidian.html") is served by
-  // this dashboard itself and has no host to probe.
+  // probe:false opts out. A same-origin path (e.g. "/api/obsidian") names one
+  // of this server's in-process health checks; any other relative url is a
+  // page this dashboard serves and has no separate host to probe.
   const url = svc.probe === false ? '' : (svc.probe || svc.url);
+  const local = Object.prototype.hasOwnProperty.call(localChecks, url) ? localChecks[url] : undefined;
+  if (local) {
+    try {
+      const h = await local();
+      return { key, enabled, online: h.ok, code: null, ms: null, ...(h.ok || !h.reason ? {} : { reason: h.reason }) };
+    } catch (e: any) {
+      return { key, enabled, online: false, code: null, ms: null, reason: String(e?.message || e) };
+    }
+  }
   if (!/^https?:\/\//i.test(url)) return { key, enabled, online: false, code: null, ms: null, reason: 'not probed' };
 
   const started = Date.now();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    // redirect:'manual' so a login redirect still counts as "up" without an
-    // extra hop; we never read the body — the status line is all we need.
-    const res = await fetch(url, { method: 'GET', signal: ctrl.signal, redirect: 'manual' });
-    try { await res.body?.cancel(); } catch { /* ignore */ }
+    // The request does not follow redirects, so a login redirect still counts
+    // as "up" without an extra hop; the status line is all we need.
+    const code = await requestStatus(url, timeoutMs, svc.caCert);
     const ms = Date.now() - started;
-    if (GATEWAY_DOWN.has(res.status)) {
-      return { key, enabled, online: false, code: res.status, ms, reason: `upstream ${res.status}` };
+    if (GATEWAY_DOWN.has(code)) {
+      return { key, enabled, online: false, code, ms, reason: `upstream ${code}` };
     }
-    return { key, enabled, online: true, code: res.status || null, ms };
+    return { key, enabled, online: true, code: code || null, ms };
   } catch (e: any) {
-    const reason = e?.name === 'AbortError' ? 'timeout' : (e?.cause?.code || e?.code || 'unreachable');
+    const reason = e?.code === 'ETIMEDOUT' ? 'timeout' : (e?.cause?.code || e?.code || 'unreachable');
     return { key, enabled, online: false, code: null, ms: Date.now() - started, reason: String(reason) };
-  } finally {
-    clearTimeout(timer);
   }
 }

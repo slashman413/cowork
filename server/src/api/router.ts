@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { activeConfigPath } from '../config.js';
+import { activePortalPath } from '../core/portal-config.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,6 +38,31 @@ function legacyPinGate(store: Store, agent: unknown, res: express.Response): boo
     res.setHeader('Warning', '299 cowork "context.agent is deprecated (v2.0); converted to capability requirements"');
   }
   return true;
+}
+
+/** Read the Portal catalog's service map for the Configuration page. */
+function portalServices(): Record<string, unknown> | undefined {
+  try {
+    const doc = JSON.parse(fs.readFileSync(activePortalPath(), 'utf-8'));
+    return doc?.services && typeof doc.services === 'object' && !Array.isArray(doc.services)
+      ? doc.services : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Keep the legacy Configuration → Services editor in sync with portal.json. */
+function writePortalServices(services: unknown): void {
+  if (!services || typeof services !== 'object' || Array.isArray(services)) throw new Error('services must be an object');
+  const file = activePortalPath();
+  let doc: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) doc = parsed;
+  } catch { /* create a catalog if the live file is absent */ }
+  doc.services = services;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(doc, null, 2) + '\n');
 }
 
 export function createApiRouter(store: Store, eventBus: EventBus): Router {
@@ -530,6 +556,12 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
     const config = (store as any).config;
     const sanitized = JSON.parse(JSON.stringify(config));
 
+    // Services were moved to portal.json, but Configuration still exposes the
+    // editor for backwards compatibility. Read the canonical catalog here so
+    // the editor and every Portal page show the same entries.
+    const catalogServices = portalServices();
+    if (catalogServices) sanitized.services = catalogServices;
+
     // Never leak the API key through the config endpoint
     if (sanitized.server) sanitized.server.apiKey = sanitized.server.apiKey ? '***' : null;
 
@@ -555,6 +587,12 @@ export function createApiRouter(store: Store, eventBus: EventBus): Router {
       }
 
       fs.writeFileSync(configPath, JSON.stringify(newConfig, null, 2));
+
+      // The Configuration page includes the compatibility Services section.
+      // Persist that map to the canonical Portal catalog in the same save so a
+      // newly added or corrected service appears on every Portal page after the
+      // normal systemd restart.
+      if (Object.prototype.hasOwnProperty.call(newConfig, 'services')) writePortalServices(newConfig.services);
 
       res.json({ ok: true });
 
