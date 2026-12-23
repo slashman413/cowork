@@ -291,7 +291,17 @@ function probeCodexUsage() {
           if (pctUsed == null) continue;
           const mins = +w.window_minutes;
           const lbl = mins === 10080 ? '7d' : mins === 300 ? '5h' : mins > 0 ? (mins >= 1440 ? `${Math.round(mins / 1440)}d` : `${Math.round(mins / 60)}h`) : key;
-          windows.push({ label: lbl, usedPct: pctUsed, ...(Number.isFinite(+w.resets_in_seconds) ? { resetsAt: new Date(atMs + w.resets_in_seconds * 1000).toISOString() } : {}) });
+          let resetsAt;
+          const resetSec = w.resets_in_seconds != null ? +w.resets_in_seconds : NaN;
+          if (Number.isFinite(resetSec)) {
+            resetsAt = new Date(atMs + resetSec * 1000).toISOString();
+          } else if (w.resets_at != null) {
+            const rawAt = w.resets_at;
+            const num = typeof rawAt === 'number' || (typeof rawAt === 'string' && /^\d+(?:\.\d+)?$/.test(rawAt.trim())) ? +rawAt : NaN;
+            const ms = Number.isFinite(num) ? (num < 1e12 ? num * 1000 : num) : (typeof rawAt === 'string' ? Date.parse(rawAt) : NaN);
+            if (Number.isFinite(ms)) resetsAt = new Date(ms).toISOString();
+          }
+          windows.push({ label: lbl, usedPct: pctUsed, ...(resetsAt ? { resetsAt } : {}) });
         }
         if (windows.length) return windows;
       }
@@ -349,10 +359,39 @@ function discoverAgyRefreshToken() {
   return null;
 }
 
+function readKeyringAgyCreds() {
+  if (process.platform !== 'linux' || !process.env.DBUS_SESSION_BUS_ADDRESS) return null;
+  const py = [
+    'import dbus, sys',
+    'bus = dbus.SessionBus()',
+    "svc = dbus.Interface(bus.get_object('org.freedesktop.secrets', '/org/freedesktop/secrets'), 'org.freedesktop.Secret.Service')",
+    "_, sess = svc.OpenSession('plain', dbus.String(''))",
+    "unlocked, _ = svc.SearchItems({'service': 'gemini', 'username': 'antigravity'})",
+    'if not unlocked: sys.exit(1)',
+    "item = dbus.Interface(bus.get_object('org.freedesktop.secrets', unlocked[0]), 'org.freedesktop.Secret.Item')",
+    'sys.stdout.write(bytes(item.GetSecret(sess)[2]).decode("utf-8", "replace"))'
+  ].join('\n');
+  try {
+    const r = spawnSync('python3', ['-c', py], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const raw = (r.stdout || '').trim();
+    if (r.status !== 0 || !raw) return null;
+    try {
+      const j = JSON.parse(raw);
+      const nested = j?.token && typeof j.token === 'object' ? j.token : j;
+      const accessToken = typeof nested?.access_token === 'string' && nested.access_token ? nested.access_token : null;
+      const refreshToken = typeof nested?.refresh_token === 'string' && nested.refresh_token ? nested.refresh_token : null;
+      const expMs = nested?.expiry ? Date.parse(nested.expiry) : Number(j?.expiry_date);
+      return { accessToken, expMs: Number.isFinite(expMs) ? expMs : null, refreshToken };
+    } catch {
+      return !raw.includes('{') && !raw.includes('\n') ? { refreshToken: raw } : null;
+    }
+  } catch { return null; }
+}
+
 async function agyAccessToken() {
   // In order: AGY_ACCESS_TOKEN; a non-expired cached access token from
-  // AGY_TOKEN_FILE / Gemini CLI's oauth_creds.json; else mint one from a
-  // discovered refresh token via the standard Google OAuth refresh grant.
+  // AGY_TOKEN_FILE / Gemini CLI's oauth_creds.json; GNOME keyring (agy >= 1.5.9);
+  // else mint one from a discovered refresh token via Google OAuth refresh grant.
   const env = process.env.AGY_ACCESS_TOKEN?.trim();
   if (env) return env;
   const cached = (file) => {
@@ -369,7 +408,15 @@ async function agyAccessToken() {
     if (tok) return tok;
   }
   if (agyMinted && agyMinted.expMs > Date.now() + 60000) return agyMinted.token;
-  const refresh = discoverAgyRefreshToken();
+  let refresh = discoverAgyRefreshToken();
+  if (!refresh) {
+    const kr = readKeyringAgyCreds();
+    if (kr?.accessToken && (!kr.expMs || kr.expMs > Date.now() + 60000)) {
+      agyMinted = { token: kr.accessToken, expMs: kr.expMs || (Date.now() + 300000) };
+      return agyMinted.token;
+    }
+    refresh = kr?.refreshToken || null;
+  }
   if (!refresh) return null;
 
   for (const client of agyOAuthClients()) {
@@ -408,7 +455,7 @@ function agyUserAgent() {
     ver = (r.stdout || '').match(/\d+\.\d+\.\d+/)?.[0] || null;
   } catch { /* agy not installed */ }
   const arch = process.arch === 'x64' ? 'amd64' : process.arch;
-  agyUA = `antigravity/cli/${ver || '1.5.9'} (aidev_client; os_type=${process.platform}; arch=${arch})`;
+  agyUA = `antigravity/cli/${ver || '1.6.1'} (aidev_client; os_type=${process.platform}; arch=${arch})`;
   return agyUA;
 }
 
@@ -510,24 +557,29 @@ function agyWindowMatchesModel(modelOrAgentId, w) {
   const group = (w.group || '').toLowerCase();
   const title = (w.title || '').toLowerCase();
   const note = (w.groupNote || '').toLowerCase();
+  const groupModels = Array.isArray(w.groupModels) ? w.groupModels.map(gm => String(gm).toLowerCase()) : [];
 
   const isArgonModel = target.includes('argon');
   const isArgonWindow = group.includes('argon') || title.includes('argon') || note.includes('argon');
-  if (isArgonModel) return isArgonWindow;
-  if (isArgonWindow) return false;
+  if (isArgonWindow) return isArgonModel;
+  if (isArgonModel) return groupModels.some(gm => gm.includes('argon'));
 
   const isNeonWindow = group.includes('neon') || title.includes('neon');
   if (isNeonWindow) return target.includes('neon');
+  const isCarbonWindow = group.includes('carbon') || title.includes('carbon');
+  if (isCarbonWindow) return target.includes('carbon');
   const isHydrogenWindow = group.includes('hydrogen') || title.includes('hydrogen');
   if (isHydrogenWindow) return target.includes('hydrogen');
+  const isHeliumWindow = group.includes('helium') || title.includes('helium');
+  if (isHeliumWindow) return target.includes('helium');
 
-  if (target.includes('gemini') || target.includes('neon') || target.includes('hydrogen') || target.includes('flash')) return group.includes('gemini');
+  if (target.includes('gemini') || target.includes('neon') || target.includes('carbon') || target.includes('hydrogen') || target.includes('helium') || target.includes('flash')) return group.includes('gemini');
   if (target.includes('claude') || target.includes('opus') || target.includes('sonnet') || target.includes('haiku')) return group.includes('claude');
   if (target.includes('gpt')) return group.includes('gpt');
 
-  if (w.groupModels && w.groupModels.length > 0) {
-    for (const gm of w.groupModels) {
-      const words = gm.toLowerCase().split(/\s+/).filter(Boolean);
+  if (groupModels.length > 0) {
+    for (const gm of groupModels) {
+      const words = gm.split(/\s+/).filter(Boolean);
       if (words.length > 0 && words.every(word => target.includes(word))) return true;
     }
   }
@@ -652,13 +704,13 @@ const THINKING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const askedThinking = (agent, ctx) => [ctx?.thinking, agent.thinking].find(l => THINKING_LEVELS.includes(l));
 // agy's catalog slugs end in low|medium|high (see `agy models`); exceptions mirror
 // server/src/core/thinking.ts agyModelSlug: gpt-oss-* ships only -medium, the
-// gemini-pro-orchestrator-* models have no level suffix, and gemini-4-neon/hydrogen
-// also offer -xhigh.
+// gemini-pro-orchestrator / gemini-pro-orchestrator-* models have no level suffix,
+// and gemini-4-neon/hydrogen and gemini-helium also offer -xhigh.
 const agySlug = (model, level) => {
   if (!model) return '';
-  if (/^gemini-pro-orchestrator-/.test(model)) return model;
+  if (/^gemini-pro-orchestrator(-|$)/.test(model)) return model;
   if (/^gpt-oss-/.test(model)) return `${model}-medium`;
-  if (level === 'xhigh' || level === 'max') return `${model}-${/^gemini-4-(neon|hydrogen)$/.test(model) ? 'xhigh' : 'high'}`;
+  if (level === 'xhigh' || level === 'max') return `${model}-${/^gemini-(4-(neon|hydrogen)|helium)$/.test(model) ? 'xhigh' : 'high'}`;
   return `${model}-${level}`;
 };
 

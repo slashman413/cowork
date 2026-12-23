@@ -207,19 +207,6 @@ export function seedDetectedAgents(config: Config): string[] {
   return added;
 }
 
-/**
- * The agent picker of a studio page (Video Studio, Shotcraft, Audio Overview):
- * the configured agents that can run here, else every runnable local agent; the
- * configured default when offered, else the first. Nothing runnable → empty.
- */
-export function offeredAgents(config: Config, configured: readonly string[] | undefined, defaultAgent: string | undefined): { agents: string[]; defaultAgent: string } {
-  const agents = preferAvailable(config, configured);
-  return { agents, defaultAgent: defaultAgent && agents.includes(defaultAgent) ? defaultAgent : agents[0] || '' };
-}
-
-/** A studio's agent choice: a live provider when wired (index.ts), else its static config. */
-export type AgentOffer = () => { agents: string[]; defaultAgent: string };
-
 /** Local agents whose CLI is missing on this host — logged at boot so the operator sees why they never run. */
 export function unrunnableLocalAgents(config: Config): string[] {
   const agents = config.orchestration?.agents || {};

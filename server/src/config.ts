@@ -472,13 +472,15 @@ export const AGENT_ID_ALIASES: Readonly<Record<string, string>> = {
   'local-agy-gemini-3.7-flash-low': 'local-agy-gemini-3.8-flash',
   'local-agy-claude-sonnet-4-6': 'local-agy-claude-sonnet-5-5',
   'local-agy-claude-opus-4-6-thinking': 'local-agy-claude-opus-5-5',
-  // Shorthand agy neon / carbon / hydrogen aliases → canonical local-agy-gemini-4-* agent ids.
+  // Shorthand agy neon / carbon / hydrogen / helium aliases → canonical local-agy-gemini-* agent ids.
   'agy-neon': 'local-agy-gemini-4-neon',
   'local-agy-neon': 'local-agy-gemini-4-neon',
   'agy-carbon': 'local-agy-gemini-4-carbon',
   'local-agy-carbon': 'local-agy-gemini-4-carbon',
   'agy-hydrogen': 'local-agy-gemini-4-hydrogen',
   'local-agy-hydrogen': 'local-agy-gemini-4-hydrogen',
+  'agy-helium': 'local-agy-gemini-helium',
+  'local-agy-helium': 'local-agy-gemini-helium',
   // 2026-11-25: gemini-pro-orchestrator-g1-pro retired upstream (agy 1.5.16);
   // replaced by gemini-pro-orchestrator-neon / gemini-pro-orchestrator (-argon retired 11-30).
   'local-agy-gemini-pro-orchestrator-g1-pro': 'local-agy-gemini-pro-orchestrator-neon',

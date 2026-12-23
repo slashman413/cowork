@@ -687,7 +687,7 @@ can reference. The **Agents** view lists every registered agent — its platform
 | `local-hermes-qwen3.8-27b` | local | Hermes on that model |
 | `local-dsh-qwen3-8-27b` | local | DeepSeek Harness (`dsh`) on that model |
 | `local-cc-opus-5-5` / `-sonnet-5-5` / `-fable-5-2` | local | Claude Code on that model |
-| `local-agy-*` / `local-comfy-ltx` | local | Antigravity/Gemini / ComfyUI-LTX video |
+| `local-agy-*` / `local-comfy-ltx` | local | Antigravity/Gemini (incl. `local-agy-gemini-helium`) / ComfyUI-LTX video |
 | `local-codex-gpt-6-luna` / `-gpt-5-6-terra` / `-gpt-5-6-luna` / `-default` | remote | Codex on this host, claimed by the codex client |
 | `local-script-eval-harness` | local | The `eval-prompt-change` harness (`exec: script`) |
 | `remote-ai-code-gen-cc-*` | remote | Claude Code on the ai-code-gen machine |
@@ -715,9 +715,8 @@ agent resolves it against what THIS host can run (`server/src/core/agent-availab
   run, the dispatcher uses every runnable local agent. A task pinned to an
   uninstalled local agent runs on its chain instead.
 - **Defaults pick from what is installed.** Router/classifier, LLM verifier, brief
-  sharpener, spec judges, install advisor and the Video Studio / Shotcraft / Audio
-  Overview agent pickers use their configured agents when they can run here, else
-  the runnable local agents (claude, codex, agy, hermes, dsh, ollama order).
+  sharpener, spec judges and install advisor use their configured agents when they
+  can run here, else the runnable local agents (claude, codex, agy, hermes, dsh, ollama order).
 - **Per-host tuning stays in `~/.cowork/config.json`**: `tiers`, `verifier.spec.judges`,
   `sharpener.agent`, `integrations.adviseChain`, `classifier.exec/model`. The boot log
   warns about any configured local agent whose CLI is missing.
