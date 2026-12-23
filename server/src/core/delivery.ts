@@ -138,6 +138,16 @@ export function renderDeliveryPrompt(p: DeliveryPolicy): string[] {
   return lines;
 }
 
+/**
+ * Context fields for a task that runs under `policy`: the policy plus its
+ * rendered checklist. Stamped when the task is CREATED so that a remote client,
+ * which builds its own prompt and can claim the task before any dispatcher tick,
+ * is always shown the checklist it will be held to.
+ */
+export function deliveryContext(policy: DeliveryPolicy): { delivery: DeliveryPolicy; deliveryPrompt: string } {
+  return { delivery: policy, deliveryPrompt: renderDeliveryPrompt(policy).join('\n') };
+}
+
 export interface DeliveryReport {
   /** Evidence text per reported stage (last line wins). */
   stages: Partial<Record<DeliveryStage, string>>;
@@ -160,8 +170,6 @@ export function parseDeliveryReport(text: string): DeliveryReport {
   return out;
 }
 
-const PLACEHOLDER = /<[a-z][^>]*>/i;
-
 export interface DeliveryGap { stage: DeliveryStage; problem: string }
 
 /** The required stages a result does not prove. Empty means delivered, or explicitly skipped. */
@@ -171,8 +179,8 @@ export function deliveryGaps(p: DeliveryPolicy, report: DeliveryReport): Deliver
   for (const stage of stagesThrough(p)) {
     const ev = report.stages[stage];
     if (ev === undefined) gaps.push({ stage, problem: 'not reported' });
-    // An echoed template line ("<commit sha>") is not proof either.
-    else if (PLACEHOLDER.test(ev) || !STAGE_PROOF[stage].check(ev)) gaps.push({ stage, problem: `no proof (needs ${STAGE_PROOF[stage].need})` });
+    // The template line echoed back verbatim ("<commit sha>") is not proof either.
+    else if (ev === STAGE_PROOF[stage].example || !STAGE_PROOF[stage].check(ev)) gaps.push({ stage, problem: `no proof (needs ${STAGE_PROOF[stage].need})` });
   }
   return gaps;
 }

@@ -198,12 +198,17 @@ test('completion: STATUS: DONE without delivery proof is recorded DONE_WITH_CONC
   } finally { e.cleanup(); }
 });
 
+test('deliveryGaps: evidence with angle brackets is still proof', () => {
+  const text = 'DELIVERY: verify — tests for <Footer> pass (12/12)\nDELIVERY: commit — 3f2a9c1 by Dev <dev@host>';
+  assert.deepEqual(deliveryGaps({ through: 'commit' }, parseDeliveryReport(text)), []);
+});
+
 test('remote rung: the dispatcher stamps the rendered checklist so a remote client shows it', () => {
   const e = env();
   try {
     const ws = e.workspaces.createWorkspace({ name: 'Repo', delivery: DEPLOY });
     const t = e.workspaces.createWorkspaceTask(ws.id, { title: 'change', description: 'change it' });
-    (e.dispatcher as any).stampDelivery(t);
+    // Stamped at creation, before any dispatcher tick or remote claim can happen.
     const stamped = e.store.getTask(t.id)!.context!.deliveryPrompt as string;
     assert.match(stamped, /^# Delivery/);
     assert.match(stamped, /DELIVERY: deploy/);

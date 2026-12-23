@@ -33,7 +33,7 @@ import {
   resolveWorkspaceSessionPstackSkills,
   type ResolvedPstackSkill,
 } from './pstack-gates.js';
-import { parseDeliveryPolicy, parseSessionDelivery, resolveDeliveryPolicy } from './delivery.js';
+import { deliveryContext, parseDeliveryPolicy, parseSessionDelivery, resolveDeliveryPolicy } from './delivery.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_COWORK_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -1089,7 +1089,7 @@ export class Workspaces {
       ...(preferAgent ? { continuedFromAgent: preferAgent } : {}),
       ...(autoRoute && input.prefer && typeof input.prefer === 'object' && !Array.isArray(input.prefer) ? { prefer: input.prefer } : {}),
       ...(chosenThinking ? { thinking: chosenThinking } : {}),
-      ...(delivery ? { delivery } : {}),
+      ...(delivery ? deliveryContext(delivery) : {}),
     };
 
     const task = this.store.createTask({
@@ -1256,10 +1256,12 @@ export class Workspaces {
     if (!ctx.thinking && ws.defaultThinking) ctx.thinking = ws.defaultThinking;
     // Workspace tasks inherit the standing delivery policy; a task may set its own or opt out with 'off'.
     // null / absent inherits, the same as on the workspace and session endpoints.
-    if (ctx.delivery === 'off') delete ctx.delivery;
-    else if (ctx.delivery !== undefined && ctx.delivery !== null) ctx.delivery = parseDeliveryPolicy(ctx.delivery);
-    else if (ws.delivery) ctx.delivery = ws.delivery;
-    else delete ctx.delivery;
+    const taskDelivery = ctx.delivery === 'off' ? null
+      : ctx.delivery !== undefined && ctx.delivery !== null ? parseDeliveryPolicy(ctx.delivery)
+      : ws.delivery || null;
+    delete ctx.delivery;
+    delete ctx.deliveryPrompt;
+    if (taskDelivery) Object.assign(ctx, deliveryContext(taskDelivery));
 
     if (ws.pstackAutoSkills !== false && ctx.autoPstackSkills !== false) {
       const resolved = resolveWorkspaceSessionPstackSkills({

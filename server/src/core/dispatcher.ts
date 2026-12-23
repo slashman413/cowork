@@ -22,7 +22,7 @@ import { renderMethodPrompt } from './methods.js';
 import { sharpenPending, renderSkillPrompt, resolveWorkspaceSessionPstackSkills, renderWorkspaceSessionSkillsPrompt, reviewMode, panelFallbackAcceptance, parseArena, pickArenaAgents, arenaPlan } from './pstack-gates.js';
 import { DEFAULT_COWORK_REPO_ROOT } from './workspaces.js';
 import { extractPrUrls, openedPrUrls, prInScope, prWatchTaskSpec } from './pr-automation.js';
-import { readDeliveryPolicy, renderDeliveryPrompt, parseDeliveryReport, deliveryGaps, describeDeliveryGaps } from './delivery.js';
+import { readDeliveryPolicy, renderDeliveryPrompt, deliveryContext, parseDeliveryReport, deliveryGaps, describeDeliveryGaps } from './delivery.js';
 import { shouldSharpenTask, sharpenTask, mergeSharpenedContext } from './sharpener.js';
 import { resolveWorkRoles, workRolesPromptBlock, guessWorkRole, workRoleContext } from './work-roles.js';
 import { taskTier, mergeTierChain, reviewChain, agentFamily, type TierName } from './tiers.js';
@@ -897,14 +897,14 @@ export class Dispatcher {
     }
   }
 
-  /** Persist the rendered delivery checklist onto context.deliveryPrompt for a
-   *  REMOTE client, which builds its own prompt (local runs render it in
-   *  buildPrompt). The completion check holds every agent to this checklist, so
-   *  every agent must be shown it. Idempotent. */
+  /** Backstop for tasks given `context.delivery` outside Workspaces (MCP /
+   *  inbox API): persist the rendered checklist onto context.deliveryPrompt for
+   *  a REMOTE client, which builds its own prompt. Workspaces stamps it at
+   *  creation; local runs render it in buildPrompt. Idempotent. */
   private stampDelivery(task: Task): void {
     const policy = readDeliveryPolicy(task.context?.delivery);
     if (!policy) return;
-    const rendered = renderDeliveryPrompt(policy).join('\n');
+    const rendered = deliveryContext(policy).deliveryPrompt;
     if (task.context?.deliveryPrompt === rendered) return;
     const t = this.store.getTask(task.id);
     if (t) {
@@ -3427,7 +3427,8 @@ export class Dispatcher {
         return {
           action: 'complete',
           context: {
-            ...this.footerContext(footer, task, text, { checkDelivery: true }),
+            // A remote agent is held to the checklist only if it was stamped (shown) to it.
+            ...this.footerContext(footer, task, text, { checkDelivery: agents[agentId].location !== 'remote' || typeof task.context?.deliveryPrompt === 'string' }),
             ...(task.context?.specVerdict ? { specVerdict: task.context.specVerdict } : {})
           }
         };
