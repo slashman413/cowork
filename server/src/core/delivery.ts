@@ -30,6 +30,8 @@ function cleanCmd(v: unknown, field: string): string | undefined {
   if (!s) return undefined;
   if (s.length > MAX_CMD) throw new Error(`delivery.${field} is longer than ${MAX_CMD} characters`);
   if (/[\r\n]/.test(s)) throw new Error(`delivery.${field} must be a single line`);
+  // Rendered inside a markdown code span in the prompt; a backtick would break out of it.
+  if (s.includes('`')) throw new Error(`delivery.${field} must not contain backticks`);
   return s;
 }
 
@@ -158,6 +160,8 @@ export function parseDeliveryReport(text: string): DeliveryReport {
   return out;
 }
 
+const PLACEHOLDER = /<[a-z][^>]*>/i;
+
 export interface DeliveryGap { stage: DeliveryStage; problem: string }
 
 /** The required stages a result does not prove. Empty means delivered, or explicitly skipped. */
@@ -167,7 +171,8 @@ export function deliveryGaps(p: DeliveryPolicy, report: DeliveryReport): Deliver
   for (const stage of stagesThrough(p)) {
     const ev = report.stages[stage];
     if (ev === undefined) gaps.push({ stage, problem: 'not reported' });
-    else if (!STAGE_PROOF[stage].check(ev)) gaps.push({ stage, problem: `no proof (needs ${STAGE_PROOF[stage].need})` });
+    // An echoed template line ("<commit sha>") is not proof either.
+    else if (PLACEHOLDER.test(ev) || !STAGE_PROOF[stage].check(ev)) gaps.push({ stage, problem: `no proof (needs ${STAGE_PROOF[stage].need})` });
   }
   return gaps;
 }

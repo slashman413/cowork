@@ -1255,9 +1255,11 @@ export class Workspaces {
     if (!ctx.agent && ws.defaultAgent) ctx.agent = ws.defaultAgent;
     if (!ctx.thinking && ws.defaultThinking) ctx.thinking = ws.defaultThinking;
     // Workspace tasks inherit the standing delivery policy; a task may set its own or opt out with 'off'.
+    // null / absent inherits, the same as on the workspace and session endpoints.
     if (ctx.delivery === 'off') delete ctx.delivery;
-    else if (ctx.delivery !== undefined) ctx.delivery = parseDeliveryPolicy(ctx.delivery);
+    else if (ctx.delivery !== undefined && ctx.delivery !== null) ctx.delivery = parseDeliveryPolicy(ctx.delivery);
     else if (ws.delivery) ctx.delivery = ws.delivery;
+    else delete ctx.delivery;
 
     if (ws.pstackAutoSkills !== false && ctx.autoPstackSkills !== false) {
       const resolved = resolveWorkspaceSessionPstackSkills({
