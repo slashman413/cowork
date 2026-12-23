@@ -441,6 +441,12 @@ export interface OrchestrationConfig {
    *  re-queued at the reset without anyone ticking the card's toggle (which now
    *  only opts a task OUT). Set `enabled: false` to restore the old opt-in. */
   autoRerunRateLimited?: AutoRerunRateLimitedConfig;
+  /** Automatic REASSIGNMENT of a `pending` task pinned to an agent that is
+   *  cooling down on a rate limit: instead of holding it until the window
+   *  resets, move it to another enabled, non-cooling, capable local agent.
+   *  Default ON. Complements {@link autoRerunRateLimited} (which handles tasks
+   *  that already FAILED on a rate limit). See core/rate-limit-reassign.ts. */
+  reassignRateLimited?: RateLimitReassignConfig;
   /** Recurring-task flood guard: stops schedulers from piling duplicate runs
    *  into the queue when agents can't keep up. Both guards default ON. */
   scheduler?: SchedulerConfig;
@@ -558,6 +564,56 @@ export interface AutoRerunRateLimitedConfig {
    *  race the provider's own clock and burn an attempt. Default 120 s. */
   graceSeconds?: number;
 }
+
+/**
+ * Config for {@link OrchestrationConfig.reassignRateLimited}.
+ *
+ * Architecture (core/rate-limit-reassign.ts + Dispatcher.reassignRateLimitedPending):
+ *   - Scope: `pending` tasks with an explicit agent pin (`context.agent` without
+ *     `agentAuto`) whose pinned agent `Store.agentCooldownUntil` reports cooling.
+ *     Unpinned chain tasks are already steered past cooling rungs by selectRung.
+ *   - Decision: a PURE function (`decideRateLimitReassign`) picks the target from
+ *     the task's capable pool — the original agent's tier peers plus the task's
+ *     resolved role chain — keeping only enabled, local, runnable, non-cooling
+ *     agents that have not already failed or held this task. Same model family
+ *     ranks first, then agents with a free slot, then pool order.
+ *   - Mutation: one owner — `Store.reassignTask(id, to, { rateLimitReassignment })`
+ *     moves the pin and appends a {@link RateLimitReassignmentRecord} to
+ *     `context.rateLimitReassignments` (provenance).
+ *   - Guards: per-task opt-out `context.autoReassignOnRateLimit === false`,
+ *     `maxHops` bound (no ping-pong), `minCooldownSeconds` (a hold that is about to
+ *     end is cheaper than a move), and a local→local-only rule so a task needing
+ *     this host's files never moves to another machine.
+ */
+export interface RateLimitReassignConfig {
+  /** Master switch. Default true. */
+  enabled?: boolean;
+  /** Max automatic reassignments per task (each hop = one record). Default 2. */
+  maxHops?: number;
+  /** Only reassign when the cooldown has at least this long left. Default 300 s. */
+  minCooldownSeconds?: number;
+}
+
+/** One automatic rate-limit reassignment, appended to `context.rateLimitReassignments`. */
+export interface RateLimitReassignmentRecord {
+  /** ISO time of the move. */
+  at: string;
+  /** Agent the task was pinned to (cooling). */
+  from: string;
+  /** Agent the task now runs on. */
+  to: string;
+  /** When `from`'s cooldown ends (ISO), as reported by Store.agentCooldownUntil. */
+  cooldownUntil: string;
+  /** Why `to` was chosen: which pool it came from and whether its family matched. */
+  basis: 'same-family' | 'tier-peer' | 'role-chain';
+  /** Fixed tag so dashboards / audits can filter automatic moves from manual ⇄ Reassign. */
+  reason: 'rate-limited';
+}
+
+/** Outcome of {@link RateLimitReassignConfig} for one task (pure decision). */
+export type RateLimitReassignDecision =
+  | { action: 'reassign'; to: string; record: RateLimitReassignmentRecord }
+  | { action: 'hold'; why: 'not-cooling' | 'opted-out' | 'disabled' | 'max-hops' | 'cooldown-ending' | 'no-eligible-agent' | 'remote-origin' };
 
 /** Config for the orchestrator's autonomous answering of `wait-input` tasks. */
 export interface AutoAnswerConfig {

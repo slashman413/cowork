@@ -98,11 +98,12 @@ test('reassignTask refuses unknown agents and started/finished tasks', () => {
   assert.equal(store.reassignTask('missing', 'local-qwen'), null);
 });
 
-test('dispatcher holds a task pinned to a cooling agent, runs it once reassigned', () => {
+test('dispatcher holds a task pinned to a cooling agent (auto-reassign opted out), runs it once reassigned', () => {
   const { store, config } = makeStore();
   const resetsAt = new Date(Date.now() + 3600e3).toISOString();
   store.setAgentUsage('local-opus', exhausted(resetsAt));
-  const t = mkTask(store, { persona: 'generalist', agent: 'local-opus' });
+  // Per-task opt-out of orchestration.reassignRateLimited keeps the historical hold.
+  const t = mkTask(store, { persona: 'generalist', agent: 'local-opus', autoReassignOnRateLimit: false });
 
   const d = new Dispatcher(config, store, new EventBus());
   const ran: string[] = [];

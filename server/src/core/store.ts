@@ -5,7 +5,7 @@ import path from 'path';
 import matter from 'gray-matter';
 import { v4 as uuidv4 } from 'uuid';
 import { globSync } from 'glob';
-import type { Config, ActiveWorker, Task, DashboardData, PersonaCard, InteractionField, AgentUsage } from '../types.js';
+import type { Config, ActiveWorker, Task, DashboardData, PersonaCard, InteractionField, AgentUsage, RateLimitReassignmentRecord } from '../types.js';
 import type { EventBus } from './events.js';
 import { Roster } from './roster.js';
 import { sharedIntegrations } from './integrations.js';
@@ -1237,11 +1237,17 @@ export class Store {
    * so the next tick plans it afresh. Returns null when the task is gone or has
    * already been claimed / finished (use rerunTask for a failed task).
    */
-  public reassignTask(taskId: string, agent: string): Task | null {
+  public reassignTask(taskId: string, agent: string, opts?: { rateLimitReassignment?: RateLimitReassignmentRecord }): Task | null {
     const task = this.getTask(taskId);
     if (!task || (task.status !== 'pending' && task.status !== 'scheduled')) return null;
     const targetAgent = this.resolveAgentOverride(agent, undefined);
     const ctx: Record<string, any> = { ...(task.context || {}) };
+    // Automatic move off a rate-limited agent (Dispatcher.reassignRateLimitedPending):
+    // append its provenance so the card, audits and the hop bound can see every move.
+    if (opts?.rateLimitReassignment) {
+      const prior = Array.isArray(ctx.rateLimitReassignments) ? ctx.rateLimitReassignments : [];
+      ctx.rateLimitReassignments = [...prior, opts.rateLimitReassignment];
+    }
     delete ctx.agentAuto;
     if (targetAgent) ctx.agent = targetAgent; else delete ctx.agent;
     ctx.attempts = 0;

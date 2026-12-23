@@ -25,6 +25,7 @@ import { extractPrUrls, openedPrUrls, prInScope, prWatchTaskSpec } from './pr-au
 import { shouldSharpenTask, sharpenTask, mergeSharpenedContext } from './sharpener.js';
 import { resolveWorkRoles, workRolesPromptBlock, guessWorkRole, workRoleContext } from './work-roles.js';
 import { taskTier, mergeTierChain, reviewChain, agentFamily, type TierName } from './tiers.js';
+import { decideRateLimitReassign } from './rate-limit-reassign.js';
 import { canonicalAgentId } from '../config.js';
 import { STREAMING_EXECS, streamArgs, createStreamRenderer, claudeUsage, flatUsage, lastAssistantText } from './progress-stream.js';
 import { briefPersona } from './persona-brief.js';
@@ -481,6 +482,82 @@ export class Dispatcher {
     }
   }
 
+  /** Pending tasks whose last auto-reassign found no target → a note for the
+   *  pending card (in memory: a hold writes nothing to the task, so no churn). */
+  private rateLimitHoldNotes = new Map<string, string>();
+
+  /**
+   * AUTOMATIC REASSIGNMENT of pending tasks held on a rate-limited agent
+   * (orchestration.reassignRateLimited, default on). A task PINNED to an agent
+   * that is cooling down used to wait for the window to reset; this phase moves
+   * it to another enabled, non-cooling, capable local agent so the work
+   * continues. The decision is pure (core/rate-limit-reassign.ts); the move goes
+   * through Store.reassignTask, which records provenance on
+   * context.rateLimitReassignments. Runs before the pending scan, so the task
+   * dispatches on its new agent this same tick. Unpinned chain tasks are not
+   * touched — selectRung already steers them past cooling rungs.
+   */
+  private reassignRateLimitedPending(): void {
+    const cfg = this.config.orchestration.reassignRateLimited;
+    if (cfg?.enabled === false) { this.rateLimitHoldNotes.clear(); return; }
+    const agents = this.config.orchestration.agents || {};
+    const now = Date.now();
+    const seen = new Set<string>();
+    for (const t of this.store.listTasks({ status: 'pending' })) {
+      seen.add(t.id);
+      if (this.running.has(t.id) || t.tags?.includes('manual') || this.awaitingHumanInput(t)) continue;
+      const ctx = t.context || {};
+      const raw = typeof ctx.agent === 'string' ? ctx.agent.trim() : '';
+      if (!raw || ctx.agentAuto) continue;                     // only explicit pins are held on a cooling agent
+      const from = canonicalAgentId(this.config, raw);
+      // A pin to an unknown/disabled agent fails closed in planFor — never reroute it.
+      if (!agents[from] || agents[from].disabled) continue;
+      const cooldownUntil = this.store.agentCooldownUntil(from);
+      if (!cooldownUntil) { this.rateLimitHoldNotes.delete(t.id); continue; }
+      const persona = this.resolvePersona(t) || '';
+      const division = typeof ctx.division === 'string' ? ctx.division : undefined;
+      const decision = decideRateLimitReassign({
+        ctx, from, cooldownUntil, now, config: cfg, agents,
+        tierPeers: this.tierPeersOf(from, ctx),
+        roleChain: this.chainFor(persona, division, ctx),
+        isCooling: id => !!this.store.agentCooldownUntil(id),
+        isRunnable: id => agentRunnableHere(this.config, id),
+        hasSlack: id => this.agentLoad(id) < this.agentCap(id),
+        familyOf: id => agentFamily(agents[id], id),
+      });
+      if (decision.action === 'hold') {
+        const why: Record<string, string> = {
+          'no-eligible-agent': 'no other enabled, non-cooling, capable local agent is available',
+          'max-hops': 'this task already hit its reassignment limit',
+        };
+        if (why[decision.why]) this.rateLimitHoldNotes.set(t.id, why[decision.why]);
+        else this.rateLimitHoldNotes.delete(t.id);
+        continue;
+      }
+      const moved = this.store.reassignTask(t.id, decision.to, { rateLimitReassignment: decision.record });
+      if (moved) {
+        this.rateLimitHoldNotes.delete(t.id);
+        console.log(`Dispatcher: auto-reassigned pending task ${t.id} from rate-limited ${from} (cooling until ${cooldownUntil}) to ${decision.to} [${decision.record.basis}] — ${t.title}`);
+      }
+    }
+    for (const id of this.rateLimitHoldNotes.keys()) if (!seen.has(id)) this.rateLimitHoldNotes.delete(id);
+  }
+
+  /** Agents that share an orchestration tier with `agentId` (task's own tier first,
+   *  then strongest first) — the "capable peers" pool for a rate-limit move. */
+  private tierPeersOf(agentId: string, ctx?: Record<string, any>): string[] {
+    const tiers = this.config.orchestration.tiers || {};
+    const own = taskTier(ctx);
+    const order = [own, 'judgment', 'standard', 'mechanical'].filter((x, i, a): x is string => !!x && x !== 'review' && a.indexOf(x) === i);
+    const out: string[] = [];
+    for (const tier of order) {
+      const list = (tiers[tier] || []).map(id => canonicalAgentId(this.config, id));
+      if (!list.includes(agentId)) continue;
+      for (const id of list) if (id !== agentId && !out.includes(id)) out.push(id);
+    }
+    return out;
+  }
+
   /**
    * Pick which rung of a fallback chain to run for a FRESH (unpinned) dispatch,
    * with preference-preserving load balancing.
@@ -656,6 +733,12 @@ export class Dispatcher {
     try { this.autoRerunRateLimited(); }
     catch (e) { console.error('Dispatcher: autoRerunRateLimited failed this tick:', e); }
 
+    // Move pending tasks pinned to a rate-limited agent onto a capable free one
+    // (default-on, per-task opt-out). Before the concurrency gate: the move only
+    // rewrites the pin, so it is useful even when every slot is busy.
+    try { this.reassignRateLimitedPending(); }
+    catch (e) { console.error('Dispatcher: reassignRateLimitedPending failed this tick:', e); }
+
     if (this.running.size >= orch.maxConcurrent) {
       // Still annotate WHY each pending task is waiting, so the dashboard explains
       // the queue even when every execution slot is busy.
@@ -734,7 +817,7 @@ export class Dispatcher {
             // someone reassigns it to another agent from the dashboard.
             if (plan.exec.pinned) {
               const cooling = this.store.agentCooldownUntil(plan.exec.agentId);
-              if (cooling) { this.markPending(task, this.coolingReason(plan.exec.agentId, cooling)); continue; }
+              if (cooling) { this.markPending(task, this.coolingReason(plan.exec.agentId, cooling, task.id)); continue; }
             }
             if (this.agentLoad(plan.exec.agentId) >= this.agentCap(plan.exec.agentId)) {
               this.markPending(task, `Queued — agent \`${plan.exec.agentId}\` is at capacity (${this.agentLoad(plan.exec.agentId)}/${this.agentCap(plan.exec.agentId)} slots). Runs as soon as a slot frees.`);
@@ -749,11 +832,13 @@ export class Dispatcher {
 
   /** Pending-card note for a task held on a rate-limited agent. The dashboard keys
    *  its "Reassign" call-to-action off `context.pendingReason`, so keep the prefix. */
-  private coolingReason(agentId: string, until: string): string {
+  private coolingReason(agentId: string, until: string, taskId?: string): string {
     // until is a UTC ISO-8601 string; render it in the viewer's local time so the
     // pending card matches the dashboard's other rate-limit timestamps (toLocaleString).
     const localUntil = new Date(until).toLocaleString();
-    return `Rate-limited — agent \`${agentId}\` is cooling down until ${localUntil}. It runs then, or use ⇄ Reassign to move it to another agent now.`;
+    const note = taskId ? this.rateLimitHoldNotes.get(taskId) : undefined;
+    return `Rate-limited — agent \`${agentId}\` is cooling down until ${localUntil}. It runs then, or use ⇄ Reassign to move it to another agent now.`
+      + (note ? ` Not auto-reassigned: ${note}.` : '');
   }
 
   /** A remote agent in a chain is left pending for that machine's client to
