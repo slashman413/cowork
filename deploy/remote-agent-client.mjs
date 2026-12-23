@@ -659,7 +659,9 @@ function buildPrompt(task, artDir, inputInfo) {
   // Surface user-supplied context, minus the persona + dispatcher bookkeeping (avoid noise/dupes).
   // inputFiles is rendered as its own section with local paths (below).
   const shown = { ...ctx };
-  for (const k of ['personaPrompt', 'agentAuto', 'remoteWaitSince', 'dispatched', 'attempts', 'personaName', 'ranPersona', 'ranDivision', 'ranAgent', 'isRoster', 'inputFiles']) delete shown[k];
+  // The delivery checklist (stamped by the dispatcher) is rendered as its own section.
+  if (typeof ctx.deliveryPrompt === 'string' && ctx.deliveryPrompt.trim()) lines.push(ctx.deliveryPrompt.trim(), '');
+  for (const k of ['personaPrompt', 'agentAuto', 'remoteWaitSince', 'dispatched', 'attempts', 'personaName', 'ranPersona', 'ranDivision', 'ranAgent', 'isRoster', 'inputFiles', 'delivery', 'deliveryPrompt']) delete shown[k];
   if (Object.keys(shown).length) lines.push('# Context', '```json', JSON.stringify(shown, null, 2), '```', '');
   if (inputInfo && inputInfo.files.length) {
     const maxListed = 50;

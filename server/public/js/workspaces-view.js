@@ -1377,6 +1377,15 @@
           `<option value="${esc(id)}"${id === (ws.defaultAgent || '') ? ' selected' : ''}>${esc(id)}</option>`)).join('');
       const selectedSkills = new Set(ws.pinnedSkills || []);
       const allSkills = this._wsPstack?.skills || [];
+      const dlv = ws.delivery || {};
+      const dlvStages = [
+        ['', 'Off — only do what each message asks'],
+        ['verify', 'Verify (build + tests)'],
+        ['commit', 'Verify → commit'],
+        ['pr', 'Verify → commit → open PR'],
+        ['merge', 'Verify → commit → PR → reviewed merge + sync'],
+        ['deploy', 'Verify → commit → PR → reviewed merge + sync → redeploy'],
+      ].map(([v, label]) => `<option value="${v}"${v === (dlv.through || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
       const taskCount = Number(ws.taskCount) || 0;
       const deleteDesc = (withTasks) => withTasks
         ? 'Deleting this project removes its sessions and permanently deletes all of its tasks and their outputs. Running tasks are stopped.'
@@ -1417,6 +1426,30 @@
                 <label>Pinned vendored pstack skills (always active in this project)</label>
                 <div class="ws-skill-grid" id="ws-s-skills">
                   ${allSkills.map(sk => `<button type="button" class="ws-skill-chip${selectedSkills.has(sk) ? ' is-selected' : ''}" data-ws-skill="${esc(sk)}" aria-pressed="${selectedSkills.has(sk)}">${esc(sk)}</button>`).join('') || '<span style="font-size:12px;color:var(--dsw-label-caption)">No vendored pstack skills found.</span>'}
+                </div>
+              </div>
+              <div class="dsh-inline-field">
+                <label for="ws-s-dlv">Delivery: carry every code change through</label>
+                <select id="ws-s-dlv">${dlvStages}</select>
+              </div>
+              <div class="dsh-inline-drawer-grid">
+                <div class="dsh-inline-field">
+                  <label for="ws-s-dlv-verify">Verify command</label>
+                  <input id="ws-s-dlv-verify" value="${esc(dlv.verifyCommand || '')}" placeholder="repo's documented build + tests">
+                </div>
+                <div class="dsh-inline-field">
+                  <label for="ws-s-dlv-branch">Target branch</label>
+                  <input id="ws-s-dlv-branch" value="${esc(dlv.targetBranch || '')}" placeholder="main">
+                </div>
+              </div>
+              <div class="dsh-inline-drawer-grid">
+                <div class="dsh-inline-field">
+                  <label for="ws-s-dlv-deploy">Deploy command (needed for redeploy)</label>
+                  <input id="ws-s-dlv-deploy" value="${esc(dlv.deployCommand || '')}" placeholder="e.g. deploy/redeploy.sh">
+                </div>
+                <div class="dsh-inline-field">
+                  <label for="ws-s-dlv-live">Live check</label>
+                  <input id="ws-s-dlv-live" value="${esc(dlv.liveCheck || '')}" placeholder="URL or command">
                 </div>
               </div>
               <div class="dsh-inline-err" id="ws-set-err"></div>
@@ -1461,6 +1494,12 @@
             defaultThinking: mainEl.querySelector('#ws-s-thinking').value || null,
             pstackAutoSkills: mainEl.querySelector('#ws-s-pstack').checked,
             pinnedSkills: [...selectedSkills],
+            delivery: (() => {
+              const through = mainEl.querySelector('#ws-s-dlv').value;
+              if (!through) return null;
+              const val = id => mainEl.querySelector(id).value.trim() || undefined;
+              return { through, verifyCommand: val('#ws-s-dlv-verify'), targetBranch: val('#ws-s-dlv-branch'), deployCommand: val('#ws-s-dlv-deploy'), liveCheck: val('#ws-s-dlv-live') };
+            })(),
           });
           this.toast('project saved', 'Updated project settings');
           await this.renderWorkspaces({ soft: true });

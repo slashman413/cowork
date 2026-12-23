@@ -22,6 +22,7 @@ import { renderMethodPrompt } from './methods.js';
 import { sharpenPending, renderSkillPrompt, resolveWorkspaceSessionPstackSkills, renderWorkspaceSessionSkillsPrompt, reviewMode, panelFallbackAcceptance, parseArena, pickArenaAgents, arenaPlan } from './pstack-gates.js';
 import { DEFAULT_COWORK_REPO_ROOT } from './workspaces.js';
 import { extractPrUrls, openedPrUrls, prInScope, prWatchTaskSpec } from './pr-automation.js';
+import { readDeliveryPolicy, renderDeliveryPrompt, deliveryContext, parseDeliveryReport, deliveryGaps, describeDeliveryGaps } from './delivery.js';
 import { shouldSharpenTask, sharpenTask, mergeSharpenedContext } from './sharpener.js';
 import { resolveWorkRoles, workRolesPromptBlock, guessWorkRole, workRoleContext } from './work-roles.js';
 import { taskTier, mergeTierChain, reviewChain, agentFamily, type TierName } from './tiers.js';
@@ -851,6 +852,7 @@ export class Dispatcher {
   private handleRemoteRung(task: Task, plan?: ExecPlan): void {
     if (!plan) return;
     this.stampPersona(task, plan);   // so the remote client runs the roster persona too
+    this.stampDelivery(task);        // …and gets the delivery checklist it will be held to
     if (plan.pinned) return;
     const grace = this.config.orchestration.remoteGraceMs ?? 0;
     const ctx = task.context || {};
@@ -890,6 +892,23 @@ export class Dispatcher {
     const t = this.store.getTask(task.id);
     if (t) {
       t.context = { ...(t.context || {}), personaPrompt: persona, personaName: plan.persona, division: plan.division };
+      this.store.saveTask(t);
+      task.context = t.context;
+    }
+  }
+
+  /** Backstop for tasks given `context.delivery` outside Workspaces (MCP /
+   *  inbox API): persist the rendered checklist onto context.deliveryPrompt for
+   *  a REMOTE client, which builds its own prompt. Workspaces stamps it at
+   *  creation; local runs render it in buildPrompt. Idempotent. */
+  private stampDelivery(task: Task): void {
+    const policy = readDeliveryPolicy(task.context?.delivery);
+    if (!policy) return;
+    const rendered = deliveryContext(policy).deliveryPrompt;
+    if (task.context?.deliveryPrompt === rendered) return;
+    const t = this.store.getTask(task.id);
+    if (t) {
+      t.context = { ...(t.context || {}), deliveryPrompt: rendered };
       this.store.saveTask(t);
       task.context = t.context;
     }
@@ -2340,7 +2359,7 @@ export class Dispatcher {
     // humanInput as a dedicated "answers" section (below), and the brief fields
     // as their own sections — drop them from the raw context dump so they aren't
     // duplicated or lost as noise in the JSON blob.
-    for (const k of ['personaPrompt', 'agentAuto', 'remoteWaitSince', 'dispatched', 'attempts', 'personaName', 'ranPersona', 'ranDivision', 'ranAgent', 'liveAgent', 'liveThinking', 'isRoster', 'inputFiles', 'humanInput', 'awaitingInput', 'inputQuestions', 'backgroundWait', 'specVerdict', 'specFindings', 'gate', 'gateFindings', 'gateReviewFor', 'gateStepKey', 'gateRound', 'gateMaxRounds', 'judgeFamily', 'judgeAgent', 'escalated', 'escalatedAtRound', 'escalatedAgent', 'acceptanceSource', 'outsideCheck', 'deliverable', 'playbook', 'openChoices', 'sharpen', 'usage', 'usageArm', 'workspaceId', 'workspaceName', 'workspacePath', 'sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex', 'pstackSkills', 'pstackSkillReasons', 'autoPstackSkills', ...BRIEF_KEYS]) delete shownCtx[k];
+    for (const k of ['personaPrompt', 'agentAuto', 'remoteWaitSince', 'dispatched', 'attempts', 'personaName', 'ranPersona', 'ranDivision', 'ranAgent', 'liveAgent', 'liveThinking', 'isRoster', 'inputFiles', 'humanInput', 'awaitingInput', 'inputQuestions', 'backgroundWait', 'specVerdict', 'specFindings', 'gate', 'gateFindings', 'gateReviewFor', 'gateStepKey', 'gateRound', 'gateMaxRounds', 'judgeFamily', 'judgeAgent', 'escalated', 'escalatedAtRound', 'escalatedAgent', 'acceptanceSource', 'outsideCheck', 'deliverable', 'playbook', 'openChoices', 'sharpen', 'usage', 'usageArm', 'workspaceId', 'workspaceName', 'workspacePath', 'sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex', 'pstackSkills', 'pstackSkillReasons', 'autoPstackSkills', 'delivery', 'deliveryPrompt', 'deliveryGaps', ...BRIEF_KEYS]) delete shownCtx[k];
     // The brief contract (P0-3 / P1-3) gets its own sections right under the task text.
     // Default timeboxMin = taskTimeoutMs / 60000 - 5 (e.g. 50 min cap → 45 min timebox).
     const timeoutMs = Number(this.config.orchestration?.taskTimeoutMs) || 3_000_000;
@@ -2421,6 +2440,9 @@ export class Dispatcher {
       // G10: context.skill — any vendored pstack skill, by name.
       lines.push(...renderSkillPrompt({ repoRoot, skill: task.context?.skill, isLocal }));
     }
+    // Standing delivery policy (workspace/session/task): verify → commit → PR → merge → deploy.
+    const delivery = readDeliveryPolicy(task.context?.delivery);
+    if (delivery) lines.push(...renderDeliveryPrompt(delivery));
     // S1: tasks with a verify list get a pointer to verification-before-completion.
     lines.push(...renderVerificationSkillPrompt({ context: task.context, isLocal, cfg: this.config.orchestration?.verificationSkill }));
 
@@ -3198,7 +3220,7 @@ export class Dispatcher {
 
   /** P0-2/P0-4: context patch from a result's STATUS/EVIDENCE footer and RULING
    *  lines. Absent fields are written as undefined so a re-run clears a stale flag. */
-  private footerContext(f: StatusFooter, task?: Task, text = ''): Record<string, unknown> {
+  private footerContext(f: StatusFooter, task?: Task, text = '', opts: { checkDelivery?: boolean } = {}): Record<string, unknown> {
     // PS-5 rollup rule: a STATUS: DONE whose dependsOn includes a FAILED task
     // (failed tasks finish as status 'done' with a FAILED result, so
     // depsSatisfied lets their dependents run) is forced to DONE_WITH_CONCERNS
@@ -3211,12 +3233,23 @@ export class Dispatcher {
       status = 'DONE_WITH_CONCERNS';
       concerns = `Rollup gap: depends on failed task(s) ${unaccounted.map(id => id.slice(0, 8)).join(', ')} that the result does not account for (a gap is not a pass).${f.concerns ? ' ' + f.concerns : ''}`;
     }
+    // Delivery policy: an AGENT's DONE result must prove every required stage (or
+    // say it skipped). Human / pipeline completions were never shown the checklist.
+    const delivery = opts.checkDelivery ? readDeliveryPolicy(task?.context?.delivery) : null;
+    const claimsDone = status === 'DONE' || status === 'DONE_WITH_CONCERNS';
+    const gaps = delivery && claimsDone ? deliveryGaps(delivery, parseDeliveryReport(text)) : [];
+    if (gaps.length) {
+      const why = describeDeliveryGaps(gaps);
+      concerns = status === 'DONE_WITH_CONCERNS' && concerns ? `${why} ${concerns}` : why;
+      status = 'DONE_WITH_CONCERNS';
+    }
     return {
       hasEvidence: f.hasEvidence,
       resultStatus: status,
       qualityFlag: status === 'DONE_WITH_CONCERNS' ? 'concerns' : undefined,
       concerns: status === 'DONE_WITH_CONCERNS' ? concerns : undefined,
       unaccountedFailedDeps: unaccounted.length ? unaccounted : undefined,
+      deliveryGaps: gaps.length ? gaps.map(g => g.stage) : undefined,
       blockedReason: f.status === 'BLOCKED' ? f.reason : undefined,
       rulings: f.rulings.length ? f.rulings : undefined
     };
@@ -3394,7 +3427,8 @@ export class Dispatcher {
         return {
           action: 'complete',
           context: {
-            ...this.footerContext(footer, task, text),
+            // A remote agent is held to the checklist only if it was stamped (shown) to it.
+            ...this.footerContext(footer, task, text, { checkDelivery: agents[agentId].location !== 'remote' || typeof task.context?.deliveryPrompt === 'string' }),
             ...(task.context?.specVerdict ? { specVerdict: task.context.specVerdict } : {})
           }
         };
@@ -3871,7 +3905,7 @@ export class Dispatcher {
     // Record which persona/agent ran it on the task itself (item 5) + artifacts.
     const done = this.store.getTask(task.id);
     if (done) {
-      done.context = { ...(done.context || {}), ...(verdict.ok && footer ? this.footerContext(footer, task, output.text) : {}), ranPersona: plan.persona, ranDivision: plan.division, ranAgent: plan.agentId, isRoster: plan.isRoster };
+      done.context = { ...(done.context || {}), ...(verdict.ok && footer ? this.footerContext(footer, task, output.text, { checkDelivery: true }) : {}), ranPersona: plan.persona, ranDivision: plan.division, ranAgent: plan.agentId, isRoster: plan.isRoster };
       if (verdict.ok) this.store.clearAgentRateLimited(plan.agentId);   // it works again
       stampLists(done);
       if (verdict.ok && !blocked) this.notePrUrls(done, output.text);

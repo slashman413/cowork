@@ -20,6 +20,7 @@ import { fileURLToPath } from 'url';
 import { v4 as uuidv4 } from 'uuid';
 import type {
   SessionStatus,
+  SessionDelivery,
   SessionTurn,
   Task,
   Workspace,
@@ -32,6 +33,7 @@ import {
   resolveWorkspaceSessionPstackSkills,
   type ResolvedPstackSkill,
 } from './pstack-gates.js';
+import { deliveryContext, parseDeliveryPolicy, parseSessionDelivery, resolveDeliveryPolicy } from './delivery.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_COWORK_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -64,6 +66,8 @@ export interface CreateWorkspaceInput {
   defaultThinking?: string;
   pstackAutoSkills?: boolean;
   pinnedSkills?: string[];
+  /** Standing delivery policy (see core/delivery.ts). */
+  delivery?: unknown;
 }
 
 export interface UpdateWorkspaceInput {
@@ -75,6 +79,8 @@ export interface UpdateWorkspaceInput {
   defaultThinking?: string | null;
   pstackAutoSkills?: boolean;
   pinnedSkills?: string[];
+  /** A policy object sets it; null clears it. */
+  delivery?: unknown;
   archived?: boolean;
 }
 
@@ -84,6 +90,8 @@ export interface CreateSessionInput {
   thinking?: string;
   autoPstackSkills?: boolean;
   pinnedSkills?: string[];
+  /** Session override: a policy, or 'off'. Absent inherits the workspace's. */
+  delivery?: unknown;
   /** Optional initial prompt: immediately starts Turn 1 in the session. */
   prompt?: string;
   inputs?: Array<{ token?: string; name?: string }>;
@@ -520,6 +528,7 @@ export class Workspaces {
       ...(typeof input.defaultThinking === 'string' && input.defaultThinking.trim() ? { defaultThinking: input.defaultThinking.trim() } : {}),
       pstackAutoSkills: input.pstackAutoSkills !== false,
       ...(sanitizeSkillList(input.pinnedSkills)?.length ? { pinnedSkills: sanitizeSkillList(input.pinnedSkills) } : {}),
+      ...(input.delivery !== undefined && input.delivery !== null ? { delivery: parseDeliveryPolicy(input.delivery) } : {}),
       sessionIds: [],
       createdAt: now,
       updatedAt: now,
@@ -565,6 +574,10 @@ export class Workspaces {
       const skills = sanitizeSkillList(patch.pinnedSkills);
       if (skills && skills.length) ws.pinnedSkills = skills;
       else delete ws.pinnedSkills;
+    }
+    if (patch.delivery !== undefined) {
+      if (patch.delivery === null) delete ws.delivery;
+      else ws.delivery = parseDeliveryPolicy(patch.delivery);
     }
     if (typeof patch.archived === 'boolean') {
       ws.archived = patch.archived;
@@ -685,6 +698,7 @@ export class Workspaces {
       thinking: (typeof input.thinking === 'string' && input.thinking.trim()) ? input.thinking.trim() : ws.defaultThinking,
       autoPstackSkills: input.autoPstackSkills !== undefined ? !!input.autoPstackSkills : ws.pstackAutoSkills !== false,
       ...(sanitizeSkillList(input.pinnedSkills)?.length ? { pinnedSkills: sanitizeSkillList(input.pinnedSkills) } : {}),
+      ...(input.delivery !== undefined && input.delivery !== null ? { delivery: parseSessionDelivery(input.delivery) as SessionDelivery } : {}),
       turns: [],
       activeTaskId: null,
       lastTaskId: null,
@@ -721,6 +735,8 @@ export class Workspaces {
     thinking?: string | null;
     autoPstackSkills?: boolean;
     pinnedSkills?: string[];
+    /** A policy or 'off' overrides the workspace; null goes back to inheriting it. */
+    delivery?: unknown;
     beforeSessionId?: string | null;
   }): WorkspaceSession | null {
     const session = this.getSession(sessionId);
@@ -752,6 +768,11 @@ export class Workspaces {
       const skills = sanitizeSkillList(patch.pinnedSkills);
       if (skills && skills.length) session.pinnedSkills = skills;
       else delete session.pinnedSkills;
+    }
+    if (patch.delivery !== undefined) {
+      const d = parseSessionDelivery(patch.delivery);
+      if (d === null) delete session.delivery;
+      else session.delivery = d;
     }
 
     if (patch.beforeSessionId !== undefined) {
@@ -806,6 +827,7 @@ export class Workspaces {
       thinking: src.thinking,
       autoPstackSkills: src.autoPstackSkills,
       ...(src.pinnedSkills?.length ? { pinnedSkills: [...src.pinnedSkills] } : {}),
+      ...(src.delivery ? { delivery: src.delivery } : {}),
       turns: copiedTurns,
       activeTaskId: null,
       lastTaskId: [...copiedTurns].reverse().find(t => t.taskId)?.taskId || null,
@@ -978,6 +1000,7 @@ export class Workspaces {
 
     const turnIndex = session.turns.length + 1;
     const isFirstTurn = session.turns.length === 0;
+    const delivery = resolveDeliveryPolicy(ws, session);
     if (isFirstTurn && (!session.title || session.title === 'New session')) {
       session.title = deriveSessionTitleFromPrompt(prompt);
     }
@@ -1001,7 +1024,8 @@ export class Workspaces {
       title: session.title,
       turnIndex,
       isResume: input.isResume,
-      extraSkills: input.skills,
+      // A delivery turn always carries the verification discipline its first step needs.
+      extraSkills: [...(input.skills || []), ...(delivery ? ['principle-prove-it-works'] : [])],
     });
     const pstackSkills = resolvedSkills.map(s => s.name);
     const pstackReasons = Object.fromEntries(resolvedSkills.map(s => [s.name, `${s.source}: ${s.reason}`]));
@@ -1065,6 +1089,7 @@ export class Workspaces {
       ...(preferAgent ? { continuedFromAgent: preferAgent } : {}),
       ...(autoRoute && input.prefer && typeof input.prefer === 'object' && !Array.isArray(input.prefer) ? { prefer: input.prefer } : {}),
       ...(chosenThinking ? { thinking: chosenThinking } : {}),
+      ...(delivery ? deliveryContext(delivery) : {}),
     };
 
     const task = this.store.createTask({
@@ -1229,6 +1254,14 @@ export class Workspaces {
     };
     if (!ctx.agent && ws.defaultAgent) ctx.agent = ws.defaultAgent;
     if (!ctx.thinking && ws.defaultThinking) ctx.thinking = ws.defaultThinking;
+    // Workspace tasks inherit the standing delivery policy; a task may set its own or opt out with 'off'.
+    // null / absent inherits, the same as on the workspace and session endpoints.
+    const taskDelivery = ctx.delivery === 'off' ? null
+      : ctx.delivery !== undefined && ctx.delivery !== null ? parseDeliveryPolicy(ctx.delivery)
+      : ws.delivery || null;
+    delete ctx.delivery;
+    delete ctx.deliveryPrompt;
+    if (taskDelivery) Object.assign(ctx, deliveryContext(taskDelivery));
 
     if (ws.pstackAutoSkills !== false && ctx.autoPstackSkills !== false) {
       const resolved = resolveWorkspaceSessionPstackSkills({
