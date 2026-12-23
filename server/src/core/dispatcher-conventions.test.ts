@@ -25,7 +25,7 @@ test('CONVENTIONS.md §6 does not hardcode a host-specific agent or home dir', (
   const text = readFileSync(join(import.meta.dirname, '..', '..', '..', 'CONVENTIONS.md'), 'utf-8');
   const s6 = text.slice(text.indexOf('## 6.'), text.indexOf('## 7.'));
   assert.ok(s6.includes('{{LOCAL_AGENTS}}'));
-  assert.ok(!/local-hermes|\/home\/wayne/.test(s6));
+  assert.ok(!/local-hermes|\/home\/[a-z]/.test(s6));
 });
 
 // This server's registry (2026-12-09): no *-hermes-* agent at all. Task 33b31346

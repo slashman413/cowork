@@ -729,7 +729,7 @@ account default, and auto-detected agents on a model alias (`local-cc-opus` = cl
 
 **Naming convention — the prefix names the machine, `location` names the runner.**
 The `local-`/`remote-` id prefix says **which machine the agent executes on**:
-`local-` = this host (it can see `/home/wayne`, `~/.priv`, the GPU), `remote-` =
+`local-` = this host (it can see the operator's `$HOME`, `~/.priv`, the GPU), `remote-` =
 another machine (`remote-<host>-…`). The separate `location` field says **who
 starts it**: `local` = the dispatcher spawns it, `remote` = a client claims it from
 the inbox. The two usually agree, but not always — `local-codex-*` runs on this

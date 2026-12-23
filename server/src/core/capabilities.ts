@@ -162,7 +162,7 @@ export type RouteConstraint =
   | { kind: 'location'; value: 'local' | 'remote' }      // §6 credential/home-dir tasks → local
   | { kind: 'exec'; value: AgentExec[] }                  // e.g. needs a harness with a CLI flag
   | { kind: 'trait'; value: HarnessTrait }                // e.g. 'skills', 'toolless'
-  | { kind: 'env'; value: string }                        // 'path:/home/wayne/x' | 'secret:NAME' | 'tool:ffmpeg' | 'skill:pdf'
+  | { kind: 'env'; value: string }                        // 'path:/home/user/x' | 'secret:NAME' | 'tool:ffmpeg' | 'skill:pdf'
   | { kind: 'notFamily'; value: ModelFamily }             // cross-family review
   | { kind: 'exclude'; agents: string[] };                // "not this one" (operator Re-route, failed rungs)
 

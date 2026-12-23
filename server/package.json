@@ -10,6 +10,7 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"src/**/*.test.ts\"",
+    "test:plugins": "node ../scripts/test-portal-plugins.mjs",
     "audit-skills": "tsx src/cli/audit-skills.ts",
     "integrate": "tsx src/cli/integrate.ts"
   },
@@ -18,7 +19,7 @@
     "compression": "^1.8.2",
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
-    "glob": "^15.0.2",
+    "glob": "^15.0.9",
     "gray-matter": "^4.0.3",
     "hono": "^4.13.27",
     "pg": "^8.23.1",

@@ -15,7 +15,7 @@
 # client itself is running):
 #
 #   systemd-run --user --collect --unit=cowork-agent-refresh \
-#     ~/workspace/github/slashman413/cowork/deploy/restart-agent-when-idle.sh claude
+#     /path/to/cowork/deploy/restart-agent-when-idle.sh claude
 #
 # Usage: restart-agent-when-idle.sh [<instance>] [<poll-seconds>]
 #   <instance>      systemd template instance (default: claude → cowork-remote-agent@claude)

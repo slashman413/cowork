@@ -30,6 +30,7 @@ test('bad entries are dropped or stripped with an error; good ones survive', () 
     categories: ['Dev', 42, ''],
     services: {
       good: { url: 'http://localhost:1', icon: 'git-fork', order: 2, probe: false },
+      tls: { url: 'https://localhost:2', caCert: '~/certs/ca.crt' },
       self: { url: '/obsidian.html' },
       evil: { url: 'javascript:alert(1)' },
       nourl: { label: 'x' },
@@ -39,11 +40,12 @@ test('bad entries are dropped or stripped with an error; good ones survive', () 
   }, 'mem');
   assert.equal(view.accent, '#2563EB');
   assert.deepEqual(view.categories, ['Dev']);
-  assert.deepEqual(Object.keys(view.services).sort(), ['badunit', 'good', 'self']);
+  assert.deepEqual(Object.keys(view.services).sort(), ['badunit', 'good', 'self', 'tls']);
   assert.equal(view.services.good.order, 2);
   assert.equal(view.services.good.probe, false);
   assert.equal(view.services.badunit.unit, undefined);
   assert.equal(view.services.badunit.icon, undefined);
+  assert.equal(view.services.tls.caCert, '~/certs/ca.crt');
   assert.equal(view.errors.length, 6);
 });
 
@@ -70,4 +72,28 @@ test('a parse error keeps serving the last good catalog and reports it', () => {
   const view = store.get();
   assert.ok(view.services.a);
   assert.equal(view.errors.length, 1);
+});
+
+test('plugin backend: proxy or module, validated; bad backends are dropped with an error', () => {
+  const view = normalizePortal({
+    services: {
+      prox: { url: '/prox.html', backend: { proxy: 'http://127.0.0.1:8791/api/', tokenFile: '~/.config/t.token' } },
+      mod: { url: '/mod.html', backend: { module: 'mod/.server/index.mjs', options: { bin: '/usr/bin/x', n: 2 } } },
+      both: { url: '/b.html', backend: { proxy: 'http://127.0.0.1:1', module: 'b/.server/index.mjs' } },
+      neither: { url: '/n.html', backend: {} },
+      ftp: { url: '/f.html', backend: { proxy: 'ftp://127.0.0.1/' } },
+      escape: { url: '/e.html', backend: { module: '../../etc/evil.mjs' } },
+      abs: { url: '/a.html', backend: { module: '/tmp/evil.mjs' } },
+      notjs: { url: '/j.html', backend: { module: 'j/.server/index.ts' } },
+      badopts: { url: '/o.html', backend: { module: 'o/.server/index.mjs', options: [1] } },
+    },
+  }, 'mem');
+  assert.deepEqual(view.services.prox.backend, { proxy: 'http://127.0.0.1:8791/api', tokenFile: '~/.config/t.token' });
+  assert.deepEqual(view.services.mod.backend, { module: 'mod/.server/index.mjs', options: { bin: '/usr/bin/x', n: 2 } });
+  // The card itself survives a bad backend; only the backend is dropped.
+  for (const k of ['both', 'neither', 'ftp', 'escape', 'abs', 'notjs', 'badopts']) {
+    assert.ok(view.services[k], `${k} card kept`);
+    assert.equal(view.services[k].backend, undefined, `${k} backend dropped`);
+  }
+  assert.equal(view.errors.filter((e) => e.includes('backend')).length, 7);
 });

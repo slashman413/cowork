@@ -1083,16 +1083,47 @@ class App {
   setupSSE() {
     this.sse = new window.SSEClient('/api/events', {
       onStatusChange: (status) => this.updateConnectionStatus(status),
-      onMessage: (data) => this.handleSSEEvent(data)
+      onMessage: (data) => this.handleSSEEvent(data),
+      // The stream came back after a gap (server restart, sleep, network blip,
+      // hidden tab): events in between were lost, so re-fetch the open view
+      // instead of leaving it stale until a manual reload.
+      onReconnect: () => this.resyncAfterReconnect()
     });
     this.sse.connect();
+  }
+
+  resyncAfterReconnect() {
+    this.refreshWorkers();
+    if (this.currentPage?.type === 'goals') { this._goalsSchedule(); return; }
+    if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) { this._wsScheduleRefresh(); return; }
+    clearTimeout(this._rerenderTimer);
+    this._rerenderTimer = setTimeout(() => {
+      const el = document.activeElement;
+      const typing = !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable);
+      if (typing) return;
+      if (this.currentPage?.type === 'tasks') this.renderInbox({ soft: true }).catch(() => {});
+      else this.renderCurrentView();
+    }, 300);
   }
 
   updateConnectionStatus(status) {
     const el = document.getElementById('connection-status');
     if (!el) return;
     const labels = { connected: 'Live', connecting: 'Connecting...', disconnected: 'Disconnected' };
-    el.innerHTML = `<div class="dot ${status}"></div><span>${labels[status] || status}</span>`;
+    // Hot path: handleSSEEvent calls this for every frame, so only touch the DOM
+    // when the state actually changes.
+    if (el.dataset.status !== status) {
+      el.dataset.status = status;
+      el.innerHTML = `<div class="dot ${status}"></div><span>${labels[status] || status}</span>`;
+    }
+    // Hover the badge to see why it last dropped (also: app.sse.diagnostics()).
+    const d = this.sse && this.sse.diagnostics ? this.sse.diagnostics() : null;
+    if (d) {
+      const head = `${labels[status] || status} · ${d.mode === 'shared' ? 'shared stream' : 'per-tab stream'}`
+        + (d.connectedSince && status === 'connected' ? ` · since ${d.connectedSince}` : '')
+        + ` · ${d.reconnects} reconnect${d.reconnects === 1 ? '' : 's'}`;
+      el.title = [head, ...d.history.slice(-6)].join('\n');
+    }
   }
 
   handleSSEEvent(data) {

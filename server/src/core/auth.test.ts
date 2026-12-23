@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { KeylessLog, isLoopbackHost, keyMatches, readCookie, resolveApiKey } from './auth.js';
+import { AUTH_COOKIE, KeylessLog, isLoopbackHost, keyMatches, readCookie, resolveApiKey, requireExplicitKey } from './auth.js';
 
 const tmpKeyFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cowork-auth-')), 'api-key');
 
@@ -67,4 +67,38 @@ test('KeylessLog groups by ip + user agent and reports new callers once', () => 
   const [first, second] = log.list();
   assert.deepEqual([first.ip, first.count, first.lastPath], ['1.1.1.1', 2, '/api/inbox']);
   assert.equal(second.ip, '2.2.2.2');
+});
+
+// ── requireExplicitKey (write gate for mutating plugin-backend routes) ─────
+function runGate(gate: ReturnType<typeof requireExplicitKey>, headers: Record<string, string> = {}) {
+  let status = 200; let body: any; let passed = false;
+  const res = { status(c: number) { status = c; return { json(b: unknown) { body = b; return b; } }; } };
+  gate({ headers }, res, () => { passed = true; });
+  return { status, body, passed };
+}
+
+test('requireExplicitKey refuses when the server has no key (403)', () => {
+  const r = runGate(requireExplicitKey(() => null, 'plugin actions'));
+  assert.equal(r.passed, false);
+  assert.equal(r.status, 403);
+  assert.match(r.body.error, /plugin actions requires server.apiKey/);
+});
+
+test('requireExplicitKey lets a keyless loopback-only server through only when allowed', () => {
+  assert.equal(runGate(requireExplicitKey(() => null, 'x', { allowKeylessLoopback: () => true })).passed, true);
+  assert.equal(runGate(requireExplicitKey(() => null, 'x', { allowKeylessLoopback: () => false })).status, 403);
+});
+
+test('requireExplicitKey rejects keyless and wrong-key requests even in soft mode (401)', () => {
+  const gate = requireExplicitKey(() => 'secret');
+  assert.equal(runGate(gate).status, 401);
+  assert.equal(runGate(gate, { authorization: 'Bearer nope' }).status, 401);
+  assert.equal(runGate(gate, { 'x-api-key': 'nope' }).passed, false);
+});
+
+test('requireExplicitKey accepts bearer, X-API-Key and cookie', () => {
+  const gate = requireExplicitKey(() => 'secret');
+  assert.equal(runGate(gate, { authorization: 'Bearer secret' }).passed, true);
+  assert.equal(runGate(gate, { 'x-api-key': 'secret' }).passed, true);
+  assert.equal(runGate(gate, { cookie: `a=b; ${AUTH_COOKIE}=secret` }).passed, true);
 });

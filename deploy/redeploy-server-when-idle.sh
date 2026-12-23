@@ -25,7 +25,7 @@
 #
 # HOW TO RUN IT (detached, so it outlives the task doing the deploy):
 #   systemd-run --user --collect --unit=cowork-server-redeploy \
-#     ~/workspace/github/slashman413/cowork/deploy/redeploy-server-when-idle.sh
+#     /path/to/cowork/deploy/redeploy-server-when-idle.sh
 #
 #   Launched with systemd-run it lives in its OWN transient scope — not in
 #   cowork-mcp's control group — so restarting cowork-mcp does not kill it.

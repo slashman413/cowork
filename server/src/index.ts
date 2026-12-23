@@ -27,7 +27,7 @@ import { createSSEHandler } from './api/sse.js';
 import { Goals } from './core/goals.js';
 import { SystemMetrics } from './core/system-metrics.js';
 import { UsagePoller, isMeteredExec } from './core/usage-probe.js';
-import { probeServices, unitState } from './core/service-probe.js';
+import { probeServices, unitState, type LocalHealthChecks } from './core/service-probe.js';
 import { PortalStore } from './core/portal-config.js';
 import { activePortalPagesDir, listPortalPages, portalPagesMiddleware } from './core/portal-pages.js';
 import { setChain, ChainEditError, EDITABLE_TIERS, type ChainKind } from './core/chain-edit.js';
@@ -43,8 +43,9 @@ import { sharedIntegrations, defaultAuditTargets, defaultWrapAgent } from './cor
 import { IntegrationJobs, DEFAULT_ADVISE_CHAIN } from './core/integration-jobs.js';
 import { preferAvailable, runnableLocalAgents } from './core/agent-availability.js';
 import { auditPath, mergeReports } from './core/skill-auditor.js';
-import { AUTH_COOKIE, KeylessLog, keyMatches, readCookie, resolveApiKey } from './core/auth.js';
+import { AUTH_COOKIE, KeylessLog, isLoopbackHost, keyMatches, readCookie, requireExplicitKey, resolveApiKey } from './core/auth.js';
 import { ClientGuard } from './core/client-guard.js';
+import { portalBackendsMiddleware } from './core/portal-backends.js';
 
 /**
  * Agents spawned by the dispatcher inherit this process's PATH. A systemd unit's
@@ -149,12 +150,37 @@ async function main() {
     .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   if (loopbackBind || extraHosts.length) {
     const allowedHosts = new Set(['127.0.0.1', 'localhost', '[::1]', ...extraHosts]);
+    // On a non-loopback bind, this machine's own names and addresses are always
+    // legitimate (a rebinding attacker's hostname is never one of them). Computed
+    // per request (cached briefly) so a hostname change, DHCP renewal, VPN or
+    // Tailscale address doesn't need an env edit + restart.
+    let localCache = { at: 0, hosts: new Set<string>() };
+    const loggedHosts = new Set<string>();
+    const localHosts = (): Set<string> => {
+      if (loopbackBind) return localCache.hosts;
+      if (Date.now() - localCache.at < 30_000) return localCache.hosts;
+      const hosts = new Set<string>();
+      const hn = os.hostname().toLowerCase();
+      if (hn) { hosts.add(hn); hosts.add(hn.split('.')[0]); }
+      for (const list of Object.values(os.networkInterfaces())) {
+        for (const a of list || []) {
+          const addr = a.address.toLowerCase().replace(/%.*$/, '');
+          hosts.add(String(a.family) === 'IPv6' || String(a.family) === '6' ? `[${addr}]` : addr);
+        }
+      }
+      localCache = { at: Date.now(), hosts };
+      return hosts;
+    };
     app.use((req, res, next) => {
-      const host = (req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
-      if (allowedHosts.has(host)) return next();
-      res.status(421).json({ error: 'host not allowed' });
+      const host = (req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+      if (allowedHosts.has(host) || localHosts().has(host)) return next();
+      if (!loggedHosts.has(host) && loggedHosts.size < 100) {
+        loggedHosts.add(host);
+        console.warn(`host allowlist: rejected Host "${host}" (add it to COWORK_ALLOWED_HOSTS to allow)`);
+      }
+      res.status(421).json({ error: 'host not allowed', host, hint: 'add this hostname to COWORK_ALLOWED_HOSTS' });
     });
-    console.log(`Host allowlist: ${[...allowedHosts].join(', ')}`);
+    console.log(`Host allowlist: ${[...allowedHosts].join(', ')}${loopbackBind ? '' : ' + this machine\'s hostname/interface IPs'}`);
   }
 
   // API-key auth on /api and /mcp. Required whenever the server listens on a
@@ -476,19 +502,20 @@ async function main() {
   app.get('/api/layout', (_req, res) => res.json(layout.get()));
 
   // ── Service reachability for the Portal (probed from the host) ─────────────
+  const builtinHealthChecks: LocalHealthChecks = {
+    '/api/obsidian': () => {
+      const vault = getObsidianVault(config.obsidian);
+      const ok = !!vault?.available();
+      return ok ? { ok } : { ok, reason: vault ? 'vault not found' : 'disabled' };
+    },
+  };
   app.get('/api/services', async (_req, res) => {
     try {
       const services = portal.get().services;
-      const status = await probeServices(services);
-      // The Obsidian card (portal.json key "obsidian") is served by THIS server,
-      // not a separate port, so its "online" is simply whether the configured
-      // vault exists on disk — fold a synthetic status in instead of an HTTP probe.
-      if (status.obsidian?.enabled) {
-        const vault = getObsidianVault(config.obsidian);
-        const ok = !!vault?.available();
-        status.obsidian = { key: 'obsidian', enabled: !!vault, online: ok, code: null, ms: null,
-          ...(ok ? {} : { reason: vault ? 'vault not found' : 'disabled' }) };
-      }
+      // Features this server serves itself have no port to probe; a Portal
+      // entry opts into one of these checks by naming its path as `probe` in
+      // portal.json (e.g. "probe": "/api/obsidian"). No entry key is named here.
+      const status = await probeServices(services, undefined, builtinHealthChecks);
       // Decorate entries whose config names a systemd --user unit with its
       // runtime + autostart state, so the Portal can show a unit-state chip
       // alongside the reachability dot. "Port answers" and "unit active" are
@@ -994,6 +1021,27 @@ async function main() {
     const scrubbed = removeAgentCascade(config, req.params.id);
     res.json({ ok: true, id: req.params.id, agents_scrubbed: scrubbed });
   });
+
+  // ── Portal plugin backends: /api/<portal key>/* (core/portal-backends.ts) ──
+  // A page plugin's server half is declared in portal.json (`backend`: a proxy
+  // to a local service, or a module inside its ~/.cowork/portal-pages dir) and
+  // hot-reloaded with the catalog. No plugin is named in this source. Mounted
+  // after every built-in /api route so a built-in always wins a name clash.
+  app.use('/api', portalBackendsMiddleware({
+    services: () => portal.get().services,
+    pagesDir: () => portalPagesDir,
+    requireKey: requireExplicitKey(() => config.server.apiKey, 'Portal plugin actions',
+      { allowKeylessLoopback: () => isLoopbackHost(config.server.host) }) as express.RequestHandler,
+    // Plugins that take a secret in the body (a sudo password) refuse cleartext
+    // transport on a network bind; loopback (or a TLS proxy in front) is fine.
+    requireTls: (_req, res, next) => {
+      if (!config.server.tls && !isLoopbackHost(config.server.host)) {
+        res.status(403).json({ error: 'this action needs TLS (server.tls) when the server listens on a network address', code: 'tls-required' });
+        return;
+      }
+      next();
+    },
+  }));
 
   // Graceful shutdown for systemd (SIGTERM) and Ctrl-C (SIGINT)
   const shutdown = (signal: string) => {

@@ -20,7 +20,7 @@ test('formatStartupBanner includes trusted domain endpoints and GitHub star CTA'
   assert.match(text, /https:\/\/cowork\.tailnet\.ts\.net:6868\//);
   assert.match(text, /http:\/\/localhost:6868\//);
   assert.ok(text.includes(COWORK_GITHUB_REPO_URL));
-  assert.match(text, /Star on GitHub: https:\/\/github\.com\/slashman413\/cowork/);
+  assert.ok(text.includes(`Star on GitHub: ${COWORK_GITHUB_REPO_URL}`));
 });
 
 test('formatStartupBanner includes local HTTP/TLS endpoints and GitHub star CTA', () => {
@@ -37,9 +37,10 @@ test('web dashboard header includes a non-intrusive GitHub star CTA link', () =>
   const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(PUBLIC_DIR, 'css/style.css'), 'utf8');
 
+  const repoUrl = COWORK_GITHUB_REPO_URL.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   assert.match(
     html,
-    /<header class="topbar">[\s\S]*?<div class="header-actions">[\s\S]*?<a id="github-star-cta" class="header-star-cta" href="https:\/\/github\.com\/slashman413\/cowork" target="_blank" rel="noopener noreferrer"/,
+    new RegExp(`<header class="topbar">[\\s\\S]*?<div class="header-actions">[\\s\\S]*?<a id="github-star-cta" class="header-star-cta" href="${repoUrl}" target="_blank" rel="noopener noreferrer"`),
   );
   assert.match(html, /data-lucide="star"/);
   assert.match(css, /\.header-star-cta\s*\{/);
