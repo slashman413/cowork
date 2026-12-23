@@ -66,19 +66,33 @@ glass.
 
 ## Registered Local Agents (via `agy.env`)
 
-One agent per model family in `agy models` (catalog as of agy 1.5.9, 2026-11-16). Gemini 4 Argon has its own weekly
-quota, separate from the Gemini Models group (see the dashboard's agy meter). The 2026-11 catalog also lists
-`gemini-4-hydrogen` (low/medium/high/xhigh) and `gemini-pro-orchestrator-g1-pro`; no agent is registered for
-them yet — add one via the AGENTS list in `agy.env` if you want to route to them. Re-check with `agy models`
-when Antigravity rotates models; retired ids resolve via `AGENT_ID_ALIASES` in `server/src/config.ts`.
+One agent per model family in `agy models` (catalog re-checked with agy 1.6.1, 2026-12-19 — 23 slugs across 8
+families, all registered below; Gemini Helium is new, and `gemini-pro-orchestrator-argon` is no longer listed). **2026-11-30: Google removed Gemini 4 Argon, Gemini 3.8 Flash, GPT-OSS-120b and
+Claude 4.6 from Antigravity** (antigravity.google/docs/models), so their agents are retired and alias via
+`AGENT_ID_ALIASES` in `server/src/config.ts`: `local-agy-gemini-3.8-flash` and `local-agy-gpt-oss-120b` →
+`local-agy-gemini-4-hydrogen`, `local-agy-gemini-4-argon` → `local-agy-gemini-4-carbon`,
+`local-agy-gemini-pro-orchestrator-argon` → `local-agy-gemini-pro-orchestrator`, and retired
+`gemini-pro-orchestrator-g1-pro` → `local-agy-gemini-pro-orchestrator-neon`. Quota is two pools, each with a
+weekly limit plus a 5-hour window that applies only while the weekly limit has headroom: `Gemini Models`
+(Neon, Carbon, Helium, Hydrogen; drawn down at API pricing, so Neon burns fastest) and `Claude and GPT models`
+(Claude Opus/Sonnet 5.5, on a separate fixed limit). Helium and Hydrogen are on every plan; Helium is the Free/Plus default. Re-check with `agy models` when Antigravity rotates models.
 
 | Agent ID | Model | Location |
 |----------|-------|----------|
-| `local-agy-gemini-4-argon` | Gemini 4 Argon | local |
-| `local-agy-gemini-3.8-flash` | Gemini 3.8 Flash | local |
-| `local-agy-claude-opus-5-5` | Claude Opus 5.5 | local |
-| `local-agy-claude-sonnet-5-5` | Claude Sonnet 5.5 | local |
-| `local-agy-gpt-oss-120b` | GPT-OSS 120B | local |
+| `local-agy-gemini-4-neon` | Gemini 4 Neon (low/medium/high/xhigh) | local |
+| `local-agy-gemini-4-carbon` | Gemini 4 Carbon (low/medium/high) | local |
+| `local-agy-gemini-4-hydrogen` | Gemini 4 Hydrogen (low/medium/high/xhigh) | local |
+| `local-agy-gemini-helium` | Gemini Helium (low/medium/high/xhigh) | local |
+| `local-agy-gemini-pro-orchestrator-neon` | Orchestrator (Neon) | local |
+| `local-agy-gemini-pro-orchestrator` | Orchestrator (Carbon) | local |
+| `local-agy-claude-opus-5-5` | Claude Opus 5.5 (low/medium/high) | local |
+| `local-agy-claude-sonnet-5-5` | Claude Sonnet 5.5 (low/medium/high) | local |
+
+> **agy meter & token plumbing (2026-11):** since agy 1.5.9 the OAuth token lives in the GNOME keyring
+> (`login.keyring`, item `login/1`, service=`gemini`, username=`antigravity`), not on disk. Both
+> `server/src/core/usage-probe.ts` and `deploy/remote-agent-client.mjs` fall back to reading the keyring
+> via `org.freedesktop.secrets` D-Bus automatically (refreshing with `~/.cowork/oauth-clients.env` when
+> needed) if `~/.gemini/antigravity-cli/antigravity-oauth-token` is absent.
 
 ---
 
@@ -127,18 +141,20 @@ register_agent(
   platform="antigravity",
   agent_name="local",
   capabilities=[
-    "local-agy-gemini-4-argon",
-    "local-agy-gemini-3.8-flash",
+    "local-agy-gemini-4-neon",
+    "local-agy-gemini-4-carbon",
+    "local-agy-gemini-4-hydrogen",
+    "local-agy-gemini-helium",
     "local-agy-claude-opus-5-5",
-    "local-agy-claude-sonnet-5-5",
-    "local-agy-gpt-oss-120b"
+    "local-agy-claude-sonnet-5-5"
   ],
   agents=[
-    {"id": "local-agy-gemini-4-argon",        "location": "local", "exec": "agy", "model": "gemini-4-argon"},
-    {"id": "local-agy-gemini-3.8-flash",      "location": "local", "exec": "agy", "model": "gemini-3.8-flash"},
-    {"id": "local-agy-claude-opus-5-5",        "location": "local", "exec": "agy", "model": "claude-opus-5-5"},
-    {"id": "local-agy-claude-sonnet-5-5",      "location": "local", "exec": "agy", "model": "claude-sonnet-5-5"},
-    {"id": "local-agy-gpt-oss-120b",        "location": "local", "exec": "agy", "model": "gpt-oss-120b"}
+    {"id": "local-agy-gemini-4-neon",      "location": "local", "exec": "agy", "model": "gemini-4-neon"},
+    {"id": "local-agy-gemini-4-carbon",    "location": "local", "exec": "agy", "model": "gemini-4-carbon"},
+    {"id": "local-agy-gemini-4-hydrogen",  "location": "local", "exec": "agy", "model": "gemini-4-hydrogen"},
+    {"id": "local-agy-gemini-helium",      "location": "local", "exec": "agy", "model": "gemini-helium"},
+    {"id": "local-agy-claude-opus-5-5",    "location": "local", "exec": "agy", "model": "claude-opus-5-5"},
+    {"id": "local-agy-claude-sonnet-5-5",  "location": "local", "exec": "agy", "model": "claude-sonnet-5-5"}
   ]
 )
 ```
@@ -208,7 +224,7 @@ persona unless the agent sets `personaRouting: "never"`.
 
 `config.json → orchestration.agents` (`GET /api/agents`) — the execution identities a
 chain references: `local-hermes-qwen3.8-27b` (Hermes),
-`local-cc-opus-5-5/-sonnet-5-5/-fable-5-1` (Claude), `local-agy-*` (Antigravity/Gemini),
+`local-cc-opus-5-5/-sonnet-5-5/-fable-5-2` (Claude), `local-agy-*` (Antigravity/Gemini),
 `local-comfy-ltx` (LTX video), `remote-<host>-…`. **Local** agents
 the dispatcher spawns; **remote** agents it leaves `pending` for that machine's client
 to claim.
@@ -241,12 +257,12 @@ lifecycle:
 {
   "platform": "antigravity",
   "agent_name": "local",
-  "capabilities": ["local-agy-gemini-3.8-flash"],
+  "capabilities": ["local-agy-gemini-4-hydrogen"],
   "agents": [{
-    "id": "local-agy-gemini-3.8-flash",
+    "id": "local-agy-gemini-4-hydrogen",
     "location": "local",
     "exec": "agy",
-    "model": "gemini-3.8-flash"
+    "model": "gemini-4-hydrogen"
   }]
 }
 ```

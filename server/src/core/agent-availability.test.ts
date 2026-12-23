@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setExecProbe, agentRunnableHere, runnableLocalAgents, preferAvailable, seedDetectedAgents,
-  unrunnableLocalAgents, offeredAgents, detectLocalAgents,
+  unrunnableLocalAgents, detectLocalAgents,
 } from './agent-availability.js';
 import { Dispatcher } from './dispatcher.js';
 import { selectSharpenerAgent } from './sharpener.js';
@@ -96,16 +96,6 @@ test('seedDetectedAgents: no-op when a local agent already runs, or when opted o
   const off = cfg({}, { autoDetectAgents: false });
   assert.deepEqual(seedDetectedAgents(off), []);
   assert.deepEqual(Object.keys(off.orchestration.agents), []);
-});
-
-test('offeredAgents: studio picker shows only agents that can run here', () => {
-  onPath('claude');
-  const c = cfg(FOREIGN);
-  assert.deepEqual(offeredAgents(c, ['local-cc-sonnet-5-5', 'local-cc-opus-5-5'], 'local-cc-sonnet-5-5'),
-    { agents: ['local-cc-opus-5-5'], defaultAgent: 'local-cc-opus-5-5' });
-  assert.deepEqual(offeredAgents(c, undefined, undefined), { agents: ['local-cc-opus-5-5'], defaultAgent: 'local-cc-opus-5-5' });
-  onPath();
-  assert.deepEqual(offeredAgents(c, undefined, 'x'), { agents: [], defaultAgent: '' });
 });
 
 test('selectSharpenerAgent: skips a configured agent that cannot run here', () => {

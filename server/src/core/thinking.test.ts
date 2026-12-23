@@ -30,6 +30,8 @@ test('agyModelSlug builds the catalog slug: default medium, clamp to high, singl
   assert.equal(agyModelSlug('gemini-pro-orchestrator-argon', 'medium'), 'gemini-pro-orchestrator-argon');
   assert.equal(agyModelSlug('gemini-4-neon', 'xhigh'), 'gemini-4-neon-xhigh', 'neon offers xhigh');
   assert.equal(agyModelSlug('gemini-4-hydrogen', 'max'), 'gemini-4-hydrogen-xhigh');
+  assert.equal(agyModelSlug('gemini-helium', 'max'), 'gemini-helium-xhigh', 'helium offers xhigh');
+  assert.equal(agyModelSlug('gemini-helium'), 'gemini-helium-medium');
   assert.equal(agyModelSlug('gemini-4-carbon', 'xhigh'), 'gemini-4-carbon-high', 'carbon tops out at high');
   assert.equal(agyModelSlug('gemini-4-argon', 'xhigh'), 'gemini-4-argon-high', 'argon tops out at high');
 });

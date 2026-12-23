@@ -56,7 +56,7 @@ const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const AGY_QUOTA_HOSTS = ['daily-cloudcode-pa.googleapis.com', 'cloudcode-pa.googleapis.com'];
 // Used when `agy --version` can't be read (agy not on PATH here). The backend
 // gates model quota groups on a minimum CLI version, so keep this current.
-const AGY_FALLBACK_VERSION = '1.5.27';
+const AGY_FALLBACK_VERSION = '1.6.1';
 
 /** The User-Agent agy itself sends for a given agy version (fallback when
  *  unknown). AGY_USER_AGENT overrides it. Exported for tests. */
@@ -461,16 +461,18 @@ export function agyWindowMatchesModel(modelOrAgentId: string, w: AgentUsageWindo
   if (isArgonWindow) return isArgonModel;
   if (isArgonModel && !isOrchestrator) return groupModels.some(gm => gm.includes('argon'));
 
-  // 1b. Dedicated Neon / Carbon / Hydrogen window (if partitioned separately by group/title)
+  // 1b. Dedicated Neon / Carbon / Hydrogen / Helium window (if partitioned separately by group/title)
   const isNeonWindow = group.includes('neon') || title.includes('neon');
   if (isNeonWindow) return target.includes('neon');
   const isCarbonWindow = group.includes('carbon') || title.includes('carbon');
   if (isCarbonWindow) return target.includes('carbon');
   const isHydrogenWindow = group.includes('hydrogen') || title.includes('hydrogen');
   if (isHydrogenWindow) return target.includes('hydrogen');
+  const isHeliumWindow = group.includes('helium') || title.includes('helium');
+  if (isHeliumWindow) return target.includes('helium');
 
-  // 2. Standard Gemini models (Gemini 4 Neon, Carbon, Hydrogen, 3.8 Flash, Pro, Orchestrators)
-  if (target.includes('gemini') || target.includes('neon') || target.includes('carbon') || target.includes('hydrogen') || target.includes('flash')) {
+  // 2. Standard Gemini models (Gemini Neon, Carbon, Hydrogen, Helium, 3.8 Flash, Pro, Orchestrators)
+  if (target.includes('gemini') || target.includes('neon') || target.includes('carbon') || target.includes('hydrogen') || target.includes('helium') || target.includes('flash')) {
     return group.includes('gemini');
   }
 
