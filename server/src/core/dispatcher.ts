@@ -22,6 +22,7 @@ import { renderMethodPrompt } from './methods.js';
 import { sharpenPending, renderSkillPrompt, resolveWorkspaceSessionPstackSkills, renderWorkspaceSessionSkillsPrompt, reviewMode, panelFallbackAcceptance, parseArena, pickArenaAgents, arenaPlan } from './pstack-gates.js';
 import { DEFAULT_COWORK_REPO_ROOT } from './workspaces.js';
 import { extractPrUrls, openedPrUrls, prInScope, prWatchTaskSpec } from './pr-automation.js';
+import { readDeliveryPolicy, renderDeliveryPrompt, parseDeliveryReport, deliveryGaps, describeDeliveryGaps } from './delivery.js';
 import { shouldSharpenTask, sharpenTask, mergeSharpenedContext } from './sharpener.js';
 import { resolveWorkRoles, workRolesPromptBlock, guessWorkRole, workRoleContext } from './work-roles.js';
 import { taskTier, mergeTierChain, reviewChain, agentFamily, type TierName } from './tiers.js';
@@ -2340,7 +2341,7 @@ export class Dispatcher {
     // humanInput as a dedicated "answers" section (below), and the brief fields
     // as their own sections — drop them from the raw context dump so they aren't
     // duplicated or lost as noise in the JSON blob.
-    for (const k of ['personaPrompt', 'agentAuto', 'remoteWaitSince', 'dispatched', 'attempts', 'personaName', 'ranPersona', 'ranDivision', 'ranAgent', 'liveAgent', 'liveThinking', 'isRoster', 'inputFiles', 'humanInput', 'awaitingInput', 'inputQuestions', 'backgroundWait', 'specVerdict', 'specFindings', 'gate', 'gateFindings', 'gateReviewFor', 'gateStepKey', 'gateRound', 'gateMaxRounds', 'judgeFamily', 'judgeAgent', 'escalated', 'escalatedAtRound', 'escalatedAgent', 'acceptanceSource', 'outsideCheck', 'deliverable', 'playbook', 'openChoices', 'sharpen', 'usage', 'usageArm', 'workspaceId', 'workspaceName', 'workspacePath', 'sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex', 'pstackSkills', 'pstackSkillReasons', 'autoPstackSkills', ...BRIEF_KEYS]) delete shownCtx[k];
+    for (const k of ['personaPrompt', 'agentAuto', 'remoteWaitSince', 'dispatched', 'attempts', 'personaName', 'ranPersona', 'ranDivision', 'ranAgent', 'liveAgent', 'liveThinking', 'isRoster', 'inputFiles', 'humanInput', 'awaitingInput', 'inputQuestions', 'backgroundWait', 'specVerdict', 'specFindings', 'gate', 'gateFindings', 'gateReviewFor', 'gateStepKey', 'gateRound', 'gateMaxRounds', 'judgeFamily', 'judgeAgent', 'escalated', 'escalatedAtRound', 'escalatedAgent', 'acceptanceSource', 'outsideCheck', 'deliverable', 'playbook', 'openChoices', 'sharpen', 'usage', 'usageArm', 'workspaceId', 'workspaceName', 'workspacePath', 'sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex', 'pstackSkills', 'pstackSkillReasons', 'autoPstackSkills', 'delivery', 'deliveryGaps', ...BRIEF_KEYS]) delete shownCtx[k];
     // The brief contract (P0-3 / P1-3) gets its own sections right under the task text.
     // Default timeboxMin = taskTimeoutMs / 60000 - 5 (e.g. 50 min cap → 45 min timebox).
     const timeoutMs = Number(this.config.orchestration?.taskTimeoutMs) || 3_000_000;
@@ -2421,6 +2422,9 @@ export class Dispatcher {
       // G10: context.skill — any vendored pstack skill, by name.
       lines.push(...renderSkillPrompt({ repoRoot, skill: task.context?.skill, isLocal }));
     }
+    // Standing delivery policy (workspace/session/task): verify → commit → PR → merge → deploy.
+    const delivery = readDeliveryPolicy(task.context?.delivery);
+    if (delivery) lines.push(...renderDeliveryPrompt(delivery));
     // S1: tasks with a verify list get a pointer to verification-before-completion.
     lines.push(...renderVerificationSkillPrompt({ context: task.context, isLocal, cfg: this.config.orchestration?.verificationSkill }));
 
@@ -3211,12 +3215,21 @@ export class Dispatcher {
       status = 'DONE_WITH_CONCERNS';
       concerns = `Rollup gap: depends on failed task(s) ${unaccounted.map(id => id.slice(0, 8)).join(', ')} that the result does not account for (a gap is not a pass).${f.concerns ? ' ' + f.concerns : ''}`;
     }
+    // Delivery policy: a DONE result must prove every required stage (or say it skipped).
+    const delivery = readDeliveryPolicy(task?.context?.delivery);
+    const gaps = delivery && status !== 'BLOCKED' ? deliveryGaps(delivery, parseDeliveryReport(text)) : [];
+    if (gaps.length) {
+      const why = describeDeliveryGaps(gaps);
+      concerns = status === 'DONE_WITH_CONCERNS' && concerns ? `${why} ${concerns}` : why;
+      status = 'DONE_WITH_CONCERNS';
+    }
     return {
       hasEvidence: f.hasEvidence,
       resultStatus: status,
       qualityFlag: status === 'DONE_WITH_CONCERNS' ? 'concerns' : undefined,
       concerns: status === 'DONE_WITH_CONCERNS' ? concerns : undefined,
       unaccountedFailedDeps: unaccounted.length ? unaccounted : undefined,
+      deliveryGaps: gaps.length ? gaps.map(g => g.stage) : undefined,
       blockedReason: f.status === 'BLOCKED' ? f.reason : undefined,
       rulings: f.rulings.length ? f.rulings : undefined
     };

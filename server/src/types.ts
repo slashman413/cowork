@@ -987,6 +987,26 @@ export interface SessionTurn {
   completedAt?: string;
 }
 
+/** A delivery stage. Ordered verify < commit < pr < merge < deploy (see core/delivery.ts). */
+export type DeliveryStage = 'verify' | 'commit' | 'pr' | 'merge' | 'deploy';
+
+/** Standing "carry every code change through <through>" policy (core/delivery.ts). */
+export interface DeliveryPolicy {
+  /** The last stage every code-changing turn is carried through; earlier stages are implied. */
+  through: DeliveryStage;
+  /** Command that proves the change works (default: the repo's documented build + tests). */
+  verifyCommand?: string;
+  /** Branch PRs target and the local checkout is synced to (default `main`). */
+  targetBranch?: string;
+  /** Command that makes the merged code live. Required when `through` is `deploy`. */
+  deployCommand?: string;
+  /** How to prove the deploy is live (a URL or a command). */
+  liveCheck?: string;
+}
+
+/** Session override: absent = inherit the workspace policy, 'off' = no delivery. */
+export type SessionDelivery = DeliveryPolicy | 'off';
+
 export interface WorkspaceSession {
   id: string;
   workspaceId: string;
@@ -1000,6 +1020,8 @@ export interface WorkspaceSession {
   autoPstackSkills: boolean;
   /** Extra vendored pstack skills always injected into every turn of this session. */
   pinnedSkills?: string[];
+  /** Delivery override for this session (absent = inherit the workspace's). */
+  delivery?: SessionDelivery;
   turns: SessionTurn[];
   activeTaskId?: string | null;
   lastTaskId?: string | null;
@@ -1022,6 +1044,8 @@ export interface Workspace {
   pstackAutoSkills: boolean;
   /** Optional workspace-level pinned vendored pstack skills. */
   pinnedSkills?: string[];
+  /** Standing delivery policy applied to every session turn (absent = none). */
+  delivery?: DeliveryPolicy;
   /** Ordered session IDs belonging to this workspace (manual order, newest prepended). */
   sessionIds: string[];
   archived?: boolean;
