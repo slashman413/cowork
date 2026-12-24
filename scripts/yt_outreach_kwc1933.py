@@ -150,6 +150,19 @@ _EMOJI_RE = re.compile(
     "\U00002600-\U000026FF\U00002700-\U000027BF]+"
 )
 
+# Invisible control/formatting chars that leak into quoted YouTube text
+# (zero-width spaces & joins, bidi embeddings/overrides/isolates, word
+# joiner, invisible operators, soft hyphen, BOM). Stripping them keeps a
+# quoted snippet from carrying characters readers would never see typed.
+_INVISIBLE_RE = re.compile(
+    "[\u200b-\u200f\u202a-\u202e\u2060-\u2065\u2066-\u2069\ufeff\u00ad]"
+)
+
+
+def _strip_invisible(text):
+    """Remove invisible zero-width/bidi/control chars (not emoji)."""
+    return _INVISIBLE_RE.sub("", text)
+
 
 def pick_topic_words(title, description):
     """Pull 1-3 concrete topic words out of the video's own metadata.
@@ -234,21 +247,35 @@ def make_comment(video, rng, used_openers=None, used_questions=None,
     return text, mentions
 
 
-def make_reply(their_comment_text, rng):
+def make_reply(their_comment_text, rng, used_openers=None, used_closes=None):
     """Draft a warm, empathetic reply to someone who replied to our comment."""
-    opener = rng.choice(REPLY_OPENERS)
-    closer = rng.choice(REPLY_CLOSES)
+    if used_openers is not None and used_closes is not None:
+        opener = _pick_unused(REPLY_OPENERS, used_openers, rng)
+        closer = _pick_unused(REPLY_CLOSES, used_closes, rng)
+    else:
+        opener = rng.choice(REPLY_OPENERS)
+        closer = rng.choice(REPLY_CLOSES)
     # Extract a short fragment from their comment for reference, stripping
     # zero-width/BOM chars (YouTube reply text often starts with them) so the
     # ^-anchored mention strip below actually fires.
     raw = (their_comment_text or "").strip()
-    raw = raw.replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").replace("\ufeff", "")
-    raw = re.sub(r"^(@\S+\s*)+", "", raw).strip()
+    raw = _strip_invisible(raw)
+    # Strip leading @mentions, but ONLY the ASCII handle token — a CJK
+    # sentence glued onto the mention (e.g. "@kwc1933一起加油") must keep its
+    # text, otherwise the quote collapses to a broken empty 「」.
+    raw = re.sub(r"^(@[A-Za-z0-9_.\-]+\s*)+", "", raw).strip()
     if len(raw) > 20:
         snippet = raw[:20].rstrip() + "..."
     else:
         snippet = raw
-    text = f"{opener}你说的「{snippet}」这块我也遇到过，{closer}"
+    snippet = _strip_emoji(snippet).strip()
+    if snippet:
+        text = f"{opener}你說「{snippet}」，這塊我也遇到過，{closer}"
+    else:
+        # No quotable text (empty reply, mention-only, emoji-only): fall
+        # back to a no-quote thanks so we never post a broken-looking
+        # empty quote 「」.
+        text = f"{opener}謝謝你花時間回應，{closer}"
     text = _strip_emoji(text)
     _check_banned(text)
     return text
@@ -298,7 +325,9 @@ def api(path, params=None, token=None, body=None, method="GET"):
         if body is not None:
             req.add_header("Content-Type", "application/json")
         try:
-            return json.load(urllib.request.urlopen(req))
+            resp = urllib.request.urlopen(req)
+            body = resp.read()
+            return json.loads(body.decode("utf-8")) if body else None
         except urllib.error.HTTPError as e:
             if attempt == 1 and e.code in (401, 403):
                 try:
@@ -525,6 +554,18 @@ def main(argv=None):
                           "hours_window": args.hours}, indent=2))
         return 1
 
+    # Skip videos from our own channel — commenting on your own video is a
+    # no-op that wastes a post slot and looks odd to a reviewer.
+    own = [v for v in vids if details.get(v, {}).get("channel_id") == MY_CHANNEL_ID]
+    if own:
+        vids = [v for v in vids if v not in own]
+        for v in own:
+            details.pop(v, None)
+        if not vids:
+            print(json.dumps({"error": "all candidates are our own channel's videos",
+                              "skipped_own": own}, indent=2))
+            return 1
+
     # --- Dedupe ---
     history = load_history()
     fresh = [v for v in vids if not in_cooldown(history, v, now)]
@@ -546,10 +587,12 @@ def main(argv=None):
             missing_vids = [rp["video_id"] for rp in new_replies if rp["video_id"] not in details]
             if missing_vids:
                 details.update(video_details(tok, missing_vids))
+            used_reply_openers, used_reply_closes = set(), set()
             for rp in new_replies:
                 if rp["video_id"] in skip:
                     continue
-                reply_text = make_reply(rp["reply_text"], rng)
+                reply_text = make_reply(rp["reply_text"], rng,
+                                        used_reply_openers, used_reply_closes)
                 reply_records.append({
                     "video_id": rp["video_id"],
                     "video_url": f"https://www.youtube.com/watch?v={rp['video_id']}",
