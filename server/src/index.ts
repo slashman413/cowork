@@ -1049,7 +1049,9 @@ async function main() {
     services: () => portal.get().services,
     pagesDir: () => portalPagesDir,
     requireKey: requireExplicitKey(() => config.server.apiKey, 'Portal plugin actions',
-      { allowKeylessLoopback: () => isLoopbackHost(config.server.host) }) as express.RequestHandler,
+      { allowKeylessLoopback: () => isLoopbackHost(config.server.host),
+        // Follow the keyless opt-out (soft mode or open opt-out) like the global /api check does.
+        allowKeyless: () => !!auth.soft || !!auth.openOptOut }) as express.RequestHandler,
     // Plugins that take a secret in the body (a sudo password) refuse cleartext
     // transport on a network bind; loopback (or a TLS proxy in front) is fine.
     requireTls: (_req, res, next) => {
