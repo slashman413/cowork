@@ -869,6 +869,8 @@ Dispatcher status: `GET /api/dispatcher`. Tune `orchestration.maxConcurrent` /
 
 ## Deployment (systemd) & Remote Access
 
+> **Running a local model next to the hub?** The maintainer's own Cowork hub runs on an NVIDIA DGX Spark (GB10) beside a local SGLang model. Measured sizing data for that box: [Which LLMs fit a DGX Spark 128GB (4B to 120B, peak memory and tok/s)](https://slashmantools.us/blog/dgx-spark-which-llms-fit-128gb/) · setup: [GB10 local LLM server checklist](https://slashmantools.us/blog/gb10-local-llm-server-checklist/).
+
 Easiest — `deploy/install-server.sh` generates and enables the user service with this
 machine's resolved node path and working dir:
 
