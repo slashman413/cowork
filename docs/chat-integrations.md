@@ -6,10 +6,10 @@ Cowork can take tasks from chat and post results back. Each provider supports th
 |---|---|---|
 | Create a task | `run <prompt>` (Telegram: `/run <prompt>`) | `/cowork run prompt:<…>` |
 | Status | `status [task-id]` — no id lists your recent chat tasks | `/cowork status [task]` |
-| Answer an agent's question | `answer <task-id> [#n] <text>` | `/cowork answer task:<id> text:<…> [question:n]` |
+| Answer an agent's question | `answer <task-id> <text>`; for several questions, `answer <task-id> #1 <text> #2 <text>` | `/cowork answer task:<id> text:<…> [question:n]` |
 | Find your user id | `whoami` | `/cowork whoami` |
 
-Task ids can be the 8-character short id. Cowork posts **one** message when a task needs your input, and **one** when it finishes (done, failed or rejected). Each message includes a link to `<dashboardUrl>/#tasks/<id>`.
+Task ids can be the 8-character short id. When an agent asks several questions, you can answer them one at a time. Cowork holds partial answers and resumes the task once every required question has an answer. Cowork posts **one** message when a task needs your input, and **one** when it finishes (done, failed or rejected). Each message includes a link to `<dashboardUrl>/#tasks/<id>`.
 
 Code: `server/src/chat/` (shared core in `service.ts`, one adapter per provider). The tests live next to the code (`*.test.ts`).
 
@@ -28,10 +28,10 @@ Telegram long-poll ─┘                         │
 
 - **Authority.** The task Store owns task content and status. `chat-state.json` (written atomically, mode 0600) holds only what chat needs: dedupe keys for inbound events (kept 3 days), task→conversation links (kept 30 days), the outbox, the Telegram offset, and suspended destinations.
 - **Replay safety.** Every provider retry, redelivery or re-read update has the same event id. The first delivery records its reply, so a retry gets the same answer and never creates a second task or a second answer. A crash between creating the task and recording the reply is also covered: the task carries `context.chatOrigin.eventKey`, and a replay finds it.
-- **Notifications.** Reconcile compares each linked task's state with the last state it notified. The outbox row is written before the link advances, so a crash causes neither a missed message nor a duplicate. Retries back off exponentially (honouring `retry_after` / `Retry-After`), for up to 8 attempts. LINE pushes reuse one `X-Line-Retry-Key`, so a retry never delivers twice. Discord sends carry a `nonce` with `enforce_nonce`.
+- **Notifications.** Reconcile compares each linked task's state with the last state it notified. The outbox row is written before the link advances, so a crash causes neither a missed message nor a duplicate. Retries back off exponentially (honouring `retry_after` / `Retry-After`), for up to 8 attempts. Delivery is at-least-once. If the server crashes after a provider accepts a message but before Cowork records it, the message is sent again. LINE's retry key and Discord's nonce absorb the duplicate; on Teams or Telegram it can appear twice. LINE pushes reuse one `X-Line-Retry-Key`, so a retry never delivers twice. Discord sends carry a `nonce` with `enforce_nonce`.
 - **Gone destinations.** A destination is suspended when the bot is uninstalled (Teams), unfollowed or removed (LINE), blocked (Telegram 403) or loses access (Discord 403/404). A suspended destination gets no sends until that user talks to the bot again.
 - **Privacy.** Result excerpts (`excerptChars`, default 600) and output filenames go only to 1:1 chats, unless a provider sets `excerptsInGroups: true`. Group and channel messages get the status and the link. Discord messages disable all mentions (`allowed_mentions: {parse: []}`).
-- **Who may do what.** Only users on a provider's `allowedUsers` list can run, see or answer tasks. Anyone can use `whoami` and `help`. A user sees and answers only tasks they submitted. Users on the `admins` list can see and answer every chat task. Tasks land in the configured workspace and are routed by the normal dispatcher. Chat input cannot pin agents or set context.
+- **Who may do what.** Only users on a provider's `allowedUsers` list can run, see or answer tasks. Anyone can use `whoami` and `help`. A user sees and answers only tasks they submitted. Users on the `admins` list can see and answer every task created from chat, but not tasks created on the dashboard or by agents. Tasks land in the configured workspace and are routed by the normal dispatcher. Chat input cannot pin agents or set context.
 
 ## Configuration
 
@@ -86,7 +86,7 @@ Outbound calls get a client-credentials token for scope `https://api.botframewor
 
 1. In LINE Official Account Manager, create an Official Account and enable the Messaging API. In LINE Developers Console, copy the **channel secret** and issue a **channel access token**. A v2.1 token you can rotate is preferred.
 2. Set the webhook URL to `https://<public host>/hooks/chat/line`, turn on **Use webhook**, and click **Verify** (an empty batch returns 200). Turn off the auto-reply and greeting messages so users don't get two replies. Turn on **webhook redelivery**.
-3. Message the account `whoami` and add the `U…` id to `allowedUsers`. To use the bot in groups, enable "Allow bot to join group chats".
+3. Message the account `whoami` and add the `U…` id to `allowedUsers`. To use the bot in groups, enable "Allow bot to join group chats". LINE delivers every group message, so in groups and rooms the bot handles only messages that @mention it or start with `/` or `cowork` (for example `cowork run …`). Everything else is ignored silently. Events older than two days are dropped as replays.
 
 Receipts use the free reply token. Completion messages are **push messages, which count against the monthly quota.** Check the account plan before enabling a busy group. A 429 (rate limit or quota) backs off for 15 minutes.
 
@@ -100,7 +100,7 @@ Receipts use the free reply token. Completion messages are **push messages, whic
 ### 4. Discord
 
 1. In the Developer Portal, create an application and add a bot. Copy the **application id**, **public key** (hex) and **bot token**.
-2. Set the **Interactions Endpoint URL** to `https://<public host>/hooks/chat/discord`. The portal sends a signed PING, and an invalid signature must get 401; the endpoint handles both.
+2. Set the **Interactions Endpoint URL** to `https://<public host>/hooks/chat/discord`. The portal sends a signed PING, and an invalid signature must get 401; the endpoint handles both. Requests whose `X-Signature-Timestamp` is more than 5 minutes off are rejected as replays.
 3. Install the bot to a test guild with the `applications.commands` and `bot` scopes and the **Send Messages** permission in the bound channel. Then register the command with `POST /api/chat/discord/register-commands`. With `guildId` set the command appears at once; without it, the command is global.
 4. Run `/cowork whoami` and add the id to `allowedUsers`.
 

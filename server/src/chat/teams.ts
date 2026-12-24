@@ -46,12 +46,18 @@ export class TeamsAdapter implements ChatAdapter {
     if (fresh && !force) return this.keys.byKid;
     if (force && Date.now() - this.lastKeyFetch < 5 * 60_000) return this.keys.byKid;   // don't hammer on unknown kids
     this.lastKeyFetch = Date.now();
-    const meta = await requestJson(this.fetchFn, this.cfg.openIdMetadataUrl || BOT_FRAMEWORK_OPENID, {});
-    const jwksUri = meta.body?.jwks_uri;
-    if (meta.status !== 200 || typeof jwksUri !== 'string') throw new Error(`teams: OpenID metadata HTTP ${meta.status}`);
-    const jwks = await requestJson(this.fetchFn, jwksUri, {});
-    if (jwks.status !== 200 || !Array.isArray(jwks.body?.keys)) throw new Error(`teams: JWKS HTTP ${jwks.status}`);
-    this.keys = { at: Date.now(), byKid: new Map((jwks.body.keys as Jwk[]).filter(k => k.kid).map(k => [k.kid, k])) };
+    try {
+      const meta = await requestJson(this.fetchFn, this.cfg.openIdMetadataUrl || BOT_FRAMEWORK_OPENID, {});
+      const jwksUri = meta.body?.jwks_uri;
+      if (meta.status !== 200 || typeof jwksUri !== 'string') throw new Error(`teams: OpenID metadata HTTP ${meta.status}`);
+      const jwks = await requestJson(this.fetchFn, jwksUri, {});
+      if (jwks.status !== 200 || !Array.isArray(jwks.body?.keys)) throw new Error(`teams: JWKS HTTP ${jwks.status}`);
+      this.keys = { at: Date.now(), byKid: new Map((jwks.body.keys as Jwk[]).filter(k => k.kid).map(k => [k.kid, k])) };
+    } catch (e) {
+      // Keep serving with the keys we have; only a cold start with no keys fails closed.
+      if (!this.keys.byKid.size) throw e;
+      console.warn('chat: teams signing-key refresh failed, using cached keys:', (e as Error).message);
+    }
     return this.keys.byKid;
   }
 

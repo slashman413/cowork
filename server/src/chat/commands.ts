@@ -18,7 +18,7 @@ export type ChatCommand =
   | { kind: 'whoami' }
   | { kind: 'run'; prompt: string }
   | { kind: 'status'; taskId?: string }
-  | { kind: 'answer'; taskId: string; field?: number; text: string }
+  | { kind: 'answer'; taskId: string; answers: Array<{ field?: number; text: string }> }
   | { kind: 'unknown'; text: string }
   | { kind: 'error'; message: string };
 
@@ -57,9 +57,19 @@ export function parseCommand(raw: string): ChatCommand {
       return id ? { kind: 'status', taskId: id } : { kind: 'status' };
     }
     case 'answer': case 'reply': {
-      const am = /^(\S+)\s+(?:#(\d+)\s+)?([\s\S]+)$/.exec(rest);
+      const am = /^(\S+)\s+([\s\S]+)$/.exec(rest);
       if (!am) return { kind: 'error', message: 'Usage: answer <task-id> [#n] <your answer>' };
-      return { kind: 'answer', taskId: am[1], ...(am[2] ? { field: Number(am[2]) } : {}), text: am[3].trim() };
+      const body = am[2].trim();
+      // "#1 blue #2 tomorrow" answers several questions at once; plain text answers the first open one.
+      if (/^#\d+$/.test(body)) return { kind: 'error', message: 'Usage: answer <task-id> #n <your answer>' };
+      if (!/^#\d+\s/.test(body)) return { kind: 'answer', taskId: am[1], answers: [{ text: body }] };
+      const answers: Array<{ field: number; text: string }> = [];
+      for (const seg of body.split(/(?:^|\s+)(?=#\d+\s)/)) {
+        const sm = /^#(\d+)\s+([\s\S]*)$/.exec(seg.trim());
+        if (!sm || !sm[2].trim()) return { kind: 'error', message: 'Usage: answer <task-id> #1 <answer> #2 <answer>' };
+        answers.push({ field: Number(sm[1]), text: sm[2].trim() });
+      }
+      return { kind: 'answer', taskId: am[1], answers };
     }
     default:
       return { kind: 'unknown', text };
@@ -70,6 +80,7 @@ export const HELP_TEXT = [
   'Cowork commands:',
   '  run <prompt> — create a task',
   '  status [task-id] — task status (no id: your recent tasks)',
-  '  answer <task-id> [#n] <text> — answer the agent\'s question (#n picks question n)',
+  '  answer <task-id> <text> — answer the agent\'s question',
+  '  answer <task-id> #1 <text> #2 <text> — answer several questions (one at a time also works)',
   '  whoami — show your user id (an operator adds it to the allowlist)',
 ].join('\n');

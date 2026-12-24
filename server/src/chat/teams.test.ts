@@ -147,3 +147,14 @@ test('teams: 403 from the connector suspends the destination, 401 refreshes the 
   assert.equal(b.status, 'dead');
   assert.equal(svc.state.isSuspended({ provider: 'teams', id: 'gone' }), true);
 });
+
+test('teams: a failed signing-key refresh keeps using cached keys', async () => {
+  const { store, teams } = setup();
+  assert.equal((await post(teams, activity({ id: 'k-1' }), sign(goodClaims()))).statusCode, 200);
+  (teams as any).keys.at = 0;                                  // cache is now "stale"
+  (teams as any).fetchFn = async () => { throw new Error('login.botframework.com unreachable'); };
+  (teams as any).lastKeyFetch = 0;
+  const res = await post(teams, activity({ id: 'k-2', text: 'status' }), sign(goodClaims()));
+  assert.equal(res.statusCode, 200);
+  void store;
+});

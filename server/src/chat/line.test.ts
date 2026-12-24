@@ -88,7 +88,16 @@ test('line: completion is pushed once with a stable X-Line-Retry-Key; 409 counts
 
 test('line: group commands use the group as destination; unfollow suspends; 429 backs off', async () => {
   const { line, store, svc } = setup(429);
-  await post(line, { events: [textEvent('g1', 'run in group', { source: { type: 'group', groupId: 'C-grp', userId: 'U-alice' } })] });
+  const grp = { source: { type: 'group', groupId: 'C-grp', userId: 'U-alice' } };
+  await post(line, { events: [
+    textEvent('g0', 'lunch anyone?', grp),
+    textEvent('g0b', 'run is what I did this morning', { source: { type: 'group', groupId: 'C-grp', userId: 'U-stranger' } }),
+  ] });
+  assert.equal(store.listTasks({}).length, 0, 'group chatter is ignored');
+  await post(line, { events: [textEvent('g1', '@Cowork run in group', { ...grp, message: { type: 'text', id: 'm', text: '@Cowork run in group',
+    mention: { mentionees: [{ index: 0, length: 7, type: 'user', isSelf: true }] } } })] });
+  assert.equal(store.listTasks({})[0]?.description, 'in group', 'mention of the bot is stripped');
+  await post(line, { events: [textEvent('g2', 'cowork status', grp)] });
   const t = store.listTasks({})[0];
   assert.equal(svc.state.getLink(t.id)!.dest.id, 'C-grp');
   assert.equal(svc.state.getLink(t.id)!.dest.private, false);
@@ -99,4 +108,10 @@ test('line: group commands use the group as destination; unfollow suspends; 429 
   assert.ok(o.nextAt - Date.now() > 10 * 60_000, 'quota/rate 429 waits ~15 min');
   await post(line, { events: [{ type: 'unfollow', webhookEventId: 'u1', source: { type: 'user', userId: 'U-alice' } }] });
   assert.equal(svc.state.isSuspended({ provider: 'line', id: 'U-alice' }), true);
+});
+
+test('line: events older than the dedupe window are dropped (replayed captured bytes)', async () => {
+  const { line, store } = setup();
+  await post(line, { events: [textEvent('old', 'run stale', { timestamp: Date.now() - 4 * 24 * 3600_000 })] });
+  assert.equal(store.listTasks({}).length, 0);
 });

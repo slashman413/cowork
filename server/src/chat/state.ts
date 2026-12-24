@@ -12,7 +12,10 @@ import type { ChatProviderId } from './config.js';
  *   seen    — inbound event keys already handled (dedupe of provider retries),
  *             with the reply that was sent so a retry gets the same answer.
  *   links   — task id → who asked for it and where to notify, plus the last
- *             notified state so a restart never re-sends or skips a transition.
+ *             notified state so a restart never skips a transition. Delivery is
+ *             at-least-once: a crash after the provider accepted a send but before
+ *             it was recorded re-sends it (LINE's retry key and Discord's nonce
+ *             absorb that; Teams and Telegram may show it twice).
  *   outbox  — proactive messages not yet accepted by the provider, with a
  *             stable retry key and backoff.
  *   cursors — per-provider checkpoints (Telegram getUpdates offset).
@@ -72,6 +75,9 @@ interface StateData {
   outbox: OutboxItem[];
   cursors: Record<string, string | number>;
   suspended: Record<string, { at: number; reason: string }>;
+  /** Answers collected from chat for a multi-question packet, held until every
+   *  required question is covered (submitInteraction validates the whole packet). */
+  partials: Record<string, { sig: string; values: Record<string, string | boolean>; at: number }>;
 }
 
 const SEEN_TTL_MS = 3 * 24 * 3600_000;      // > every provider's redelivery window
@@ -85,7 +91,7 @@ export class ChatState {
   private data: StateData;
 
   constructor(private file: string) {
-    this.data = { version: 1, seen: {}, links: {}, outbox: [], cursors: {}, suspended: {} };
+    this.data = { version: 1, seen: {}, links: {}, outbox: [], cursors: {}, suspended: {}, partials: {} };
     try {
       if (fs.existsSync(file)) {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
@@ -143,6 +149,19 @@ export class ChatState {
     if (o) { Object.assign(o, patch); this.save(); }
   }
 
+  // ── partial answers ─────────────────────────────────────────────────────
+  getPartial(taskId: string, sig: string): Record<string, string | boolean> {
+    const p = this.data.partials[taskId];
+    return p && p.sig === sig ? { ...p.values } : {};
+  }
+  setPartial(taskId: string, sig: string, values: Record<string, string | boolean>): void {
+    this.data.partials[taskId] = { sig, values, at: Date.now() };
+    this.save();
+  }
+  clearPartial(taskId: string): void {
+    if (this.data.partials[taskId]) { delete this.data.partials[taskId]; this.save(); }
+  }
+
   // ── cursors / suspension ────────────────────────────────────────────────
   getCursor(name: string): string | number | undefined { return this.data.cursors[name]; }
   setCursor(name: string, v: string | number): void { this.data.cursors[name] = v; this.save(); }
@@ -160,6 +179,7 @@ export class ChatState {
     let changed = false;
     for (const [k, v] of Object.entries(this.data.seen)) if (now - v.at > SEEN_TTL_MS) { delete this.data.seen[k]; changed = true; }
     for (const [k, v] of Object.entries(this.data.links)) if (now - Date.parse(v.createdAt) > LINK_TTL_MS) { delete this.data.links[k]; changed = true; }
+    for (const [k, v] of Object.entries(this.data.partials)) if (now - v.at > LINK_TTL_MS) { delete this.data.partials[k]; changed = true; }
     const before = this.data.outbox.length;
     this.data.outbox = this.data.outbox.filter(o =>
       o.status === 'pending' || (o.status === 'sent' && now - (o.sentAt || o.createdAt) < SENT_TTL_MS)

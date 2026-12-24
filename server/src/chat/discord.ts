@@ -22,6 +22,7 @@ import { requestJson, sendErrorFor, truncate, type FetchFn, type HttpResult } fr
 const API = 'https://discord.com/api/v10';
 const TEXT_MAX = 2000;
 const EPHEMERAL = 64;
+const MAX_SKEW_S = 300;
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
 export const COWORK_COMMAND = {
@@ -69,8 +70,10 @@ export class DiscordAdapter implements ChatAdapter {
 
   private api(): string { return (this.cfg.apiBase || API).replace(/\/+$/, ''); }
 
-  verify(raw: Buffer, sigHex: string | undefined, timestamp: string | undefined): boolean {
+  verify(raw: Buffer, sigHex: string | undefined, timestamp: string | undefined, nowS = Date.now() / 1000): boolean {
     if (!this.key || !sigHex || !timestamp || !/^[0-9a-f]{128}$/i.test(sigHex)) return false;
+    // Signed bytes stay valid forever; bound replay to a few minutes (dedupe covers the rest).
+    if (!/^\d+$/.test(timestamp) || Math.abs(nowS - Number(timestamp)) > MAX_SKEW_S) return false;
     try { return crypto.verify(null, Buffer.concat([Buffer.from(timestamp), raw]), this.key, Buffer.from(sigHex, 'hex')); }
     catch { return false; }
   }

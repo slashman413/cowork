@@ -127,10 +127,14 @@ export function chatConfigPath(): string {
 export function loadChatConfig(file = chatConfigPath(), env: NodeJS.ProcessEnv = process.env): ChatConfig {
   let cfg: ChatConfig = {};
   if (fs.existsSync(file)) {
-    try { cfg = JSON.parse(fs.readFileSync(file, 'utf-8')) || {}; }
+    try { cfg = JSON.parse(fs.readFileSync(file, 'utf-8')); }
     catch (e) { console.error(`chat: cannot parse ${file}:`, (e as Error).message); cfg = { enabled: false }; }
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+      console.error(`chat: ${file} must hold a JSON object — chat integrations disabled`);
+      cfg = { enabled: false };
+    }
   }
-  cfg.providers = cfg.providers || {};
+  if (!cfg.providers || typeof cfg.providers !== 'object') cfg.providers = {};
   for (const [name, [provider, field]] of Object.entries(SECRET_ENV)) {
     const v = env[name];
     if (typeof v === 'string' && v.trim()) {

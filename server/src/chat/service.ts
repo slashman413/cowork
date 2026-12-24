@@ -89,13 +89,15 @@ export class ChatService {
     return base ? `${base}/#tasks/${encodeURIComponent(taskId)}` : '';
   }
 
-  /** Task the user may see, or null (not found and not permitted look the same). */
+  /** Chat task the user may see, or null (not found and not permitted look the same).
+   *  Only tasks created from chat are reachable — admins see every chat task, never
+   *  dashboard/agent tasks. */
   private accessibleTask(msg: InboundMessage, ref: string): Task | null {
     const task = this.store.getTask(ref);
     if (!task) return null;
-    if (this.isAdmin(msg.provider, msg.userId)) return task;
     const link = this.state.getLink(task.id);
-    return link && link.principal === `${msg.provider}:${msg.userId}` ? task : null;
+    if (!link) return null;
+    return this.isAdmin(msg.provider, msg.userId) || link.principal === `${msg.provider}:${msg.userId}` ? task : null;
   }
 
   /**
@@ -178,25 +180,39 @@ export class ChatService {
       return reply(`Task ${shortId(task.id)} is not waiting for an answer (status: ${statusLabel(task)}).`);
     }
     const fields = task.interaction.fields;
-    const field = cmd.field
-      ? fields[cmd.field - 1]
-      : fields.find(f => f.required && (f.value === undefined || f.value === '')) || fields[0];
-    if (!field) return reply(`Task ${shortId(task.id)} has no question #${cmd.field}. It asks:\n${this.questionList(task)}`);
-    let value: string | boolean = cmd.text;
-    if (field.type === 'checkbox') value = /^(y|yes|true|1|ok|done|✓)$/i.test(cmd.text);
-    if (field.type === 'select' && field.options?.length && !field.options.includes(cmd.text)) {
-      return reply(`Question ${fields.indexOf(field) + 1} needs one of: ${field.options.join(', ')}`);
+    const sig = notifyKey(task) || 'ask';
+    const responses = this.state.getPartial(task.id, sig);
+    const empty = (v: unknown) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+    const touched: number[] = [];
+    for (const a of cmd.answers) {
+      const field = a.field
+        ? fields[a.field - 1]
+        : fields.find(f => f.required && empty(responses[f.id]) && empty(f.value)) || fields.find(f => empty(responses[f.id])) || fields[0];
+      if (!field) return reply(`Task ${shortId(task.id)} has no question #${a.field}. It asks:\n${this.questionList(task)}`);
+      let value: string | boolean = a.text;
+      if (field.type === 'checkbox') value = /^(y|yes|true|1|ok|done|✓)$/i.test(a.text);
+      if (field.type === 'select' && field.options?.length && !field.options.includes(a.text)) {
+        return reply(`Question ${fields.indexOf(field) + 1} needs one of: ${field.options.join(', ')}`);
+      }
+      responses[field.id] = value;
+      touched.push(fields.indexOf(field) + 1);
+    }
+    // submitInteraction validates the whole packet, so hold partial answers until
+    // every required question is covered, then submit them together.
+    const missing = fields.filter(f => f.required && f.type !== 'checkbox' && empty(responses[f.id]) && empty(f.value));
+    if (missing.length) {
+      this.state.setPartial(task.id, sig, responses);
+      return reply(`Saved your answer to question ${touched.join(', ')}. Task ${shortId(task.id)} resumes once these are answered:\n` +
+        missing.map(f => `${fields.indexOf(f) + 1}. ${f.label}`).join('\n') + `\nReply: answer ${shortId(task.id)} #n <text>`);
     }
     try {
-      this.store.submitInteraction({ taskId: task.id, responses: { [field.id]: value }, submittedBy: `${msg.userName || msg.userId} via ${msg.provider}` });
+      this.store.submitInteraction({ taskId: task.id, responses, submittedBy: `${msg.userName || msg.userId} via ${msg.provider}` });
     } catch (e) {
       return reply(`Not submitted: ${(e as Error).message}. Answer each required question with: answer ${shortId(task.id)} #n <text>`);
     }
-    if (this.state.getLink(task.id)) this.state.setLinkKey(task.id, `answered:${Date.now()}`);
-    const after = this.store.getTask(task.id);
-    return reply(after?.status === 'wait-input'
-      ? `Answer to question ${fields.indexOf(field) + 1} saved. Task ${shortId(task.id)} still needs:\n${this.questionList(after)}`
-      : `Answer recorded. Task ${shortId(task.id)} resumed.`);
+    this.state.clearPartial(task.id);
+    this.state.setLinkKey(task.id, `answered:${Date.now()}`);
+    return reply(`Answer recorded. Task ${shortId(task.id)} resumed.`);
   }
 
   private createdText(task: Task): string {
@@ -236,7 +252,7 @@ export class ChatService {
     const url = this.taskUrl(task.id);
     if (key.startsWith('ask:')) {
       return [`❓ Task ${shortId(task.id)} needs your input: ${task.title}`, this.questionList(task),
-        `Reply: answer ${shortId(task.id)} <text>  (use #n for question n)`, url].filter(Boolean).join('\n');
+        (task.interaction?.fields.length || 0) > 1 ? `Reply: answer ${shortId(task.id)} #1 <text> #2 <text>` : `Reply: answer ${shortId(task.id)} <text>`, url].filter(Boolean).join('\n');
     }
     const head = key.startsWith('done:') ? `✅ Task ${shortId(task.id)} done` : key.startsWith('failed:') ? `❌ Task ${shortId(task.id)} failed` : `⛔ Task ${shortId(task.id)} rejected`;
     const ex = this.excerpt(task, dest);
@@ -252,7 +268,13 @@ export class ChatService {
       const task = this.store.getTask(link.taskId);
       if (!task) { this.state.removeLink(link.taskId); continue; }
       const key = notifyKey(task);
-      if (!key || key === link.lastKey) continue;
+      if (!key) {
+        // Leaving a notified state (answered on the dashboard, re-run…) re-arms the
+        // link, so the same question asked again later is announced again.
+        if (link.lastKey && !link.lastKey.startsWith('idle')) this.state.setLinkKey(task.id, 'idle');
+        continue;
+      }
+      if (key === link.lastKey) continue;
       // Persist the outbox row before advancing lastKey: a crash in between re-enqueues,
       // and enqueue() drops the duplicate by key.
       if (this.state.enqueue(link.dest, this.notificationText(task, key, link.dest), `${task.id}|${link.gen || 0}|${key}`)) n++;

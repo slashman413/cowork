@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import type { TelegramConfig } from './config.js';
-import { SendError, type ChatAdapter, type ChatService } from './service.js';
+import { SendError, redact, type ChatAdapter, type ChatService } from './service.js';
 import type { Destination } from './state.js';
 import { requestJson, truncate, type FetchFn, type HttpResult } from './http.js';
 
@@ -83,7 +83,9 @@ export class TelegramAdapter implements ChatAdapter {
     }
     const updates: any[] = r.body.result || [];
     for (const u of updates) {
-      await this.processUpdate(u);
+      // A failing update is logged and skipped: retrying it forever would block every later one.
+      try { await this.processUpdate(u); }
+      catch (e) { console.error(`chat: telegram update ${u?.update_id} failed, skipped:`, redact((e as Error)?.message || String(e))); }
       this.service.state.setCursor(CURSOR, Number(u.update_id) + 1);
     }
     return updates.length;

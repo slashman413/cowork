@@ -45,7 +45,7 @@ test('hooks mounted before express.json verify LINE and Discord signatures over 
     assert.equal(bad.status, 401, 'a signature over re-serialized JSON does not match the wire bytes');
 
     const dRaw = `{"type": 1, "id":"p1"}`;
-    const ts = '1700000000';
+    const ts = String(Math.floor(Date.now() / 1000));
     const sig = crypto.sign(null, Buffer.from(ts + dRaw), privateKey).toString('hex');
     const pong = await fetch(`${base}/hooks/chat/discord`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature-ed25519': sig, 'x-signature-timestamp': ts }, body: dRaw });
     assert.equal(pong.status, 200);

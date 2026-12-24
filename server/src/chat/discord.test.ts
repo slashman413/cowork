@@ -30,9 +30,8 @@ function setup(sendStatus = 200) {
   return { store, svc, dc, ff };
 }
 
-async function post(dc: DiscordAdapter, body: unknown, tamper = false) {
+async function post(dc: DiscordAdapter, body: unknown, tamper = false, ts = String(Math.floor(Date.now() / 1000))) {
   const raw = Buffer.from(JSON.stringify(body));
-  const ts = String(Math.floor(Date.now() / 1000));
   const sig = crypto.sign(null, Buffer.concat([Buffer.from(ts), raw]), privateKey).toString('hex');
   const { req, res } = mockReqRes(tamper ? Buffer.concat([raw, Buffer.from(' ')]) : raw, { 'x-signature-ed25519': sig, 'x-signature-timestamp': ts });
   await dc.handler(req, res);
@@ -49,6 +48,7 @@ test('discord: PING gets PONG; bad or missing signatures get 401', async () => {
   const { dc } = setup();
   assert.deepEqual((await post(dc, { type: 1, id: 'p' })).body, { type: 1 });
   assert.equal((await post(dc, { type: 1, id: 'p' }, true)).statusCode, 401);
+  assert.equal((await post(dc, { type: 1, id: 'p' }, false, String(Math.floor(Date.now() / 1000) - 3600))).statusCode, 401, 'stale timestamp = replay');
   const none = mockReqRes(JSON.stringify({ type: 1 }));
   await dc.handler(none.req, none.res);
   assert.equal(none.res.statusCode, 401);

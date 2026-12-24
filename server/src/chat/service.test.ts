@@ -27,8 +27,11 @@ const msg = (eventId: string, text: string, userId = 'alice') => ({ provider: 'l
 test('parseCommand handles prefixes, mentions, bot suffixes and answer numbering', () => {
   assert.deepEqual(parseCommand('/run@CoworkBot build it'), { kind: 'run', prompt: 'build it' });
   assert.deepEqual(parseCommand('<at>Cowork</at> cowork status abc123'), { kind: 'status', taskId: 'abc123' });
-  assert.deepEqual(parseCommand('answer abc #2 use blue'), { kind: 'answer', taskId: 'abc', field: 2, text: 'use blue' });
-  assert.deepEqual(parseCommand('answer abc 2 cats'), { kind: 'answer', taskId: 'abc', text: '2 cats' });
+  assert.deepEqual(parseCommand('answer abc #2 use blue'), { kind: 'answer', taskId: 'abc', answers: [{ field: 2, text: 'use blue' }] });
+  assert.deepEqual(parseCommand('answer abc #1 red #2 next week'), { kind: 'answer', taskId: 'abc', answers: [{ field: 1, text: 'red' }, { field: 2, text: 'next week' }] });
+  assert.deepEqual(parseCommand('answer abc 2 cats'), { kind: 'answer', taskId: 'abc', answers: [{ text: '2 cats' }] });
+  assert.deepEqual(parseCommand('answer abc use #2 pencils'), { kind: 'answer', taskId: 'abc', answers: [{ text: 'use #2 pencils' }] });
+  assert.equal(parseCommand('answer abc #1 '.trim()).kind, 'error');
   assert.equal(parseCommand('run').kind, 'error');
   assert.equal(parseCommand('').kind, 'help');
   assert.equal(parseCommand('dance').kind, 'unknown');
@@ -69,7 +72,9 @@ test('unauthorized users only get whoami/help; others cannot see a task they did
   const other = { ...msg('e4', `status ${id.slice(0, 8)}`, 'bob') };
   (svc as any).cfg.providers.line.allowedUsers.push('bob');
   assert.match(await svc.handle(other), /No task/);
-  assert.match(await svc.handle(msg('e5', `status ${id.slice(0, 8)}`, 'root')), /pending/, 'admin sees any task');
+  assert.match(await svc.handle(msg('e5', `status ${id.slice(0, 8)}`, 'root')), /pending/, 'admin sees any chat task');
+  const web = store.createTask({ title: 'dashboard task', description: 'x', from: { platform: 'web', agent: 'u' }, to: {}, priority: 'normal' } as any);
+  assert.match(await svc.handle(msg('e7', `status ${web.id.slice(0, 8)}`, 'root')), /No task/, 'admins cannot reach non-chat tasks');
   assert.match(await svc.handle(msg('e6', 'status')), /Your recent tasks/);
 });
 
@@ -165,4 +170,47 @@ test('config: env secrets override the file; telegram prompts are off by default
   assert.equal(allowPrompts(cfg, 'telegram'), false);
   assert.equal(allowPrompts(cfg, 'teams'), true);
   assert.equal(cfg.stateFile, path.join(root, 'chat-state.json'));
+});
+
+test('several questions: partial answers are held and submitted together once all required ones are in', async () => {
+  const { svc, store } = setup();
+  await svc.handle(msg('m1', 'run plan the trip'));
+  const id = store.listTasks({})[0].id;
+  const sid = id.slice(0, 8);
+  store.parkForInput({ taskId: id, questions: ['Where to?', 'When?'] });
+  // Answer the optional second question first: saved, task still waiting, nothing lost.
+  assert.match(await svc.handle(msg('m2', `answer ${sid} #2 in May`)), /resumes once these are answered:\n1\. Where to\?/);
+  assert.equal(store.getTask(id)!.status, 'wait-input');
+  assert.match(await svc.handle(msg('m3', `answer ${sid} Kyoto`)), /resumed/);
+  const t = store.getTask(id)!;
+  assert.equal(t.status, 'pending');
+  assert.deepEqual(t.context?.humanInput, { 'Where to?': 'Kyoto', 'When?': 'in May' });
+  // Both at once.
+  store.parkForInput({ taskId: id, questions: ['A?', 'B?'] });
+  assert.match(await svc.handle(msg('m4', `answer ${sid} #1 yes #2 no`)), /resumed/);
+  assert.equal(store.getTask(id)!.context?.humanInput?.['B?'], 'no');
+  assert.match(await svc.handle(msg('m5', `answer ${sid} #9 x`)), /not waiting/);
+});
+
+test('a question answered on the dashboard and asked again is announced again', async () => {
+  const { svc, store } = setup();
+  await svc.handle(msg('r1', 'run x'));
+  const id = store.listTasks({})[0].id;
+  store.parkForInput({ taskId: id, questions: ['Same?'] });
+  assert.equal(svc.reconcile(), 1);
+  store.submitInteraction({ taskId: id, responses: { q1: 'via dashboard' } });
+  assert.equal(svc.reconcile(), 0);
+  store.parkForInput({ taskId: id, questions: ['Same?'] });
+  assert.equal(svc.reconcile(), 1);
+});
+
+test('config: a chat.json that is not an object disables chat instead of crashing', () => {
+  const { root } = makeStore();
+  const file = path.join(root, 'chat.json');
+  for (const bad of ['"x"', 'true', '5', '[]', 'null']) {
+    fs.writeFileSync(file, bad);
+    const cfg = loadChatConfig(file, {} as any);
+    assert.equal(cfg.enabled, false, bad);
+    assert.deepEqual(cfg.providers, {});
+  }
 });

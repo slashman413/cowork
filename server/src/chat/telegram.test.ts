@@ -111,3 +111,13 @@ test('telegram: webhook mode checks the secret token header', async () => {
   assert.equal(good.res.statusCode, 200);
   assert.equal(store.listTasks({}).length, 1);
 });
+
+test('telegram: an update that throws is skipped and the offset still advances', async () => {
+  const { tg, svc, store } = setup({}, [[upd(300, '/run first'), upd(301, '/run second')]]);
+  const orig = svc.handle.bind(svc);
+  let n = 0;
+  (svc as any).handle = async (m: any) => { if (n++ === 0) throw new Error('disk full'); return orig(m); };
+  assert.equal(await tg.pollOnce(), 2);
+  assert.equal(svc.state.getCursor('telegram.offset'), 302);
+  assert.equal(store.listTasks({}).length, 1, 'the later update still ran');
+});

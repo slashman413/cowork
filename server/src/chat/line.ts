@@ -21,6 +21,7 @@ import { HELP_TEXT } from './commands.js';
 
 const API = 'https://api.line.me';
 const TEXT_MAX = 5000;
+const MAX_EVENT_AGE_MS = 2 * 24 * 3600_000;   // < ChatState's 3-day dedupe TTL
 
 export function lineSignature(secret: string, raw: Buffer): string {
   return crypto.createHmac('sha256', secret).update(raw).digest('base64');
@@ -49,6 +50,22 @@ export class LineAdapter implements ChatAdapter {
     return null;
   }
 
+  /**
+   * LINE delivers every group/room message to the webhook. Only handle ones aimed
+   * at the bot — an @mention of it, or text starting with "/" or "cowork" — with
+   * the mention removed. Returns null for everything else. 1:1 chats pass through.
+   */
+  static addressedText(ev: any, isPrivate: boolean): string | null {
+    let text = String(ev.message?.text || '');
+    if (isPrivate) return text;
+    const self = (ev.message?.mention?.mentionees || []).filter((m: any) => m?.isSelf && Number.isInteger(m.index) && Number.isInteger(m.length));
+    if (self.length) {
+      for (const m of [...self].sort((a: any, b: any) => b.index - a.index)) text = text.slice(0, m.index) + ' ' + text.slice(m.index + m.length);
+      return text.trim();
+    }
+    return /^\s*(\/|cowork\b)/i.test(text) ? text : null;
+  }
+
   handler = async (req: Request, res: Response): Promise<void> => {
     const raw: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ''));
     if (!this.verify(raw, req.headers['x-line-signature'] as string | undefined)) {
@@ -68,12 +85,16 @@ export class LineAdapter implements ChatAdapter {
         continue;
       }
       if (ev.type !== 'message' || ev.message?.type !== 'text' || !ev.source?.userId) continue;
-      const text = await this.service.handle({
+      // Older than the dedupe window: a replay of captured bytes, not a LINE redelivery.
+      if (typeof ev.timestamp === 'number' && Date.now() - ev.timestamp > MAX_EVENT_AGE_MS) continue;
+      const text = LineAdapter.addressedText(ev, dest.private);
+      if (text === null) continue;          // group chatter not aimed at the bot
+      const reply = await this.service.handle({
         provider: 'line', eventId: String(ev.webhookEventId || ev.message.id), userId: ev.source.userId,
-        text: String(ev.message.text || ''), dest,
+        text, dest,
       });
       // A redelivered event's reply token is not usable again; the recorded reply was already sent.
-      if (text && ev.replyToken && !ev.deliveryContext?.isRedelivery) replies.push({ token: ev.replyToken, text });
+      if (reply && ev.replyToken && !ev.deliveryContext?.isRedelivery) replies.push({ token: ev.replyToken, text: reply });
     }
     res.status(200).json({});
     for (const r of replies) this.track(this.reply(r.token, r.text));
