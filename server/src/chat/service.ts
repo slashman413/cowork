@@ -180,11 +180,25 @@ export class ChatService {
       return reply(`Task ${shortId(task.id)} is not waiting for an answer (status: ${statusLabel(task)}).`);
     }
     const fields = task.interaction.fields;
-    const sig = notifyKey(task) || 'ask';
+    // Partials belong to one question round: gen changes whenever the link leaves or
+    // re-enters a notified state, so leftovers from an earlier round never carry over.
+    const sig = `${this.state.getLink(task.id)?.gen || 0}|${notifyKey(task) || 'ask'}`;
     const responses = this.state.getPartial(task.id, sig);
     const empty = (v: unknown) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
     const touched: number[] = [];
-    for (const a of cmd.answers) {
+    // "#1 see issue #42" — a #n beyond the question count is text, not a question number.
+    const answers = cmd.answers.length > 1 && cmd.answers.some(a => !a.field || a.field > fields.length)
+      ? (() => {
+          const out: Array<{ field?: number; text: string }> = [];
+          for (const a of cmd.answers) {
+            if (a.field && a.field <= fields.length) out.push({ ...a });
+            else if (out.length) out[out.length - 1].text += ` #${a.field} ${a.text}`;
+            else out.push(a);
+          }
+          return out;
+        })()
+      : cmd.answers;
+    for (const a of answers) {
       const field = a.field
         ? fields[a.field - 1]
         : fields.find(f => f.required && empty(responses[f.id]) && empty(f.value)) || fields.find(f => empty(responses[f.id])) || fields[0];
@@ -270,8 +284,9 @@ export class ChatService {
       const key = notifyKey(task);
       if (!key) {
         // Leaving a notified state (answered on the dashboard, re-run…) re-arms the
-        // link, so the same question asked again later is announced again.
-        if (link.lastKey && !link.lastKey.startsWith('idle')) this.state.setLinkKey(task.id, 'idle');
+        // link, so the same question asked again later is announced again, and drops
+        // any half-collected chat answers for the finished round.
+        if (link.lastKey && !link.lastKey.startsWith('idle')) { this.state.setLinkKey(task.id, 'idle'); this.state.clearPartial(task.id); }
         continue;
       }
       if (key === link.lastKey) continue;

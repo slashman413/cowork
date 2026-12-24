@@ -9,7 +9,7 @@ Cowork can take tasks from chat and post results back. Each provider supports th
 | Answer an agent's question | `answer <task-id> <text>`; for several questions, `answer <task-id> #1 <text> #2 <text>` | `/cowork answer task:<id> text:<…> [question:n]` |
 | Find your user id | `whoami` | `/cowork whoami` |
 
-Task ids can be the 8-character short id. When an agent asks several questions, you can answer them one at a time. Cowork holds partial answers and resumes the task once every required question has an answer. Cowork posts **one** message when a task needs your input, and **one** when it finishes (done, failed or rejected). Each message includes a link to `<dashboardUrl>/#tasks/<id>`.
+Task ids can be the 8-character short id. When an agent asks several questions, you can answer them one at a time. Cowork holds partial answers and resumes the task once every required question has an answer. When an agent pauses with questions, only question 1 is required, so answering it resumes the task at once. To answer the optional ones too, send them in the same message (`#1 … #2 …`) or answer them first. Cowork posts **one** message when a task needs your input, and **one** when it finishes (done, failed or rejected). Each message includes a link to `<dashboardUrl>/#tasks/<id>`.
 
 Code: `server/src/chat/` (shared core in `service.ts`, one adapter per provider). The tests live next to the code (`*.test.ts`).
 

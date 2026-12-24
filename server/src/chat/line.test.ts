@@ -91,6 +91,7 @@ test('line: group commands use the group as destination; unfollow suspends; 429 
   const grp = { source: { type: 'group', groupId: 'C-grp', userId: 'U-alice' } };
   await post(line, { events: [
     textEvent('g0', 'lunch anyone?', grp),
+    textEvent('g0c', 'cowork is nice', grp),
     textEvent('g0b', 'run is what I did this morning', { source: { type: 'group', groupId: 'C-grp', userId: 'U-stranger' } }),
   ] });
   assert.equal(store.listTasks({}).length, 0, 'group chatter is ignored');

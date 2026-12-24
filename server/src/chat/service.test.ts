@@ -214,3 +214,23 @@ test('config: a chat.json that is not an object disables chat instead of crashin
     assert.deepEqual(cfg.providers, {});
   }
 });
+
+test('review round 2: stale partials never leak into a later round; "#42" inside an answer is text', async () => {
+  const { svc, store } = setup();
+  await svc.handle(msg('p1', 'run y'));
+  const id = store.listTasks({})[0].id;
+  const sid = id.slice(0, 8);
+  store.parkForInput({ taskId: id, questions: ['Q1?', 'Q2?'] });
+  svc.reconcile();
+  await svc.handle(msg('p2', `answer ${sid} #2 OLD`));
+  store.submitInteraction({ taskId: id, responses: { q1: 'dash' } });      // answered on the dashboard
+  svc.reconcile();
+  store.parkForInput({ taskId: id, questions: ['Q1?', 'Q2?'] });
+  svc.reconcile();
+  await svc.handle(msg('p3', `answer ${sid} #1 new`));
+  assert.equal(store.getTask(id)!.interaction!.fields.find(f => f.id === 'q2')!.value, undefined, 'OLD did not carry over');
+  store.parkForInput({ taskId: id, questions: ['Q1?', 'Q2?'] });
+  svc.reconcile();
+  assert.match(await svc.handle(msg('p4', `answer ${sid} #1 see issue #42 for details`)), /resumed/);
+  assert.equal(store.getTask(id)!.context?.humanInput?.['Q1?'], 'see issue #42 for details');
+});

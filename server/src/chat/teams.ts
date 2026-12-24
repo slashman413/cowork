@@ -56,6 +56,7 @@ export class TeamsAdapter implements ChatAdapter {
     } catch (e) {
       // Keep serving with the keys we have; only a cold start with no keys fails closed.
       if (!this.keys.byKid.size) throw e;
+      this.keys.at = Date.now() - 23 * 3600_000;     // retry the refresh in ~1 h, not on every request
       console.warn('chat: teams signing-key refresh failed, using cached keys:', (e as Error).message);
     }
     return this.keys.byKid;

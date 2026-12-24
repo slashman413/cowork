@@ -63,7 +63,7 @@ export class LineAdapter implements ChatAdapter {
       for (const m of [...self].sort((a: any, b: any) => b.index - a.index)) text = text.slice(0, m.index) + ' ' + text.slice(m.index + m.length);
       return text.trim();
     }
-    return /^\s*(\/|cowork\b)/i.test(text) ? text : null;
+    return /^\s*(\/|cowork\s+(run|status|answer|whoami|help)\b)/i.test(text) ? text : null;
   }
 
   handler = async (req: Request, res: Response): Promise<void> => {
