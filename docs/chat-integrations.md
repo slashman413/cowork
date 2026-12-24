@@ -1,0 +1,125 @@
+# Chat integrations: Microsoft Teams, LINE, Telegram, Discord
+
+Cowork can take tasks from chat and post results back. Each provider supports the same four actions:
+
+| Action | Teams / LINE / Telegram text | Discord |
+|---|---|---|
+| Create a task | `run <prompt>` (Telegram: `/run <prompt>`) | `/cowork run prompt:<…>` |
+| Status | `status [task-id]` — no id lists your recent chat tasks | `/cowork status [task]` |
+| Answer an agent's question | `answer <task-id> [#n] <text>` | `/cowork answer task:<id> text:<…> [question:n]` |
+| Find your user id | `whoami` | `/cowork whoami` |
+
+Task ids can be the 8-character short id. Cowork posts **one** message when a task needs your input, and **one** when it finishes (done, failed or rejected). Each message includes a link to `<dashboardUrl>/#tasks/<id>`.
+
+Code: `server/src/chat/` (shared core in `service.ts`, one adapter per provider). The tests live next to the code (`*.test.ts`).
+
+## How it works
+
+```text
+provider webhook ──► /hooks/chat/<provider>  (raw body, signature / JWT checked)
+Telegram long-poll ─┘                         │
+                                              ▼
+                       ChatService.handle: dedupe event → allowlist → command
+                                              │
+                         Store.createTask / getTask / submitInteraction
+                                              │
+        reconcile every reconcileMs (+ wake on taskCompleted) → outbox → provider API
+```
+
+- **Authority.** The task Store owns task content and status. `chat-state.json` (written atomically, mode 0600) holds only what chat needs: dedupe keys for inbound events (kept 3 days), task→conversation links (kept 30 days), the outbox, the Telegram offset, and suspended destinations.
+- **Replay safety.** Every provider retry, redelivery or re-read update has the same event id. The first delivery records its reply, so a retry gets the same answer and never creates a second task or a second answer. A crash between creating the task and recording the reply is also covered: the task carries `context.chatOrigin.eventKey`, and a replay finds it.
+- **Notifications.** Reconcile compares each linked task's state with the last state it notified. The outbox row is written before the link advances, so a crash causes neither a missed message nor a duplicate. Retries back off exponentially (honouring `retry_after` / `Retry-After`), for up to 8 attempts. LINE pushes reuse one `X-Line-Retry-Key`, so a retry never delivers twice. Discord sends carry a `nonce` with `enforce_nonce`.
+- **Gone destinations.** A destination is suspended when the bot is uninstalled (Teams), unfollowed or removed (LINE), blocked (Telegram 403) or loses access (Discord 403/404). A suspended destination gets no sends until that user talks to the bot again.
+- **Privacy.** Result excerpts (`excerptChars`, default 600) and output filenames go only to 1:1 chats, unless a provider sets `excerptsInGroups: true`. Group and channel messages get the status and the link. Discord messages disable all mentions (`allowed_mentions: {parse: []}`).
+- **Who may do what.** Only users on a provider's `allowedUsers` list can run, see or answer tasks. Anyone can use `whoami` and `help`. A user sees and answers only tasks they submitted. Users on the `admins` list can see and answer every chat task. Tasks land in the configured workspace and are routed by the normal dispatcher. Chat input cannot pin agents or set context.
+
+## Configuration
+
+Chat settings live in **`~/.cowork/chat.json`** (beside `config.json`; override the path with `COWORK_CHAT_CONFIG`). They are kept out of `config.json` because the dashboard reads `config.json` through `GET /api/config`. Secrets can come from environment variables instead (these win over the file): `COWORK_TEAMS_APP_ID`, `COWORK_TEAMS_APP_PASSWORD`, `COWORK_TEAMS_TENANT_ID`, `COWORK_LINE_CHANNEL_SECRET`, `COWORK_LINE_CHANNEL_ACCESS_TOKEN`, `COWORK_TELEGRAM_BOT_TOKEN`, `COWORK_TELEGRAM_WEBHOOK_SECRET`, `COWORK_DISCORD_APPLICATION_ID`, `COWORK_DISCORD_PUBLIC_KEY`, `COWORK_DISCORD_BOT_TOKEN`.
+
+```json
+{
+  "dashboardUrl": "https://cowork.example.com:6868",
+  "workspaceId": "<default workspace id for chat tasks>",
+  "reconcileMs": 15000,
+  "excerptChars": 600,
+  "providers": {
+    "teams":    { "enabled": true, "appId": "…", "appPassword": "…", "tenantId": "<single-tenant bots>",
+                  "allowedTenants": ["<your Entra tenant id>"], "allowedUsers": ["<aadObjectId>"] },
+    "line":     { "enabled": true, "channelSecret": "…", "channelAccessToken": "…", "allowedUsers": ["U…"] },
+    "telegram": { "enabled": true, "botToken": "123:…", "mode": "poll", "allowedUsers": ["<numeric user id>"],
+                  "allowPrompts": false },
+    "discord":  { "enabled": true, "applicationId": "…", "publicKey": "<hex>", "botToken": "…",
+                  "guildId": "<test guild>", "allowedUsers": ["<snowflake>"] }
+  }
+}
+```
+
+Per-provider options: `allowedUsers` (`"*"` allows anyone), `admins`, `workspaceId`, `excerptsInGroups`, `allowPrompts`, and `apiBase` (used only by tests). A provider starts only when `enabled` is true **and** its required credentials are present. Startup logs a warning naming any missing fields. Restart the server after changing `chat.json`.
+
+**Telegram `allowPrompts` defaults to false.** Status checks and notifications work, but `run` and `answer` are refused until an operator has confirmed how prompts are handled under Telegram's Bot Platform Developer Terms and content-licensing terms. The other providers default to true.
+
+### Public HTTPS ingress
+
+Teams, LINE and Discord call **`https://<public host>/hooks/chat/<provider>`** and need a certificate that browsers trust. The self-signed cert on `:6868` will not work. Put a reverse proxy or tunnel in front (Caddy, nginx, Cloudflare Tunnel or Tailscale Funnel). Forward only `POST /hooks/chat/*`, and forward the body unmodified, because signatures cover the raw bytes. Keep `/api`, `/mcp` and the dashboard private. Telegram's default `poll` mode needs no ingress.
+
+The `/hooks/chat/*` routes sit outside `/api`, so the Cowork API key does not apply to them. Each one authenticates with its provider's signature, JWT or secret token. A route for a provider that is not enabled returns 404.
+
+## Provider setup
+
+### 1. Microsoft Teams
+
+1. In the Azure portal, create an **Azure Bot** resource. New bots should be **single-tenant**: put the tenant id in `tenantId`. Copy the app (client) id into `appId`, and create a client secret for `appPassword`.
+2. Under **Channels**, enable Microsoft Teams. Set the **messaging endpoint** to `https://<public host>/hooks/chat/teams`.
+3. Create a Teams app manifest with this bot id and the `personal` scope (add `team` and `groupChat` after testing personal chats). Upload it as a custom app; your tenant's policy must allow custom app upload.
+4. Send the bot `whoami`, add the `aadObjectId` it reports to `allowedUsers`, and add your tenant id to `allowedTenants`.
+
+Inbound checks follow Microsoft's "Authenticate requests with the Bot Connector API":
+- signing keys come from `https://login.botframework.com/v1/.well-known/openidconfiguration`
+- RS256, issuer `https://api.botframework.com`, audience = `appId`, 5-minute clock skew
+- the `serviceurl` claim must equal `activity.serviceUrl`
+- the signing key must endorse the activity's channel
+
+Outbound calls get a client-credentials token for scope `https://api.botframework.com/.default` and post to `{serviceUrl}/v3/conversations/{id}/activities`. Only a verified `serviceUrl` is ever used. A 401 refreshes the token once. A 403 or 404 suspends the conversation.
+
+### 2. LINE
+
+1. In LINE Official Account Manager, create an Official Account and enable the Messaging API. In LINE Developers Console, copy the **channel secret** and issue a **channel access token**. A v2.1 token you can rotate is preferred.
+2. Set the webhook URL to `https://<public host>/hooks/chat/line`, turn on **Use webhook**, and click **Verify** (an empty batch returns 200). Turn off the auto-reply and greeting messages so users don't get two replies. Turn on **webhook redelivery**.
+3. Message the account `whoami` and add the `U…` id to `allowedUsers`. To use the bot in groups, enable "Allow bot to join group chats".
+
+Receipts use the free reply token. Completion messages are **push messages, which count against the monthly quota.** Check the account plan before enabling a busy group. A 429 (rate limit or quota) backs off for 15 minutes.
+
+### 3. Telegram
+
+1. In @BotFather, run `/newbot` and copy the token. Leave privacy mode **on**, so in groups the bot only sees `/commands`.
+2. With `mode: "poll"` (the default) you are done. On start the server calls `deleteWebhook` (keeping pending updates) and long-polls `getUpdates`. The offset checkpoint advances only after an update has been handled. Updates wait for at most 24 hours, so a server that is down longer than that loses them.
+3. Webhook mode instead: set `mode: "webhook"` and `webhookSecret`, restart, then call `POST /api/chat/telegram/webhook` with `{"url":"https://<public host>/hooks/chat/telegram"}`.
+4. Send `/whoami` and add the numeric id to `allowedUsers`. Set `allowPrompts: true` once prompt handling is approved.
+
+### 4. Discord
+
+1. In the Developer Portal, create an application and add a bot. Copy the **application id**, **public key** (hex) and **bot token**.
+2. Set the **Interactions Endpoint URL** to `https://<public host>/hooks/chat/discord`. The portal sends a signed PING, and an invalid signature must get 401; the endpoint handles both.
+3. Install the bot to a test guild with the `applications.commands` and `bot` scopes and the **Send Messages** permission in the bound channel. Then register the command with `POST /api/chat/discord/register-commands`. With `guildId` set the command appears at once; without it, the command is global.
+4. Run `/cowork whoami` and add the id to `allowedUsers`.
+
+Commands are answered inline (interaction response type 4). Creating a task is a local file write, so the reply fits well within Discord's 3-second window. Later notifications use the bot token in the same channel, so they keep working after the 15-minute interaction token has expired.
+
+## Operating
+
+- `GET /api/chat/status` (needs the API key) shows, per provider: configured, enabled, running, missing fields, `allowPrompts` and allowlist size. It also shows link, dedupe and outbox counts and the last 20 dead deliveries (with secrets redacted). It never returns secrets.
+- `POST /api/chat/outbox/<id>/retry` re-queues a dead delivery and clears the destination's suspension.
+- **Roll back one provider:** set `enabled: false` and restart. Its webhook returns 404 and its outbox rows stay pending, untouched, until it is re-enabled.
+- Logs never include tokens. `redact()` strips bot tokens and `Bearer`/`Bot` credentials from error text.
+
+## Acceptance checklist (live, per provider)
+
+1. `whoami` answers. An unlisted user gets "not authorized" and no task is created.
+2. `run <prompt>` returns a task id. The dashboard link opens that task.
+3. A task that parks on `wait-input` posts its questions once. `answer <id> <text>` resumes it.
+4. A finished task posts ✅ (or ❌) once, with the excerpt in a 1:1 chat and without it in a group.
+5. Restart the server while a task is running. The completion arrives once after the restart.
+6. Remove or block the bot. The next delivery is marked dead and the destination is suspended. When the user messages the bot again, sends resume.
+
+`server/src/chat/*.test.ts` covers each of these with fake provider APIs. A full out-of-process run against the built server (all four providers, including restart recovery) is in the PR description.

@@ -1,0 +1,110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'crypto';
+import path from 'path';
+import { DiscordAdapter, interactionText, COWORK_COMMAND } from './discord.js';
+import { ChatService } from './service.js';
+import { ChatState } from './state.js';
+import type { ChatConfig } from './config.js';
+import { fakeFetch, makeStore, mockReqRes } from './test-helpers.js';
+
+const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+const PUB_HEX = (publicKey.export({ format: 'der', type: 'spki' }) as Buffer).subarray(12).toString('hex');
+
+function setup(sendStatus = 200) {
+  const { store, root } = makeStore();
+  const ff = fakeFetch(call => {
+    if (/\/channels\/[^/]+\/messages$/.test(call.url)) return sendStatus === 429
+      ? { status: 429, body: { message: 'rate limited', retry_after: 2.5, global: false } }
+      : { status: sendStatus, body: { id: 'msg-1' } };
+    if (call.url.includes('/applications/')) return { status: 200, body: [{ id: 'cmd', name: 'cowork' }] };
+    return undefined;
+  });
+  const cfg: ChatConfig = {
+    dashboardUrl: 'https://cowork.test', stateFile: path.join(root, 'state.json'),
+    providers: { discord: { enabled: true, applicationId: 'app1', publicKey: PUB_HEX, botToken: 'bot-token', guildId: 'g1', allowedUsers: ['u-alice'], apiBase: 'https://dc.test' } },
+  };
+  const svc = new ChatService(cfg, store, new ChatState(cfg.stateFile!));
+  const dc = new DiscordAdapter(cfg.providers!.discord!, svc, ff.fetch);
+  svc.registerAdapter(dc);
+  return { store, svc, dc, ff };
+}
+
+async function post(dc: DiscordAdapter, body: unknown, tamper = false) {
+  const raw = Buffer.from(JSON.stringify(body));
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sig = crypto.sign(null, Buffer.concat([Buffer.from(ts), raw]), privateKey).toString('hex');
+  const { req, res } = mockReqRes(tamper ? Buffer.concat([raw, Buffer.from(' ')]) : raw, { 'x-signature-ed25519': sig, 'x-signature-timestamp': ts });
+  await dc.handler(req, res);
+  return res;
+}
+
+const command = (id: string, sub: string, options: any[] = [], over: Record<string, any> = {}) => ({
+  id, type: 2, application_id: 'app1', token: 'itok', guild_id: 'g1', channel_id: 'chan-1',
+  member: { user: { id: 'u-alice', username: 'alice' } },
+  data: { name: 'cowork', type: 1, options: [{ type: 1, name: sub, options }] }, ...over,
+});
+
+test('discord: PING gets PONG; bad or missing signatures get 401', async () => {
+  const { dc } = setup();
+  assert.deepEqual((await post(dc, { type: 1, id: 'p' })).body, { type: 1 });
+  assert.equal((await post(dc, { type: 1, id: 'p' }, true)).statusCode, 401);
+  const none = mockReqRes(JSON.stringify({ type: 1 }));
+  await dc.handler(none.req, none.res);
+  assert.equal(none.res.statusCode, 401);
+});
+
+test('discord: /cowork run creates one task, replies inline with mentions disabled', async () => {
+  const { dc, store } = setup();
+  const res = await post(dc, command('ix-1', 'run', [{ type: 3, name: 'prompt', value: 'ping @everyone with the summary' }]));
+  assert.equal(res.body.type, 4);
+  assert.match(res.body.data.content, /Created task/);
+  assert.deepEqual(res.body.data.allowed_mentions, { parse: [] });
+  assert.equal(res.body.data.flags, undefined, 'task receipts are visible in the channel');
+  await post(dc, command('ix-1', 'run', [{ type: 3, name: 'prompt', value: 'ping @everyone with the summary' }]));
+  assert.equal(store.listTasks({ tag: 'chat-discord' }).length, 1);
+  const who = await post(dc, command('ix-2', 'whoami'));
+  assert.equal(who.body.data.flags, 64, 'whoami is ephemeral');
+});
+
+test('discord: options flatten into the shared grammar', () => {
+  assert.equal(interactionText({ options: [{ name: 'answer', options: [{ name: 'task', value: 'abc' }, { name: 'text', value: 'yes' }, { name: 'question', value: 2 }] }] }), 'answer abc #2 yes');
+  assert.equal(interactionText({ options: [{ name: 'status' }] }), 'status');
+  assert.equal(COWORK_COMMAND.options.find(o => o.name === 'answer')!.options!.map(o => o.required).join(), 'true,true,false', 'required options first');
+});
+
+test('discord: completion notification posts to the channel with a nonce; 429 uses retry_after', async () => {
+  const { dc, store, svc, ff } = setup();
+  await post(dc, command('ix-3', 'run', [{ type: 3, name: 'prompt', value: 'job' }]));
+  const t = store.listTasks({})[0];
+  t.status = 'done'; t.completedAt = new Date().toISOString(); t.result = 'DISCORD-MARKER'; store.saveTask(t);
+  svc.reconcile();
+  await svc.deliver();
+  const sent = ff.calls.find(c => c.url === 'https://dc.test/channels/chan-1/messages')!;
+  assert.equal(sent.headers.authorization, 'Bot bot-token');
+  const body = JSON.parse(sent.body);
+  assert.equal(body.enforce_nonce, true);
+  assert.equal(body.nonce.length, 25);
+  assert.deepEqual(body.allowed_mentions, { parse: [] });
+  assert.doesNotMatch(body.content, /DISCORD-MARKER/, 'guild channel: no excerpt by default');
+  assert.match(body.content, /✅/);
+
+  const rl = setup(429);
+  rl.svc.state.enqueue({ provider: 'discord', id: 'c', private: false }, 'x', 'k');
+  const before = Date.now();
+  await rl.svc.deliver();
+  const o = rl.svc.state.outbox()[0];
+  assert.equal(o.status, 'pending');
+  assert.ok(o.nextAt - before >= 2500 && o.nextAt - before < 10_000);
+  void dc;
+});
+
+test('discord: registerCommands bulk-overwrites the guild command set', async () => {
+  const { dc, ff } = setup();
+  const r = await dc.registerCommands();
+  assert.equal(r.status, 200);
+  const call = ff.calls.find(c => c.url.includes('/applications/'))!;
+  assert.equal(call.url, 'https://dc.test/applications/app1/guilds/g1/commands');
+  assert.equal(call.method, 'PUT');
+  assert.equal(JSON.parse(call.body)[0].name, 'cowork');
+});

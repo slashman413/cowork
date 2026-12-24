@@ -1,0 +1,332 @@
+import crypto from 'crypto';
+import type { Store } from '../core/store.js';
+import type { EventBus } from '../core/events.js';
+import type { Task } from '../types.js';
+import { allowPrompts, type ChatConfig, type ChatProviderId, type ProviderCommon } from './config.js';
+import { HELP_TEXT, parseCommand } from './commands.js';
+import { ChatState, type Destination, type OutboxItem } from './state.js';
+
+/**
+ * Provider-neutral core of the chat integrations: turns a verified inbound
+ * message into a Cowork task operation, and turns task state changes into
+ * outbound notifications through a durable outbox. Adapters (teams.ts,
+ * line.ts, telegram.ts, discord.ts) only verify, normalize and send.
+ */
+
+export interface InboundMessage {
+  provider: ChatProviderId;
+  /** Provider-unique id of this delivery (activity id, webhookEventId, update_id, interaction id). */
+  eventId: string;
+  userId: string;
+  userName?: string;
+  text: string;
+  dest: Destination;
+}
+
+/** Thrown by an adapter's send(). */
+export class SendError extends Error {
+  constructor(message: string, public opts: { retryable: boolean; retryAfterMs?: number; gone?: boolean } = { retryable: true }) {
+    super(message);
+  }
+}
+
+export interface ChatAdapter {
+  readonly id: ChatProviderId;
+  /** Deliver a proactive message. Resolve = provider accepted it. */
+  send(dest: Destination, text: string, item: Pick<OutboxItem, 'id' | 'retryKey'>): Promise<void>;
+  start?(): void | Promise<void>;
+  stop?(): void;
+}
+
+const MAX_ATTEMPTS = 8;
+const DELIVER_TICK_MS = 2000;
+
+export function shortId(id: string): string { return id.slice(0, 8); }
+
+/** The state a notification is owed for, or null when nothing is worth posting. */
+export function notifyKey(task: Task | null): string | null {
+  if (!task) return null;
+  if (task.status === 'wait-input' && task.interaction && task.interaction.status !== 'submitted') {
+    const labels = task.interaction.fields.map(f => f.label).join('\u0000');
+    return `ask:${crypto.createHash('sha256').update(labels).digest('hex').slice(0, 12)}`;
+  }
+  if (task.status === 'done') return `${task.failed ? 'failed' : 'done'}:${task.completedAt || ''}`;
+  if (task.status === 'rejected') return `rejected:${task.completedAt || ''}`;
+  return null;
+}
+
+export function statusLabel(task: Task): string {
+  if (task.status === 'done') return task.failed ? 'failed' : 'done';
+  if (task.status === 'wait-input') return 'waiting for your answer';
+  return task.status;
+}
+
+export class ChatService {
+  private adapters = new Map<ChatProviderId, ChatAdapter>();
+  private timers: NodeJS.Timeout[] = [];
+  private delivering = false;
+  /** Called after a chat task is created (index.ts wires the brief sharpener). */
+  onTaskCreated?: (task: Task) => void;
+
+  constructor(private cfg: ChatConfig, private store: Store, readonly state: ChatState) {}
+
+  registerAdapter(a: ChatAdapter): void { this.adapters.set(a.id, a); }
+  adapter(id: ChatProviderId): ChatAdapter | undefined { return this.adapters.get(id); }
+  adapterIds(): ChatProviderId[] { return [...this.adapters.keys()]; }
+
+  private provider(id: ChatProviderId): ProviderCommon { return (this.cfg.providers as any)?.[id] || {}; }
+
+  private isAllowed(id: ChatProviderId, userId: string): boolean {
+    const list = this.provider(id).allowedUsers || [];
+    return list.includes('*') || list.includes(userId) || this.isAdmin(id, userId);
+  }
+  private isAdmin(id: ChatProviderId, userId: string): boolean {
+    return (this.provider(id).admins || []).includes(userId);
+  }
+
+  taskUrl(taskId: string): string {
+    const base = (this.cfg.dashboardUrl || '').replace(/\/+$/, '');
+    return base ? `${base}/#tasks/${encodeURIComponent(taskId)}` : '';
+  }
+
+  /** Task the user may see, or null (not found and not permitted look the same). */
+  private accessibleTask(msg: InboundMessage, ref: string): Task | null {
+    const task = this.store.getTask(ref);
+    if (!task) return null;
+    if (this.isAdmin(msg.provider, msg.userId)) return task;
+    const link = this.state.getLink(task.id);
+    return link && link.principal === `${msg.provider}:${msg.userId}` ? task : null;
+  }
+
+  /**
+   * Handle one verified inbound message and return the reply text. Replays of
+   * the same provider event return the recorded reply without repeating the
+   * side effect (no second task, no second answer).
+   */
+  async handle(msg: InboundMessage): Promise<string> {
+    const key = `${msg.provider}:${msg.eventId}`;
+    const seen = this.state.getSeen(key);
+    if (seen && !seen.pending) return seen.reply || '';
+    if (this.state.isSuspended(msg.dest)) this.state.unsuspend(msg.dest);   // they came back
+
+    const cmd = parseCommand(msg.text);
+    const principal = `${msg.provider}:${msg.userId}`;
+    const reply = (text: string, extra: { taskId?: string } = {}) => { this.state.markSeen(key, { reply: text, ...extra }); return text; };
+
+    if (cmd.kind === 'whoami') {
+      return reply(`Your ${msg.provider} user id: ${msg.userId}\nConversation id: ${msg.dest.id}` +
+        (this.isAllowed(msg.provider, msg.userId) ? '\nYou are allowed to use this bot.' : '\nAsk a Cowork operator to add your user id to the allowlist.'));
+    }
+    if (cmd.kind === 'help') return reply(HELP_TEXT);
+    if (!this.isAllowed(msg.provider, msg.userId)) {
+      return reply(`You are not authorized to use this Cowork bot. Your user id is ${msg.userId} — send it to a Cowork operator.`);
+    }
+    if (cmd.kind === 'error') return reply(cmd.message);
+    if (cmd.kind === 'unknown') return reply(`Unknown command. ${HELP_TEXT}`);
+
+    if ((cmd.kind === 'run' || cmd.kind === 'answer') && !allowPrompts(this.cfg, msg.provider)) {
+      return reply(`Submitting prompts and answers is disabled for ${msg.provider} on this server. Status and notifications still work.`);
+    }
+
+    if (cmd.kind === 'run') {
+      // Crash between createTask and markSeen: the task carries its event key, so a
+      // replay finds it instead of creating a second one.
+      if (seen?.pending) {
+        const existing = this.store.listTasks({ tag: 'chat' }).find(t => t.context?.chatOrigin?.eventKey === key);
+        if (existing) return reply(this.createdText(existing), { taskId: existing.id });
+      }
+      this.state.markSeen(key, { pending: true });
+      const p = this.provider(msg.provider);
+      const workspaceId = p.workspaceId || this.cfg.workspaceId;
+      const title = cmd.prompt.replace(/\s+/g, ' ').slice(0, 80);
+      const task = this.store.createTask({
+        title,
+        description: cmd.prompt,
+        from: { platform: 'chat', agent: principal },
+        to: {},
+        priority: 'normal',
+        ...(workspaceId ? { workspaceId } : {}),
+        tags: ['chat', `chat-${msg.provider}`],
+        context: { chatOrigin: { provider: msg.provider, eventKey: key, user: msg.userName || msg.userId } },
+      } as any);
+      this.state.addLink({ taskId: task.id, provider: msg.provider, principal, dest: msg.dest, createdAt: new Date().toISOString() });
+      const text = reply(this.createdText(task), { taskId: task.id });
+      try { this.onTaskCreated?.(task); } catch (e) { console.error('chat: onTaskCreated failed:', e); }
+      return text;
+    }
+
+    if (cmd.kind === 'status') {
+      if (!cmd.taskId) {
+        const mine = this.state.links().filter(l => l.principal === principal)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
+        if (!mine.length) return reply('You have no tasks from chat yet. Start one with: run <prompt>');
+        const lines = mine.map(l => {
+          const t = this.store.getTask(l.taskId);
+          return t ? `${shortId(t.id)} — ${statusLabel(t)} — ${t.title}` : `${shortId(l.taskId)} — deleted`;
+        });
+        return reply(['Your recent tasks:', ...lines].join('\n'));
+      }
+      const task = this.accessibleTask(msg, cmd.taskId);
+      if (!task) return reply(`No task ${cmd.taskId} that you can see.`);
+      return reply(this.statusText(task, msg.dest));
+    }
+
+    // answer
+    const task = this.accessibleTask(msg, cmd.taskId);
+    if (!task) return reply(`No task ${cmd.taskId} that you can see.`);
+    if (task.status !== 'wait-input' || !task.interaction || task.interaction.status === 'submitted') {
+      return reply(`Task ${shortId(task.id)} is not waiting for an answer (status: ${statusLabel(task)}).`);
+    }
+    const fields = task.interaction.fields;
+    const field = cmd.field
+      ? fields[cmd.field - 1]
+      : fields.find(f => f.required && (f.value === undefined || f.value === '')) || fields[0];
+    if (!field) return reply(`Task ${shortId(task.id)} has no question #${cmd.field}. It asks:\n${this.questionList(task)}`);
+    let value: string | boolean = cmd.text;
+    if (field.type === 'checkbox') value = /^(y|yes|true|1|ok|done|✓)$/i.test(cmd.text);
+    if (field.type === 'select' && field.options?.length && !field.options.includes(cmd.text)) {
+      return reply(`Question ${fields.indexOf(field) + 1} needs one of: ${field.options.join(', ')}`);
+    }
+    try {
+      this.store.submitInteraction({ taskId: task.id, responses: { [field.id]: value }, submittedBy: `${msg.userName || msg.userId} via ${msg.provider}` });
+    } catch (e) {
+      return reply(`Not submitted: ${(e as Error).message}. Answer each required question with: answer ${shortId(task.id)} #n <text>`);
+    }
+    if (this.state.getLink(task.id)) this.state.setLinkKey(task.id, `answered:${Date.now()}`);
+    const after = this.store.getTask(task.id);
+    return reply(after?.status === 'wait-input'
+      ? `Answer to question ${fields.indexOf(field) + 1} saved. Task ${shortId(task.id)} still needs:\n${this.questionList(after)}`
+      : `Answer recorded. Task ${shortId(task.id)} resumed.`);
+  }
+
+  private createdText(task: Task): string {
+    const url = this.taskUrl(task.id);
+    return `Created task ${shortId(task.id)}: ${task.title}\nI'll message you here when it finishes or needs input.` + (url ? `\n${url}` : '');
+  }
+
+  private questionList(task: Task): string {
+    return (task.interaction?.fields || []).map((f, i) =>
+      `${i + 1}. ${f.label}${f.required ? ' (required)' : ''}${f.type === 'select' && f.options ? ` [${f.options.join(' / ')}]` : ''}`).join('\n');
+  }
+
+  private excerpt(task: Task, dest: Destination): string {
+    const n = this.cfg.excerptChars ?? 600;
+    if (!n || !task.result) return '';
+    if (!dest.private && !this.provider(dest.provider).excerptsInGroups) return '';
+    const r = task.result.trim();
+    return r.length > n ? `${r.slice(0, n).trimEnd()}…` : r;
+  }
+
+  statusText(task: Task, dest: Destination): string {
+    const url = this.taskUrl(task.id);
+    const parts = [`Task ${shortId(task.id)} — ${statusLabel(task)}`, task.title];
+    if (task.status === 'wait-input' && task.interaction?.status !== 'submitted') {
+      parts.push(this.questionList(task), `Reply: answer ${shortId(task.id)} <text>`);
+    }
+    const ex = task.status === 'done' ? this.excerpt(task, dest) : '';
+    if (ex) parts.push('', ex);
+    if (task.status === 'done' && task.outputs?.length && (dest.private || this.provider(dest.provider).excerptsInGroups)) {
+      parts.push(`Outputs: ${task.outputs.slice(0, 5).join(', ')}${task.outputs.length > 5 ? ` (+${task.outputs.length - 5})` : ''}`);
+    }
+    if (url) parts.push(url);
+    return parts.join('\n');
+  }
+
+  notificationText(task: Task, key: string, dest: Destination): string {
+    const url = this.taskUrl(task.id);
+    if (key.startsWith('ask:')) {
+      return [`❓ Task ${shortId(task.id)} needs your input: ${task.title}`, this.questionList(task),
+        `Reply: answer ${shortId(task.id)} <text>  (use #n for question n)`, url].filter(Boolean).join('\n');
+    }
+    const head = key.startsWith('done:') ? `✅ Task ${shortId(task.id)} done` : key.startsWith('failed:') ? `❌ Task ${shortId(task.id)} failed` : `⛔ Task ${shortId(task.id)} rejected`;
+    const ex = this.excerpt(task, dest);
+    const outs = task.outputs?.length && (dest.private || this.provider(dest.provider).excerptsInGroups)
+      ? `Outputs: ${task.outputs.slice(0, 5).join(', ')}` : '';
+    return [`${head}: ${task.title}`, ex, outs, url].filter(Boolean).join('\n');
+  }
+
+  /** Compare each linked task with what was last notified; enqueue what's owed. Returns #enqueued. */
+  reconcile(): number {
+    let n = 0;
+    for (const link of this.state.links()) {
+      const task = this.store.getTask(link.taskId);
+      if (!task) { this.state.removeLink(link.taskId); continue; }
+      const key = notifyKey(task);
+      if (!key || key === link.lastKey) continue;
+      // Persist the outbox row before advancing lastKey: a crash in between re-enqueues,
+      // and enqueue() drops the duplicate by key.
+      if (this.state.enqueue(link.dest, this.notificationText(task, key, link.dest), `${task.id}|${link.gen || 0}|${key}`)) n++;
+      this.state.setLinkKey(task.id, key);
+    }
+    return n;
+  }
+
+  /** Attempt every due outbox item once. */
+  async deliver(now = Date.now()): Promise<void> {
+    if (this.delivering) return;
+    this.delivering = true;
+    try {
+      for (const item of this.state.due(now)) {
+        const adapter = this.adapters.get(item.dest.provider);
+        if (!adapter) continue;                       // provider off: keep it queued
+        if (this.state.isSuspended(item.dest)) {
+          this.state.updateOutbox(item.id, { status: 'dead', lastError: 'destination suspended (bot removed or blocked)' });
+          continue;
+        }
+        const attempts = item.attempts + 1;
+        try {
+          await adapter.send(item.dest, item.text, item);
+          this.state.updateOutbox(item.id, { status: 'sent', attempts, sentAt: Date.now(), lastError: undefined });
+        } catch (e) {
+          const se = e instanceof SendError ? e : new SendError((e as Error)?.message || String(e), { retryable: true });
+          if (se.opts.gone) this.state.suspend(item.dest, se.message);
+          if (!se.opts.retryable || se.opts.gone || attempts >= MAX_ATTEMPTS) {
+            this.state.updateOutbox(item.id, { status: 'dead', attempts, lastError: redact(se.message) });
+            console.warn(`chat: ${item.dest.provider} delivery ${item.id} dead after ${attempts} attempt(s): ${redact(se.message)}`);
+          } else {
+            const backoff = se.opts.retryAfterMs ?? Math.min(300_000, 1000 * 2 ** attempts) + Math.floor(Math.random() * 500);
+            this.state.updateOutbox(item.id, { attempts, nextAt: Date.now() + backoff, lastError: redact(se.message) });
+          }
+        }
+      }
+    } finally { this.delivering = false; }
+  }
+
+  /** Re-queue a dead outbox item (operator retry). */
+  retry(id: string): boolean {
+    const o = this.state.outbox().find(x => x.id === id);
+    if (!o || o.status !== 'dead') return false;
+    this.state.unsuspend(o.dest);
+    this.state.updateOutbox(id, { status: 'pending', attempts: 0, nextAt: Date.now() });
+    return true;
+  }
+
+  start(eventBus?: EventBus): void {
+    const tick = () => { try { this.reconcile(); } catch (e) { console.error('chat: reconcile failed:', e); } void this.deliver(); };
+    const reconcileMs = Math.max(2000, this.cfg.reconcileMs ?? 15000);
+    this.timers.push(setInterval(tick, reconcileMs));
+    this.timers.push(setInterval(() => void this.deliver(), DELIVER_TICK_MS));
+    this.timers.push(setInterval(() => this.state.prune(), 3600_000));
+    for (const t of this.timers) t.unref?.();
+    // Events are only wakeups — reconcile reads the task file, so a missed event costs latency, not a message.
+    eventBus?.on('taskCompleted', () => setTimeout(tick, 250).unref?.());
+    tick();
+    for (const a of this.adapters.values()) {
+      Promise.resolve(a.start?.()).catch(e => console.error(`chat: ${a.id} start failed:`, (e as Error).message));
+    }
+  }
+
+  stop(): void {
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    for (const a of this.adapters.values()) a.stop?.();
+  }
+}
+
+/** Strip anything that looks like a credential before it reaches logs/state. */
+export function redact(s: string): string {
+  return String(s)
+    .replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, 'bot<redacted>')
+    .replace(/(Bearer|Bot)\s+[A-Za-z0-9._~+/=-]{16,}/g, '$1 <redacted>')
+    .slice(0, 500);
+}
