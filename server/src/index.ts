@@ -46,6 +46,9 @@ import { auditPath, mergeReports } from './core/skill-auditor.js';
 import { AUTH_COOKIE, KeylessLog, isLoopbackHost, keyMatches, readCookie, requireExplicitKey, resolveApiKey } from './core/auth.js';
 import { ClientGuard } from './core/client-guard.js';
 import { portalBackendsMiddleware } from './core/portal-backends.js';
+import { createChat } from './chat/index.js';
+import { CHAT_PROVIDERS, missingFields } from './chat/config.js';
+import { sharpenInBackground } from './core/sharpener.js';
 
 /**
  * Agents spawned by the dispatcher inherit this process's PATH. A systemd unit's
@@ -120,6 +123,19 @@ async function main() {
   }
   // gzip JSON + static assets; SSE (/api/events) and /mcp stay unbuffered. See core/compression.ts.
   app.use(createCompression());
+  // Chat-platform webhooks (Teams / LINE / Telegram / Discord, src/chat/). Mounted
+  // before express.json() because provider signatures cover the raw body bytes, and
+  // outside /api because each provider authenticates with its own signature or JWT.
+  const chat = createChat({
+    store,
+    onTaskCreated: task => { void sharpenInBackground(store, task.id, { config, decisionsDir: config.paths?.decisions }); },
+  });
+  for (const id of CHAT_PROVIDERS) {
+    const pc: any = chat.config.providers?.[id];
+    const missing = pc?.enabled ? missingFields(chat.config, id) : [];
+    if (missing.length) console.warn(`Chat: ${id} is enabled but missing ${missing.join(', ')} — not started`);
+  }
+  app.use('/hooks/chat', express.raw({ type: () => true, limit: '1mb' }), chat.hooks);
   app.use(express.json());
   app.use(legacyWireMiddleware);
 
@@ -268,6 +284,7 @@ async function main() {
   // REST API
   const apiRouter = createApiRouter(store, eventBus);
   app.use('/api', apiRouter);
+  app.use('/api', chat.api);
 
   // Goals: long-lived, phase-tracked objectives. State lives in
   // paths.goals (goals/*.json). The Achiever half is driven by the dispatcher's
@@ -383,6 +400,7 @@ async function main() {
   // Dispatcher: executes role-tagged inbox tasks by spawning platform CLIs.
   const dispatcher = new Dispatcher(config, store, eventBus, goals);
   dispatcher.start();
+  chat.start(eventBus);
 
   // v2.0 dashboard orchestration API (status / route preview / routing health).
   app.use('/api', createOrchestrationRouter(() => config, {
@@ -1050,6 +1068,7 @@ async function main() {
     sysMetrics.stop();
     usagePoller.stop();
     dispatcher.stop();
+    chat.stop();
     server.close(() => process.exit(0));
     // Open SSE connections keep the server alive — force-exit after 3s
     setTimeout(() => process.exit(0), 3000).unref();

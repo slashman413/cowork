@@ -26,6 +26,7 @@ Design: AUTO-ORCHESTRATION-PLAN.md (cowork tasks b7671475, 5d93b2b8), QWEN-PERSO
 ## [Unreleased]
 
 ### Added
+- Chat integrations for **Microsoft Teams, LINE, Telegram and Discord** (`server/src/chat/`, docs/chat-integrations.md): `run` / `status` / `answer` / `whoami` from chat, one notification when a task needs input and one when it finishes, replay-safe inbound handling, durable outbox with provider retry keys, `/api/chat/status`. Off until configured in `~/.cowork/chat.json`.
 - `CHANGELOG.md` documenting the `v1.0.0`, `v1.0.1`, and `v1.0.2` release history.
 - `smithery.yaml` container MCP manifest for Smithery registry deployment.
 - Animated terminal walkthrough GIF (`assets/demo.gif`) in `README.md` illustrating the MCP inbox and fallback chain lifecycle.
