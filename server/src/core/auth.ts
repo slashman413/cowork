@@ -142,3 +142,32 @@ export function requireExplicitKey(getKey: () => string | null | undefined, what
     next();
   };
 }
+
+/**
+ * Per-IP limit on wrong keys at the dashboard login form, so the form can't be
+ * used to guess the key: after `max` failures inside `windowMs` that IP is
+ * refused until the window has passed. A correct key clears the IP's count.
+ */
+export class LoginThrottle {
+  private fails = new Map<string, { n: number; first: number }>();
+  constructor(private max = 10, private windowMs = 15 * 60 * 1000, private now = () => Date.now()) {}
+
+  blocked(ip: string): boolean {
+    const f = this.fails.get(ip);
+    if (!f) return false;
+    if (this.now() - f.first >= this.windowMs) { this.fails.delete(ip); return false; }
+    return f.n >= this.max;
+  }
+
+  fail(ip: string): void {
+    const t = this.now();
+    const f = this.fails.get(ip);
+    if (!f || t - f.first >= this.windowMs) this.fails.set(ip, { n: 1, first: t });
+    else f.n++;
+    if (this.fails.size > 1000) {
+      for (const [k, v] of this.fails) if (t - v.first >= this.windowMs) this.fails.delete(k);
+    }
+  }
+
+  reset(ip: string): void { this.fails.delete(ip); }
+}

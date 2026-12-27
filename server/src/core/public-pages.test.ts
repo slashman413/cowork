@@ -62,7 +62,7 @@ test('every same-origin portal.json card url resolves to a file in server/public
  * plugin under ~/.cowork/portal-pages/ (core/portal-pages.ts) — the 2026-12-10
  * cleanup (e892f48) trimmed the repo's portal.json to built-ins for that reason.
  */
-const BUILT_IN_PAGES = ['index.html', 'integrations.html', 'obsidian.html'];
+const BUILT_IN_PAGES = ['index.html', 'integrations.html', 'login.html', 'obsidian.html'];
 const BUILT_IN_DIRS = ['css', 'js'];
 
 test('server/public holds only the built-in pages (host pages are ~/.cowork/portal-pages plugins)', () => {

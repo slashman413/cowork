@@ -43,7 +43,7 @@ import { sharedIntegrations, defaultAuditTargets, defaultWrapAgent } from './cor
 import { IntegrationJobs, DEFAULT_ADVISE_CHAIN } from './core/integration-jobs.js';
 import { preferAvailable, runnableLocalAgents } from './core/agent-availability.js';
 import { auditPath, mergeReports } from './core/skill-auditor.js';
-import { AUTH_COOKIE, KeylessLog, isLoopbackHost, keyMatches, readCookie, requireExplicitKey, resolveApiKey } from './core/auth.js';
+import { AUTH_COOKIE, KeylessLog, LoginThrottle, isLoopbackHost, keyMatches, readCookie, requireExplicitKey, resolveApiKey } from './core/auth.js';
 import { ClientGuard } from './core/client-guard.js';
 import { portalBackendsMiddleware } from './core/portal-backends.js';
 import { createChat } from './chat/index.js';
@@ -259,6 +259,52 @@ async function main() {
       });
       res.redirect('/');
     });
+    // Login page: a browser without the cookie gets a key form instead of a
+    // dashboard full of 401s. POST /login checks the key (throttled per IP),
+    // sets the same cookie as /?apiKey=, and returns to the dashboard.
+    const loginFile = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../public/login.html');
+    const loginThrottle = new LoginThrottle();
+    const loginMessages: Record<string, string> = {
+      bad: 'That key is not right. Check it and try again.',
+      locked: 'Too many wrong keys from this device. Wait 15 minutes, then try again.'
+    };
+    const hasValidCookie = (req: express.Request) => keyMatches(readCookie(req.headers.cookie, AUTH_COOKIE), apiKey);
+    const sendLogin = (req: express.Request, res: express.Response, status = 200) => {
+      let html: string;
+      try { html = fs.readFileSync(loginFile, 'utf8'); } catch { res.status(500).send('login page missing'); return; }
+      const msg = loginMessages[String(req.query.error || '')] || '';
+      res.status(status).set('Cache-Control', 'no-store').type('html').send(html.replace('<!--MSG-->', msg));
+    };
+    app.get(['/login', '/login.html'], (req, res) => {
+      if (hasValidCookie(req)) { res.redirect('/'); return; }
+      sendLogin(req, res);
+    });
+    app.post('/login', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
+      const ip = req.ip || req.socket.remoteAddress || '?';
+      if (loginThrottle.blocked(ip)) { res.redirect(303, '/login?error=locked'); return; }
+      const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+      if (!keyMatches(key, apiKey)) {
+        loginThrottle.fail(ip);
+        console.warn(`login: wrong key from ${ip}`);
+        res.redirect(303, loginThrottle.blocked(ip) ? '/login?error=locked' : '/login?error=bad');
+        return;
+      }
+      loginThrottle.reset(ip);
+      res.cookie(AUTH_COOKIE, key, {
+        httpOnly: true, sameSite: 'strict', secure: !!config.server.tls, maxAge: 365 * 24 * 3600 * 1000
+      });
+      res.redirect(303, '/');
+    });
+    // Send a browser that isn't logged in to the login page rather than an
+    // empty dashboard. Only page loads (GET of / or *.html); soft mode keeps
+    // keyless access, so it is left alone there.
+    if (!auth.soft) {
+      app.use((req, res, next) => {
+        if (req.method !== 'GET' || !(req.path === '/' || req.path.endsWith('.html'))) return next();
+        if (hasValidCookie(req)) return next();
+        res.redirect('/login');
+      });
+    }
     if (auth.source === 'generated') {
       console.log('='.repeat(72));
       console.log(` No server.apiKey set and host ${config.server.host} is not loopback.`);
