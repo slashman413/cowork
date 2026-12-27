@@ -60,6 +60,14 @@ function stripAnsi(s: string): string {
 
 /** A turn of a live dialogue (voice assistant): its reply is the deliverable, so
  *  the question-parking / background-deferral / LLM-verifier gates don't apply. */
+/** The hub API key for a spawned agent's environment. Children that call back
+ *  into COWORK_API (orchestrator subtask curls, exec:script pipelines) send it as
+ *  "Authorization: Bearer $COWORK_API_KEY"; without it they get 401 once the key
+ *  is enforced. Exported so a test pins it (it was once silently dropped). */
+export function childApiKeyEnv(config: Pick<Config, 'server'>): { COWORK_API_KEY?: string } {
+  return config.server.apiKey ? { COWORK_API_KEY: config.server.apiKey } : {};
+}
+
 export function isConversational(task: { context?: Record<string, any> }): boolean {
   return task.context?.conversational === true;
 }
@@ -3638,7 +3646,7 @@ export class Dispatcher {
             ...(this.config.server.tls ? { NODE_EXTRA_CA_CERTS: this.config.server.tls.certFile } : {}),
             // Children that call COWORK_API (orchestrator curls, scripts) send this
             // as "Authorization: Bearer $COWORK_API_KEY".
-            ...(this.config.server.apiKey ? { COWORK_API_KEY: this.config.server.apiKey } : {})
+            ...childApiKeyEnv(this.config)
           },
           stdio: ['ignore', 'pipe', 'pipe']
         });
