@@ -102,3 +102,17 @@ test('requireExplicitKey accepts bearer, X-API-Key and cookie', () => {
   assert.equal(runGate(gate, { 'x-api-key': 'secret' }).passed, true);
   assert.equal(runGate(gate, { cookie: `a=b; ${AUTH_COOKIE}=secret` }).passed, true);
 });
+
+test('login throttle blocks an IP after max failures until the window passes', async () => {
+  const { LoginThrottle } = await import('./auth.js');
+  let t = 0;
+  const th = new LoginThrottle(3, 1000, () => t);
+  for (let i = 0; i < 3; i++) { assert.equal(th.blocked('a'), false); th.fail('a'); }
+  assert.equal(th.blocked('a'), true);
+  assert.equal(th.blocked('b'), false, 'other IPs unaffected');
+  t = 1000;
+  assert.equal(th.blocked('a'), false, 'window expired');
+  th.fail('a'); th.fail('a'); th.reset('a');
+  th.fail('a');
+  assert.equal(th.blocked('a'), false, 'reset clears the count');
+});
