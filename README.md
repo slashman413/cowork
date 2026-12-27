@@ -19,8 +19,6 @@
 
 [![slashman413/cowork MCP server](https://glama.ai/mcp/servers/slashman413/cowork/badges/score.svg)](https://glama.ai/mcp/servers/slashman413/cowork)
 
-> **Cowork Pro (US$19/month)** — the playbook layer: 10 workflow templates (EN + 繁體中文), 10 portal plugins, LLM Cost Tools, priority support, 2 new templates every month. The core above is free and open source; Pro is optional. → https://slashmaster6.gumroad.com/l/cqruyc
-
 <br/>
 
 <a href="#-run--connect-in-30-seconds">
@@ -94,7 +92,19 @@ docker run -d --name cowork -p 6868:6868 -e COWORK_API_KEY=change-me -v cowork-d
 }
 ```
 
+**Prefer a source install?** Clone and run the two scripts instead of Docker:
+
+```bash
+git clone https://github.com/slashman413/cowork && cd cowork
+deploy/install-server.sh    # build & launch the MCP server + dashboard (systemd user service)
+deploy/install-skill.sh     # wire the Cowork MCP connection into your agent clients
+```
+
+Then open **http://localhost:6868** — create a task, the dispatcher routes it across your agent fallback chains, and results plus artifacts land back on the task card.
+
 <sub>Full client recipes, <code>npx mcp-remote</code> bridges, and O(1) async <code>get_task</code> resumption → <a href="docs/mcp-setup.md">docs/mcp-setup.md</a></sub>
+
+> **Cowork Pro (US$19/month)** — the optional playbook layer: 10 workflow templates (EN + 繁體中文), 10 portal plugins, LLM Cost Tools, priority support, and new templates added over time — Pro members get them first. The core is free and open source. → https://slashmaster6.gumroad.com/l/cqruyc
 
 ---
 
@@ -131,28 +141,10 @@ Your workflow stalls. Your terminal hangs. You switch to Gemini CLI or a local H
 
 ---
 
-Jump to: [30-Second Quickstart](#-30-second-quickstart) · [Quick Start](#quick-start) · [Connecting agents](#connecting-ai-agents) ·
+Jump to: [Run & Connect](#-run--connect-in-30-seconds) · [Quick Start](#quick-start) · [Connecting agents](#connecting-ai-agents) ·
 [Architecture](#-architecture) · [Dispatcher](#task-execution--the-dispatcher) · [Agents](#agents--named-execution-identities-model--platform--location) ·
 [Vocabulary](#vocabulary) · [Thinking level](#thinking-level) ·
 [MCP tools](#mcp-tools-reference)
-
-## ⚡ 30-Second Quickstart
-
-Copy-paste these three lines and your agents are on one shared queue:
-
-```bash
-git clone https://github.com/slashman413/cowork && cd cowork
-deploy/install-server.sh    # 1) build & launch the MCP server + dark dashboard (systemd user service)
-deploy/install-skill.sh     # 2) wire the Cowork MCP connection into your agent clients
-```
-
-Then open **http://localhost:6868** — the dashboard is live: create a task, the dispatcher
-routes it across your agent fallback chains, and results plus artifacts land back on the task
-card. Running a hub-only container instead? `docker run -d -p 6868:6868 -v cowork-data:/data ghcr.io/slashman413/cowork:2.0`.
-
-<sub>Full walkthrough, manual steps and per-client wiring → [Quick Start](#quick-start) · [Connecting agents](#connecting-ai-agents) · [MCP Client Setup Guide](docs/mcp-setup.md)</sub>
-
----
 
 ## Screenshots
 
@@ -1268,7 +1260,7 @@ It includes:
 
 - **10 workflow templates** (English + 繁體中文) — quickstarts for Claude Code,
   Codex and Ollama (the direct local-model path), plus scenario templates for
-  parallel development, bug fixing and more, with two new templates every month.
+  parallel development, bug fixing and more, with new templates added over time — Pro members get them first.
 - **10 portal plugins** — Video Studio, Voice Briefing, Shotcraft, ComfyUI,
   Forgejo, Vault Viewer, Filebrowser, DeepTutor, Mautic and SGLang. Video Studio lets
   you dispatch your coding agent to produce 15–90s narrated videos from the
