@@ -4,6 +4,7 @@ import type { DiscordConfig } from './config.js';
 import type { ChatAdapter, ChatService } from './service.js';
 import type { Destination, OutboxItem } from './state.js';
 import { requestJson, sendErrorFor, truncate, type FetchFn, type HttpResult } from './http.js';
+import { redact } from './service.js';
 
 /**
  * Discord via HTTP interactions (no Gateway connection).
@@ -120,6 +121,7 @@ export class DiscordAdapter implements ChatAdapter {
 
   /** Last portal check (see checkPortal); surfaced by GET /api/chat/status. */
   lastPortalCheck: DiscordPortalCheck | null = null;
+  private portalSeq = 0;
 
   /**
    * Compare the Developer Portal's settings with this config. A wrong portal
@@ -127,15 +129,22 @@ export class DiscordAdapter implements ChatAdapter {
    * did not respond" — so this is the only place it can be seen.
    */
   async checkPortal(): Promise<DiscordPortalCheck> {
+    const seq = ++this.portalSeq;
     const at = new Date().toISOString();
+    // Only the newest check is kept, so a slow older one can't overwrite it.
+    const done = (c: DiscordPortalCheck) => { if (seq === this.portalSeq) this.lastPortalCheck = c; return c; };
     let r: HttpResult;
     try {
       r = await requestJson(this.fetchFn, `${this.api()}/applications/@me`, { headers: { Authorization: `Bot ${this.cfg.botToken}` } });
     } catch (e) {
-      return (this.lastPortalCheck = { ok: false, at, problems: [`could not reach Discord: ${(e as Error).message}`] });
+      // fetch can echo the Authorization header (e.g. a token with a stray newline), and redact() stops at control characters.
+      const token = String(this.cfg.botToken || '');
+      const msg = token ? String((e as Error).message).split(token).join('<redacted>') : String((e as Error).message);
+      return done({ ok: false, at, problems: [`could not reach Discord: ${redact(msg)}`] });
     }
     if (r.status !== 200) {
-      return (this.lastPortalCheck = { ok: false, at, problems: [`GET /applications/@me returned HTTP ${r.status} — check botToken`] });
+      const hint = r.status === 401 || r.status === 403 ? ' — check botToken' : '';
+      return done({ ok: false, at, problems: [`GET /applications/@me returned HTTP ${r.status}${hint}`] });
     }
     const app = r.body || {};
     const endpoint: string | null = app.interactions_endpoint_url || null;
@@ -153,7 +162,7 @@ export class DiscordAdapter implements ChatAdapter {
     } else if (!/\/hooks\/chat\/discord\/?$/.test(endpoint)) {
       problems.push(`Interactions Endpoint URL is ${endpoint}, which is not a /hooks/chat/discord route`);
     }
-    return (this.lastPortalCheck = { ok: problems.length === 0, at, interactionsEndpointUrl: endpoint, problems });
+    return done({ ok: problems.length === 0, at, interactionsEndpointUrl: endpoint, problems });
   }
 
   /** Bulk-overwrite this app's commands (guild-scoped when guildId is set). */

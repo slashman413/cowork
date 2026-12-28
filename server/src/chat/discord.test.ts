@@ -159,3 +159,38 @@ test('discord portal check: bad token and network failure are reported, not thro
   assert.equal(down.ok, false);
   assert.match(down.problems[0], /could not reach Discord: getaddrinfo ENOTFOUND/);
 });
+
+test('discord portal check: a fetch error that echoes a malformed token never returns it', async () => {
+  // Real fetch: a token with an inner newline makes Headers throw with the header value in the message.
+  const { store, root } = makeStore();
+  const token = 'MTIzNDU2Nzg5MDEyMzQ1Njc4.Gabcde\nsecretsecretsecret';
+  const cfg: ChatConfig = { stateFile: path.join(root, 'state.json'), providers: { discord: { enabled: true, applicationId: 'app1', publicKey: PUB_HEX, botToken: token, apiBase: 'https://dc.invalid' } } };
+  const dc = new DiscordAdapter(cfg.providers!.discord!, new ChatService(cfg, store, new ChatState(cfg.stateFile!)));
+  const c = await dc.checkPortal();
+  assert.equal(c.ok, false);
+  assert.match(c.problems[0], /^could not reach Discord: /);
+  assert.doesNotMatch(JSON.stringify(c), /secretsecret|MTIzNDU2/);
+});
+
+test('discord portal check: only 401/403 blame the token; the newest check wins', async () => {
+  assert.deepEqual((await portalSetup({ status: 503, body: 'down' }).dc.checkPortal()).problems, ['GET /applications/@me returned HTTP 503']);
+  assert.match((await portalSetup({ status: 403, body: {} }).dc.checkPortal()).problems[0], /check botToken/);
+
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  let n = 0;
+  const { store, root } = makeStore();
+  const slowFirst = (async () => {
+    const first = ++n === 1;
+    if (first) await gate;
+    return new Response(JSON.stringify({ id: 'app1', verify_key: PUB_HEX, interactions_endpoint_url: first ? null : 'https://x.test/hooks/chat/discord' }), { status: 200 });
+  }) as typeof fetch;
+  const cfg: ChatConfig = { stateFile: path.join(root, 'state.json'), providers: { discord: { enabled: true, applicationId: 'app1', publicKey: PUB_HEX, botToken: 't', apiBase: 'https://dc.test' } } };
+  const dc = new DiscordAdapter(cfg.providers!.discord!, new ChatService(cfg, store, new ChatState(cfg.stateFile!)), slowFirst);
+  const older = dc.checkPortal();
+  const newer = await dc.checkPortal();
+  release();
+  assert.equal((await older).ok, false);
+  assert.equal(newer.ok, true);
+  assert.equal(dc.lastPortalCheck, newer, 'the slow older result did not overwrite the newer one');
+});
