@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { activeConfigPath } from '../config.js';
 
@@ -9,7 +10,9 @@ import { activeConfigPath } from '../config.js';
  * COWORK_CHAT_CONFIG — never in config.json, because GET /api/config returns
  * config.json to the dashboard and these files hold bot credentials. Each
  * secret can also come from an environment variable (see SECRET_ENV), which
- * wins over the file, so the file can stay credential-free.
+ * wins over the file, or from a file named by `<field>File` (for example
+ * `"appPasswordFile": "~/.priv/teams-cred"`), so chat.json can hold only a
+ * path and the secret is never copied into it or into the process environment.
  *
  * Nothing is enabled by default: a provider runs only when `enabled: true` AND
  * its credentials are present. Missing credentials are reported by
@@ -135,6 +138,7 @@ export function loadChatConfig(file = chatConfigPath(), env: NodeJS.ProcessEnv =
     }
   }
   if (!cfg.providers || typeof cfg.providers !== 'object') cfg.providers = {};
+  resolveSecretFiles(cfg);
   for (const [name, [provider, field]] of Object.entries(SECRET_ENV)) {
     const v = env[name];
     if (typeof v === 'string' && v.trim()) {
@@ -144,6 +148,38 @@ export function loadChatConfig(file = chatConfigPath(), env: NodeJS.ProcessEnv =
   }
   if (!cfg.stateFile) cfg.stateFile = path.join(path.dirname(file), 'chat-state.json');
   return cfg;
+}
+
+/** Fields that may be read from a file named by `<field>File`. */
+export const SECRET_FILE_FIELDS: Record<ChatProviderId, string[]> = {
+  teams: ['appId', 'appPassword', 'tenantId'],
+  line: ['channelSecret', 'channelAccessToken'],
+  telegram: ['botToken', 'webhookSecret'],
+  discord: ['applicationId', 'publicKey', 'botToken'],
+};
+
+/** Fill `<field>` from the file at `<field>File` when the field itself is
+ *  empty. A leading `~/` means the home directory. An unreadable or empty file
+ *  leaves the field unset, so the provider reports it missing instead of
+ *  starting with a bad credential. The error names the path, never the content. */
+function resolveSecretFiles(cfg: ChatConfig): void {
+  for (const id of CHAT_PROVIDERS) {
+    const p = (cfg.providers as any)[id];
+    if (!p || typeof p !== 'object') continue;
+    for (const field of SECRET_FILE_FIELDS[id]) {
+      const ref = p[`${field}File`];
+      if (typeof ref !== 'string' || !ref.trim()) continue;
+      if (typeof p[field] === 'string' && p[field].trim()) continue;
+      const file = ref.trim().replace(/^~(?=\/|$)/, os.homedir());
+      try {
+        const v = fs.readFileSync(file, 'utf-8').trim();
+        if (v) p[field] = v;
+        else console.error(`chat: ${id}.${field}File ${file} is empty`);
+      } catch (e) {
+        console.error(`chat: cannot read ${id}.${field}File ${file}:`, (e as NodeJS.ErrnoException).code || (e as Error).message);
+      }
+    }
+  }
 }
 
 /** Missing required fields for a provider (empty = ready). */

@@ -204,6 +204,25 @@ test('a question answered on the dashboard and asked again is announced again', 
   assert.equal(svc.reconcile(), 1);
 });
 
+test('config: <field>File reads a secret from disk; env still wins; a missing file leaves the field missing', () => {
+  const { root } = makeStore();
+  const secret = path.join(root, 'teams-cred');
+  fs.writeFileSync(secret, '  s3cret-value \n');
+  const file = path.join(root, 'chat.json');
+  fs.writeFileSync(file, JSON.stringify({ providers: {
+    teams: { enabled: true, appId: 'app', appPasswordFile: secret },
+    discord: { enabled: true, applicationId: 'a', publicKey: 'k', botTokenFile: path.join(root, 'nope') },
+  } }));
+  const cfg = loadChatConfig(file, {} as any);
+  assert.equal((cfg.providers!.teams as any).appPassword, 's3cret-value');
+  assert.equal(providerEnabled(cfg, 'teams'), true);
+  assert.deepEqual(missingFields(cfg, 'discord'), ['botToken']);
+  const viaEnv = loadChatConfig(file, { COWORK_TEAMS_APP_PASSWORD: 'from-env' } as any);
+  assert.equal((viaEnv.providers!.teams as any).appPassword, 'from-env');
+  fs.writeFileSync(secret, '\n');
+  assert.deepEqual(missingFields(loadChatConfig(file, {} as any), 'teams'), ['appPassword']);
+});
+
 test('config: a chat.json that is not an object disables chat instead of crashing', () => {
   const { root } = makeStore();
   const file = path.join(root, 'chat.json');
