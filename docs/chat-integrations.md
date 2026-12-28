@@ -35,7 +35,7 @@ Telegram long-poll ─┘                         │
 
 ## Configuration
 
-Chat settings live in **`~/.cowork/chat.json`** (beside `config.json`; override the path with `COWORK_CHAT_CONFIG`). They are kept out of `config.json` because the dashboard reads `config.json` through `GET /api/config`. Secrets can come from environment variables instead (these win over the file): `COWORK_TEAMS_APP_ID`, `COWORK_TEAMS_APP_PASSWORD`, `COWORK_TEAMS_TENANT_ID`, `COWORK_LINE_CHANNEL_SECRET`, `COWORK_LINE_CHANNEL_ACCESS_TOKEN`, `COWORK_TELEGRAM_BOT_TOKEN`, `COWORK_TELEGRAM_WEBHOOK_SECRET`, `COWORK_DISCORD_APPLICATION_ID`, `COWORK_DISCORD_PUBLIC_KEY`, `COWORK_DISCORD_BOT_TOKEN`.
+Chat settings live in **`~/.cowork/chat.json`** (beside `config.json`; override the path with `COWORK_CHAT_CONFIG`). They are kept out of `config.json` because the dashboard reads `config.json` through `GET /api/config`. Secrets can come from environment variables instead (these win over the file): `COWORK_TEAMS_APP_ID`, `COWORK_TEAMS_APP_PASSWORD`, `COWORK_TEAMS_TENANT_ID`, `COWORK_LINE_CHANNEL_SECRET`, `COWORK_LINE_CHANNEL_ACCESS_TOKEN`, `COWORK_TELEGRAM_BOT_TOKEN`, `COWORK_TELEGRAM_WEBHOOK_SECRET`, `COWORK_DISCORD_APPLICATION_ID`, `COWORK_DISCORD_PUBLIC_KEY`, `COWORK_DISCORD_BOT_TOKEN`. Or name a file that holds the secret with `<field>File`, for example `"appPasswordFile": "~/.priv/teams-cred"`. The file is read at startup, so `chat.json` holds only the path and the secret never enters the environment that agent processes inherit. A value set directly or by environment variable wins over the file.
 
 ```json
 {
@@ -70,6 +70,8 @@ The `/hooks/chat/*` routes sit outside `/api`, so the Cowork API key does not ap
 ### 1. Microsoft Teams
 
 1. In the Azure portal, create an **Azure Bot** resource. New bots should be **single-tenant**: put the tenant id in `tenantId`. Copy the app (client) id into `appId`, and create a client secret for `appPassword`.
+   - **No Azure subscription?** Register the bot in Teams Developer Portal instead (https://dev.teams.microsoft.com/bots → **New Bot**). Its **Bot ID** is `appId`, and **Client secrets** gives `appPassword`.
+   - Teams has no socket or polling mode. Microsoft delivers every message as an HTTPS POST, so the messaging endpoint must be a public HTTPS URL that reaches `/hooks/chat/teams`.
 2. Under **Channels**, enable Microsoft Teams. Set the **messaging endpoint** to `https://<public host>/hooks/chat/teams`.
 3. Create a Teams app manifest with this bot id and the `personal` scope (add `team` and `groupChat` after testing personal chats). Upload it as a custom app; your tenant's policy must allow custom app upload.
 4. Send the bot `whoami`, add the `aadObjectId` it reports to `allowedUsers`, and add your tenant id to `allowedTenants`.
