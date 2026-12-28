@@ -89,11 +89,24 @@ test('requireExplicitKey lets a keyless loopback-only server through only when a
   assert.equal(runGate(requireExplicitKey(() => null, 'x', { allowKeylessLoopback: () => false })).status, 403);
 });
 
-test('requireExplicitKey rejects keyless and wrong-key requests even in soft mode (401)', () => {
+test('requireExplicitKey rejects keyless and wrong-key requests without the keyless opt-out (401)', () => {
   const gate = requireExplicitKey(() => 'secret');
   assert.equal(runGate(gate).status, 401);
   assert.equal(runGate(gate, { authorization: 'Bearer nope' }).status, 401);
   assert.equal(runGate(gate, { 'x-api-key': 'nope' }).passed, false);
+});
+
+test('requireExplicitKey follows the keyless opt-out: no key passes, a wrong key still 401s', () => {
+  const soft = requireExplicitKey(() => 'secret', 'x', { allowKeyless: () => true });
+  assert.equal(runGate(soft).passed, true);
+  assert.equal(runGate(soft, { authorization: 'Bearer nope' }).status, 401);
+  assert.equal(runGate(soft, { 'x-api-key': 'nope' }).status, 401);
+  assert.equal(runGate(soft, { cookie: `${AUTH_COOKIE}=nope` }).status, 401);
+  assert.equal(runGate(soft, { authorization: 'Bearer secret' }).passed, true);
+  // Open opt-out (no key at all on a network bind): keyless passes instead of 403.
+  assert.equal(runGate(requireExplicitKey(() => null, 'x', { allowKeyless: () => true })).passed, true);
+  // Opt-out turned off again: back to the strict gate.
+  assert.equal(runGate(requireExplicitKey(() => 'secret', 'x', { allowKeyless: () => false })).status, 401);
 });
 
 test('requireExplicitKey accepts bearer, X-API-Key and cookie', () => {
