@@ -861,7 +861,7 @@ Dispatcher status: `GET /api/dispatcher`. Tune `orchestration.maxConcurrent` /
 
 ## Deployment (systemd) & Remote Access
 
-> **Running a local model next to the hub?** The maintainer's own Cowork hub runs on an NVIDIA DGX Spark (GB10) beside a local SGLang model. Measured sizing data for that box: [Which LLMs fit a DGX Spark 128GB (4B to 120B, peak memory and tok/s)](https://slashmantools.us/blog/dgx-spark-which-llms-fit-128gb/) · setup: [GB10 local LLM server checklist](https://slashmantools.us/blog/gb10-local-llm-server-checklist/).
+> **Running a local model next to the hub?** The maintainer's own Cowork hub runs on an NVIDIA DGX Spark (GB10) beside a local SGLang model. Measured sizing data for that box: [Which LLMs fit a DGX Spark 128GB (4B to 120B, peak memory and tok/s)](https://slashmantools.us/blog/dgx-spark-which-llms-fit-128gb/) · setup: [GB10 local LLM server checklist](https://slashmantools.us/blog/gb10-local-llm-server-checklist/) · field notes: [Ollama `OLLAMA_NUM_PARALLEL` on GB10](https://github.com/slashman413/dgx-spark-field-notes#9-ollama-8-concurrent-throughput-is-no-faster-than-a-single-stream) and [Qwen3-4B on GB10: vLLM vs llama.cpp vs Ollama](https://github.com/slashman413/dgx-spark-field-notes#10-qwen3-4b-on-gb10-vllm-vs-llamacpp-vs-ollama).
 
 Easiest — `deploy/install-server.sh` generates and enables the user service with this
 machine's resolved node path and working dir:
