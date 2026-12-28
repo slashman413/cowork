@@ -59,6 +59,15 @@ test('hooks mounted before express.json verify LINE and Discord signatures over 
     assert.equal(st.providers.teams.running, false);
     assert.equal(st.counts.links, 1);
     assert.doesNotMatch(JSON.stringify(st), /"sec"|"tok"/, 'status never echoes secrets');
+    assert.equal(st.providers.discord.portal, null, 'no portal check has run yet (start() not called)');
+
+    // fakeFetch answers {} for /applications/@me: no endpoint, wrong key, wrong id.
+    const check = await (await fetch(`${base}/api/chat/discord/check`, { method: 'POST' })).json();
+    assert.equal(check.ok, false);
+    assert.match(check.problems.join('\n'), /Interactions Endpoint URL is not set/);
+    const st2 = await (await fetch(`${base}/api/chat/status`)).json();
+    assert.deepEqual(st2.providers.discord.portal, check, 'status shows the latest check');
+    assert.equal(st2.providers.line.portal, undefined);
   } finally {
     server.close();
     chat.stop();

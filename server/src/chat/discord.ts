@@ -4,6 +4,7 @@ import type { DiscordConfig } from './config.js';
 import type { ChatAdapter, ChatService } from './service.js';
 import type { Destination, OutboxItem } from './state.js';
 import { requestJson, sendErrorFor, truncate, type FetchFn, type HttpResult } from './http.js';
+import { redact } from './service.js';
 
 /**
  * Discord via HTTP interactions (no Gateway connection).
@@ -24,6 +25,13 @@ const TEXT_MAX = 2000;
 const EPHEMERAL = 64;
 const MAX_SKEW_S = 300;
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+export interface DiscordPortalCheck {
+  ok: boolean;
+  at: string;
+  interactionsEndpointUrl?: string | null;
+  problems: string[];
+}
 
 export const COWORK_COMMAND = {
   name: 'cowork',
@@ -109,6 +117,52 @@ export class DiscordAdapter implements ChatAdapter {
     if (r.status === 200 || r.status === 201) return;
     const retryAfter = r.status === 429 ? Math.ceil((Number(r.body?.retry_after) || Number(r.headers.get('retry-after')) || 5) * 1000) : undefined;
     throw sendErrorFor('discord', r, { goneOn: [403, 404], retryAfterMs: retryAfter });
+  }
+
+  /** Last portal check (see checkPortal); surfaced by GET /api/chat/status. */
+  lastPortalCheck: DiscordPortalCheck | null = null;
+  private portalSeq = 0;
+
+  /**
+   * Compare the Developer Portal's settings with this config. A wrong portal
+   * setting never reaches this server — Discord just shows "The application
+   * did not respond" — so this is the only place it can be seen.
+   */
+  async checkPortal(): Promise<DiscordPortalCheck> {
+    const seq = ++this.portalSeq;
+    const at = new Date().toISOString();
+    // Only the newest check is kept, so a slow older one can't overwrite it.
+    const done = (c: DiscordPortalCheck) => { if (seq === this.portalSeq) this.lastPortalCheck = c; return c; };
+    let r: HttpResult;
+    try {
+      r = await requestJson(this.fetchFn, `${this.api()}/applications/@me`, { headers: { Authorization: `Bot ${this.cfg.botToken}` } });
+    } catch (e) {
+      // fetch can echo the Authorization header (e.g. a token with a stray newline), and redact() stops at control characters.
+      const token = String(this.cfg.botToken || '');
+      const msg = token ? String((e as Error).message).split(token).join('<redacted>') : String((e as Error).message);
+      return done({ ok: false, at, problems: [`could not reach Discord: ${redact(msg)}`] });
+    }
+    if (r.status !== 200) {
+      const hint = r.status === 401 || r.status === 403 ? ' — check botToken' : '';
+      return done({ ok: false, at, problems: [`GET /applications/@me returned HTTP ${r.status}${hint}`] });
+    }
+    const app = r.body || {};
+    const endpoint: string | null = app.interactions_endpoint_url || null;
+    const problems: string[] = [];
+    if (this.cfg.applicationId && String(app.id) !== String(this.cfg.applicationId)) {
+      problems.push(`botToken belongs to application ${app.id}, but applicationId is ${this.cfg.applicationId}`);
+    }
+    if (String(app.verify_key || '').toLowerCase() !== String(this.cfg.publicKey || '').toLowerCase()) {
+      problems.push('publicKey does not match the application\'s Public Key — every interaction will get 401');
+    }
+    if (!endpoint) {
+      const misplaced = /\/hooks\/chat\/discord\/?$/.test(String(app.event_webhooks_url || ''));
+      problems.push('Interactions Endpoint URL is not set (Developer Portal → General Information), so /cowork gets "The application did not respond"' +
+        (misplaced ? '. The URL is in the Webhooks (event webhooks) page instead, which Discord does not use for slash commands' : ''));
+    } else if (!/\/hooks\/chat\/discord\/?$/.test(endpoint)) {
+      problems.push(`Interactions Endpoint URL is ${endpoint}, which is not a /hooks/chat/discord route`);
+    }
+    return done({ ok: problems.length === 0, at, interactionsEndpointUrl: endpoint, problems });
   }
 
   /** Bulk-overwrite this app's commands (guild-scoped when guildId is set). */
