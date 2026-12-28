@@ -73,6 +73,7 @@ export function createChat(opts: { store: Store; config?: ChatConfig; configFile
         missing: pc.enabled ? missingFields(config, id) : [],
         allowPrompts: allowPrompts(config, id), allowedUsers: (pc.allowedUsers || []).length,
         ...(id === 'telegram' ? { mode: pc.mode || 'poll' } : {}),
+        ...(id === 'discord' && discord ? { portal: discord.lastPortalCheck } : {}),
         webhook: id === 'telegram' && (pc.mode || 'poll') === 'poll' ? null : `/hooks/chat/${id}`,
       };
     }
@@ -90,6 +91,10 @@ export function createChat(opts: { store: Store; config?: ChatConfig; configFile
     const r = await discord.registerCommands();
     res.status(r.status >= 200 && r.status < 300 ? 200 : 502).json({ status: r.status, body: r.body });
   }));
+  api.post('/chat/discord/check', guard(async (_req, res) => {
+    if (!discord) { res.status(404).json({ error: 'discord not enabled' }); return; }
+    res.json(await discord.checkPortal());
+  }));
   api.post('/chat/telegram/webhook', guard(async (req, res) => {
     if (!telegram || p.telegram?.mode !== 'webhook') { res.status(404).json({ error: 'telegram webhook mode not enabled' }); return; }
     const url = String(req.body?.url || '');
@@ -106,6 +111,12 @@ export function createChat(opts: { store: Store; config?: ChatConfig; configFile
       started = true;
       service.start(eventBus);
       console.log(`Chat integrations: ${service.adapterIds().join(', ')} (config ${configFile})`);
+      if (discord) {
+        void discord.checkPortal().then(c => {
+          if (c.ok) console.log(`chat: discord portal OK (interactions → ${c.interactionsEndpointUrl})`);
+          else for (const problem of c.problems) console.error(`chat: discord portal: ${redact(problem)}`);
+        }, e => console.error('chat: discord portal check failed:', redact((e as Error).message)));
+      }
     },
     stop() { if (started) service.stop(); started = false; },
   };

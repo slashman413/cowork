@@ -108,3 +108,54 @@ test('discord: registerCommands bulk-overwrites the guild command set', async ()
   assert.equal(call.method, 'PUT');
   assert.equal(JSON.parse(call.body)[0].name, 'cowork');
 });
+
+function portalSetup(app: { status?: number; body?: any } | 'throw') {
+  const { store, root } = makeStore();
+  const ff = fakeFetch(call => {
+    if (call.url.endsWith('/applications/@me')) {
+      if (app === 'throw') throw new Error('getaddrinfo ENOTFOUND');
+      return app;
+    }
+    return undefined;
+  });
+  const cfg: ChatConfig = {
+    stateFile: path.join(root, 'state.json'),
+    providers: { discord: { enabled: true, applicationId: 'app1', publicKey: PUB_HEX, botToken: 'bot-token', allowedUsers: ['u-alice'], apiBase: 'https://dc.test' } },
+  };
+  const svc = new ChatService(cfg, store, new ChatState(cfg.stateFile!));
+  return { dc: new DiscordAdapter(cfg.providers!.discord!, svc, ff.fetch), ff };
+}
+
+test('discord portal check: matching app with an interactions endpoint is OK', async () => {
+  const { dc, ff } = portalSetup({ status: 200, body: { id: 'app1', verify_key: PUB_HEX.toUpperCase(), interactions_endpoint_url: 'https://x.test/hooks/chat/discord' } });
+  const c = await dc.checkPortal();
+  assert.deepEqual([c.ok, c.problems, c.interactionsEndpointUrl], [true, [], 'https://x.test/hooks/chat/discord']);
+  assert.equal(ff.calls[0].headers.authorization, 'Bot bot-token');
+  assert.equal(dc.lastPortalCheck, c);
+});
+
+test('discord portal check: endpoint saved on the Webhooks page instead is named as the cause', async () => {
+  const { dc } = portalSetup({ status: 200, body: { id: 'app1', verify_key: PUB_HEX, interactions_endpoint_url: null, event_webhooks_url: 'https://x.test/hooks/chat/discord' } });
+  const c = await dc.checkPortal();
+  assert.equal(c.ok, false);
+  assert.equal(c.problems.length, 1);
+  assert.match(c.problems[0], /Interactions Endpoint URL is not set.*General Information.*did not respond.*Webhooks \(event webhooks\) page/);
+});
+
+test('discord portal check: wrong key, wrong app id, and non-cowork endpoint are each reported', async () => {
+  const { dc } = portalSetup({ status: 200, body: { id: 'other', verify_key: 'ab'.repeat(32), interactions_endpoint_url: 'https://x.test/interactions' } });
+  const c = await dc.checkPortal();
+  assert.equal(c.ok, false);
+  assert.equal(c.problems.length, 3);
+  assert.match(c.problems.join('\n'), /application other, but applicationId is app1/);
+  assert.match(c.problems.join('\n'), /publicKey does not match/);
+  assert.match(c.problems.join('\n'), /not a \/hooks\/chat\/discord route/);
+});
+
+test('discord portal check: bad token and network failure are reported, not thrown', async () => {
+  const bad = await portalSetup({ status: 401, body: { message: '401: Unauthorized' } }).dc.checkPortal();
+  assert.deepEqual([bad.ok, bad.problems], [false, ['GET /applications/@me returned HTTP 401 — check botToken']]);
+  const down = await portalSetup('throw').dc.checkPortal();
+  assert.equal(down.ok, false);
+  assert.match(down.problems[0], /could not reach Discord: getaddrinfo ENOTFOUND/);
+});

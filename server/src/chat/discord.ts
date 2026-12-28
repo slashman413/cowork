@@ -25,6 +25,13 @@ const EPHEMERAL = 64;
 const MAX_SKEW_S = 300;
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
+export interface DiscordPortalCheck {
+  ok: boolean;
+  at: string;
+  interactionsEndpointUrl?: string | null;
+  problems: string[];
+}
+
 export const COWORK_COMMAND = {
   name: 'cowork',
   description: 'Work with Cowork tasks',
@@ -109,6 +116,44 @@ export class DiscordAdapter implements ChatAdapter {
     if (r.status === 200 || r.status === 201) return;
     const retryAfter = r.status === 429 ? Math.ceil((Number(r.body?.retry_after) || Number(r.headers.get('retry-after')) || 5) * 1000) : undefined;
     throw sendErrorFor('discord', r, { goneOn: [403, 404], retryAfterMs: retryAfter });
+  }
+
+  /** Last portal check (see checkPortal); surfaced by GET /api/chat/status. */
+  lastPortalCheck: DiscordPortalCheck | null = null;
+
+  /**
+   * Compare the Developer Portal's settings with this config. A wrong portal
+   * setting never reaches this server — Discord just shows "The application
+   * did not respond" — so this is the only place it can be seen.
+   */
+  async checkPortal(): Promise<DiscordPortalCheck> {
+    const at = new Date().toISOString();
+    let r: HttpResult;
+    try {
+      r = await requestJson(this.fetchFn, `${this.api()}/applications/@me`, { headers: { Authorization: `Bot ${this.cfg.botToken}` } });
+    } catch (e) {
+      return (this.lastPortalCheck = { ok: false, at, problems: [`could not reach Discord: ${(e as Error).message}`] });
+    }
+    if (r.status !== 200) {
+      return (this.lastPortalCheck = { ok: false, at, problems: [`GET /applications/@me returned HTTP ${r.status} — check botToken`] });
+    }
+    const app = r.body || {};
+    const endpoint: string | null = app.interactions_endpoint_url || null;
+    const problems: string[] = [];
+    if (this.cfg.applicationId && String(app.id) !== String(this.cfg.applicationId)) {
+      problems.push(`botToken belongs to application ${app.id}, but applicationId is ${this.cfg.applicationId}`);
+    }
+    if (String(app.verify_key || '').toLowerCase() !== String(this.cfg.publicKey || '').toLowerCase()) {
+      problems.push('publicKey does not match the application\'s Public Key — every interaction will get 401');
+    }
+    if (!endpoint) {
+      const misplaced = /\/hooks\/chat\/discord\/?$/.test(String(app.event_webhooks_url || ''));
+      problems.push('Interactions Endpoint URL is not set (Developer Portal → General Information), so /cowork gets "The application did not respond"' +
+        (misplaced ? '. The URL is in the Webhooks (event webhooks) page instead, which Discord does not use for slash commands' : ''));
+    } else if (!/\/hooks\/chat\/discord\/?$/.test(endpoint)) {
+      problems.push(`Interactions Endpoint URL is ${endpoint}, which is not a /hooks/chat/discord route`);
+    }
+    return (this.lastPortalCheck = { ok: problems.length === 0, at, interactionsEndpointUrl: endpoint, problems });
   }
 
   /** Bulk-overwrite this app's commands (guild-scoped when guildId is set). */
