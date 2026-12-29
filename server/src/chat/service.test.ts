@@ -45,7 +45,8 @@ test('run creates exactly one task per provider event, even when the event is re
   const tasks = store.listTasks({ tag: 'chat' });
   assert.equal(tasks.length, 1);
   assert.equal(tasks[0].from.agent, 'line:alice');
-  assert.match(r1, new RegExp(`https://cowork.test:6868/#tasks/${tasks[0].id}`));
+  assert.match(r1, new RegExp(`Created task ${tasks[0].id.slice(0, 8)}`));
+  assert.doesNotMatch(r1, /https?:\/\/|#tasks\//, 'no dashboard link: chat users cannot open it');
 });
 
 test('a crash between createTask and the dedupe record still yields one task on replay', async () => {

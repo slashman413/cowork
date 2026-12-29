@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import { Store } from '../core/store.js';
 import { EventBus } from '../core/events.js';
 import type { Config } from '../types.js';
@@ -46,4 +47,30 @@ export function mockReqRes(body: Buffer | string, headers: Record<string, string
   for (const [k, v] of Object.entries(headers)) lower[k.toLowerCase()] = v;
   const req: any = { body: Buffer.isBuffer(body) ? body : Buffer.from(body), headers: lower, path: '/' };
   return { req, res };
+}
+
+/** Read a ZIP through its central directory (stored or deflated entries); checks each CRC. */
+export function unzipFiles(zip: Buffer): Record<string, Buffer> {
+  const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (eocd < 0) throw new Error('no end-of-central-directory record');
+  const count = zip.readUInt16LE(eocd + 10);
+  let p = zip.readUInt32LE(eocd + 16);
+  const out: Record<string, Buffer> = {};
+  for (let i = 0; i < count; i++) {
+    if (zip.readUInt32LE(p) !== 0x02014b50) throw new Error('bad central directory entry');
+    const method = zip.readUInt16LE(p + 10);
+    const crc = zip.readUInt32LE(p + 16);
+    const csize = zip.readUInt32LE(p + 20);
+    const nlen = zip.readUInt16LE(p + 28), xlen = zip.readUInt16LE(p + 30), clen = zip.readUInt16LE(p + 32);
+    const name = zip.subarray(p + 46, p + 46 + nlen).toString('utf-8');
+    const lho = zip.readUInt32LE(p + 42);
+    if (zip.readUInt32LE(lho) !== 0x04034b50) throw new Error('bad local header');
+    const start = lho + 30 + zip.readUInt16LE(lho + 26) + zip.readUInt16LE(lho + 28);
+    const raw = zip.subarray(start, start + csize);
+    const data = method === 8 ? zlib.inflateRawSync(raw) : method === 0 ? Buffer.from(raw) : (() => { throw new Error(`method ${method}`); })();
+    if ((zlib.crc32(data) >>> 0) !== crc) throw new Error(`crc mismatch for ${name}`);
+    out[name] = data;
+    p += 46 + nlen + xlen + clen;
+  }
+  return out;
 }

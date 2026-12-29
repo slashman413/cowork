@@ -7,7 +7,7 @@ import { DiscordAdapter, interactionText, COWORK_COMMAND } from './discord.js';
 import { ChatService } from './service.js';
 import { ChatState } from './state.js';
 import type { ChatConfig } from './config.js';
-import { fakeFetch, makeStore, mockReqRes } from './test-helpers.js';
+import { fakeFetch, makeStore, mockReqRes, unzipFiles } from './test-helpers.js';
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
 const PUB_HEX = (publicKey.export({ format: 'der', type: 'spki' }) as Buffer).subarray(12).toString('hex');
@@ -250,8 +250,10 @@ test('discord: channel the bot cannot post in (50001) → completion goes to the
   const payload = JSON.parse(String(dm.form!.get('payload_json')));
   assert.match(payload.content, /✅ Task .* done/);
   assert.match(payload.content, /REPORT-RESULT/);
-  assert.deepEqual(payload.attachments, [{ id: 0, filename: 'report.md' }]);
-  assert.deepEqual(await formFiles(dm.form), { 'report.md': '# Project A\n- shipped' }, 'only outputs/ files; ../ escapes are skipped');
+  assert.doesNotMatch(payload.content, /https?:\/\/|#tasks\//, 'no dashboard link');
+  assert.deepEqual(payload.attachments, [{ id: 0, filename: 'result.md' }, { id: 1, filename: 'report.md' }]);
+  assert.deepEqual(await formFiles(dm.form), { 'result.md': '# daily report\n\nREPORT-RESULT\n', 'report.md': '# Project A\n- shipped' },
+    'result.md plus outputs/ files; ../ escapes are skipped');
   assert.equal(s.svc.state.outbox()[0].status, 'sent');
 });
 
@@ -312,14 +314,42 @@ test('discord: status <task> on a finished task follows up with its output files
   const fu = s.ff.calls.find(c => c.url === 'https://dc.test/webhooks/app1/itok')!;
   assert.ok(fu, 'follow-up posted to the interaction webhook');
   assert.equal(fu.headers.authorization, undefined, 'interaction webhooks need no bot token');
-  assert.deepEqual(await formFiles(fu.form), { 'a.md': 'AAA', 'b.txt': 'BBB' });
+  assert.deepEqual(await formFiles(fu.form), { 'result.md': '# daily report\n\nREPORT-RESULT\n', 'a.md': 'AAA', 'b.txt': 'BBB' },
+    'three files (result + 2 outputs) go out loose, not zipped');
+  assert.doesNotMatch(res.body.data.content, /https?:\/\/|#tasks\//, 'no dashboard link');
 });
 
-test('discord: a long result with no outputs is attached as result.md', async () => {
+test('discord: more than three files (result.md + outputs) are sent as one zip', async () => {
+  const s = dmSetup({ excerptsInGroups: true });
+  const t = await finishedTask(s, { 'a.md': 'AAA', 'b.md': 'BBB', '進度.md': '中文內容' });
+  s.svc.reconcile();
+  await s.svc.deliver();
+  const dm = s.ff.calls.find(c => c.url === 'https://dc.test/channels/dm-1/messages')!;
+  const payload = JSON.parse(String(dm.form!.get('payload_json')));
+  const zipName = `task-${t.id.slice(0, 8)}-files.zip`;
+  assert.deepEqual(payload.attachments, [{ id: 0, filename: zipName }]);
+  const file = dm.form!.get('files[0]') as File;
+  const entries = unzipFiles(Buffer.from(await file.arrayBuffer()));
+  assert.deepEqual(Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, v.toString('utf-8')])), {
+    'result.md': '# daily report\n\nREPORT-RESULT\n',
+    'outputs/a.md': 'AAA', 'outputs/b.md': 'BBB', 'outputs/進度.md': '中文內容',
+  }, 'the ../ escape stays out of the zip too');
+});
+
+test('discord: a result with no outputs is attached as result.md, however short; no result and no outputs attaches nothing', async () => {
   const s = dmSetup({ excerptsInGroups: true });
   const t = await finishedTask(s, {}, 'x'.repeat(2000));
   t.outputs = undefined; s.store.saveTask(t);
   assert.deepEqual(s.svc.taskFiles(s.store.getTask(t.id)!).map(f => f.name), ['result.md']);
   t.result = 'short'; s.store.saveTask(t);
+  assert.deepEqual(s.svc.taskFiles(s.store.getTask(t.id)!).map(f => f.data.toString()), ['# daily report\n\nshort\n']);
+  t.result = ''; s.store.saveTask(t);
   assert.deepEqual(s.svc.taskFiles(s.store.getTask(t.id)!), []);
+});
+
+test('discord: an output named result.md does not overwrite the task result', async () => {
+  const s = dmSetup({ excerptsInGroups: true });
+  const t = await finishedTask(s, { 'result.md': 'OUTPUT-COPY' });
+  assert.deepEqual(s.svc.taskFiles(s.store.getTask(t.id)!).map(f => [f.name, f.data.toString()]),
+    [['result.md', '# daily report\n\nREPORT-RESULT\n'], ['result (2).md', 'OUTPUT-COPY']]);
 });
