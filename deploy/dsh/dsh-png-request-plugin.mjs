@@ -21,7 +21,8 @@ export async function pngRequestImage(image, sharp) {
     data,
     bytes: data.length,
     mediaType: 'image/png',
-    variantId: createHash('sha256').update('cowork-png-request-v1\0').update(data).digest('hex'),
+    variantId: 'sha256:' + createHash('sha256').update('cowork-png-request-v1\0')
+      .update(image.variantId).update('\0').update(data).digest('hex'),
   };
 }
 
