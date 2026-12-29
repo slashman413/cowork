@@ -44,7 +44,7 @@ reports/
 server/*.py
 /*.py
 /*.db
-/__pycache__/
+__pycache__/
 
 # Local OAuth client values / secrets (see .env.example) — never commit.
 .env
@@ -60,3 +60,9 @@ recipes/
 # remote-agent-client.mjs) with this machine's absolute plugin path, so a tracked copy
 # always carries one server's home dir. Never commit it.
 deploy/dsh/dsh-progress-patch.yml
+
+# Personal channel/outreach automation and its run logs are per-operator, not
+# product code — they carried private channel IDs before. Keep them local.
+logs/
+scripts/yt_outreach*.py
+tests/test_yt_outreach*.py

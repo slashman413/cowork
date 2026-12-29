@@ -67,7 +67,7 @@ test('claim_task hands the client the live §6 rules, never a stale hermes pin',
       from: { platform: 'dashboard', agent: 'operator' }, to: {}, priority: 'normal',
       context: { agent: 'local-codex-gpt-6.1-sol' }
     } as any);
-    const worker = store.registerWorker({ platform: 'codex', workerName: 'local-codex-sw1' });
+    const worker = store.registerWorker({ platform: 'codex', workerName: 'local-codex-box1' });
     const claimed = await call('claim_task', { task_id: task.id, agent_id: worker.id });
     assert.equal(claimed.status, 'in-progress');
     assert.equal(typeof claimed.conventions, 'string', 'claim_task must carry the rendered conventions');

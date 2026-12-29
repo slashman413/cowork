@@ -18,7 +18,7 @@ test('RC-1: registerAgent persists the env manifest (in-memory + on disk)', asyn
   try {
     const { loadConfig, registerAgent } = await import('../config.js');
     const config = loadConfig();
-    const env = { paths: ['/home/maxchang/workspace'], tools: ['git', 'ffmpeg'], secrets: ['gumroad'], traits: ['linux-x64'] };
+    const env = { paths: ['/home/alice/workspace'], tools: ['git', 'ffmpeg'], secrets: ['gumroad'], traits: ['linux-x64'] };
     registerAgent(config, 'remote-h-cc-opus', {
       description: 'test agent', location: 'remote', exec: 'claude', model: 'claude-opus-4-8',
       dynamic: true, registeredBy: 'agent-1', env

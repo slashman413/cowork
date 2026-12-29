@@ -30,7 +30,7 @@ test('1-03: extractRequires pulls path + tool from a failure text', () => {
 
 test('extractRequires ignores absolute paths with no missing-context', () => {
   // A path that is merely mentioned (not reported absent) is not a requirement.
-  assert.deepEqual(extractRequires('wrote output to /home/maxchang/artifacts/report.md successfully'), []);
+  assert.deepEqual(extractRequires('wrote output to /home/alice/artifacts/report.md successfully'), []);
 });
 
 test('extractRequires does not mistake and/or or TCP/IP for paths', () => {

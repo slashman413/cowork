@@ -1,9 +1,9 @@
 /**
- * Compatibility for serving.kneron.tw, which rejects WebP image requests.
+ * Compatibility for model-serving endpoints that reject WebP image requests.
  * dsh encodes alpha-channel request images as WebP, even for PNG sources.
  * Install as a separate Cordis plugin with `inject: attachments`; original
  * attachments and upstream packages are never rewritten. Enable only on hosts
- * using this endpoint. Remove once the serving endpoint accepts WebP.
+ * using such an endpoint. Remove once the serving endpoint accepts WebP.
  */
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';

@@ -26,8 +26,8 @@ being present to click Resume (**ADR-008**).
 
 ## 1. The problem that triggered this
 
-The first real long-horizon goal on the platform — *"Grow Gumroad revenue to
-$10,000/month"* (`goal-278e9d28`) — ended like this:
+The first real long-horizon goal on the platform — *"Grow online-store revenue to
+$10,000/month"* — ended like this:
 
 > `finish` — *"Achiever made no usable progress after 5 turns (no usable decision from
 > the Achiever (timeout or unparseable JSON)) — goal abandoned, NOT completed."*
@@ -162,8 +162,8 @@ A fourth Achiever move joins `evaluate | plan | emit`:
 
 ```json
 { "kind": "block",
-  "reason": "needs the Gumroad API token to read revenue",
-  "unblockCriteria": "GUMROAD_TOKEN is present in ~/.priv" }
+  "reason": "needs the store API token to read revenue",
+  "unblockCriteria": "STORE_API_TOKEN is present in ~/.priv" }
 ```
 
 Previously, when the Achiever hit a real obstacle it *could not clear* (a missing
@@ -206,7 +206,7 @@ with a longer cool-down. ADR-008 implements exactly that:
   each probe (its budget guard fires before any LLM turn), so raising the budget is all a
   human need do — the goal then self-resumes on its next retry with no click.
 
-The upshot: the exact failure that killed `goal-278e9d28` (a few unparseable Achiever
+The upshot: the exact failure that killed that goal (a few unparseable Achiever
 replies) now parks the goal and **brings it back on its own ~10 minutes later** — weeks of
 progress continue with zero human involvement.
 
@@ -223,7 +223,7 @@ progress continue with zero human involvement.
 ## 4. Why this makes goals more achievable (not just more forgiving)
 
 1. **Transient faults stop being fatal — and self-heal.** The exact failure that killed
-   `goal-278e9d28` (a few unparseable Achiever replies) now parks the goal recoverably and
+   that goal (a few unparseable Achiever replies) now parks the goal recoverably and
    **auto-resumes it ~10 minutes later with no human** (ADR-008); weeks of work continue
    instead of being re-authored, even on a system nobody is watching.
 2. **Obstacles become actionable.** "blocked because the budget is too small, resume when

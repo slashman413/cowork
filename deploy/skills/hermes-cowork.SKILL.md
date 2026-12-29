@@ -388,7 +388,7 @@ Shows active workers, inbox stats, service health (vllm, firecrawl, forgejo).
 For long-running sessions, call heartbeat every ~5 minutes:
 
 ```
-heartbeat(agent_id="b27e60cf-e3ec-4a2a-8215-70759a53b33f", status="working", current_task="Continuing X")
+heartbeat(agent_id="<your-agent-id>", status="working", current_task="Continuing X")
 ```
 
 The cowork server tracks `lastHeartbeat` per agent. Agents not heartbeating in ~10 min

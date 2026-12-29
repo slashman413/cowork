@@ -21,7 +21,7 @@
  * ~/.dsh/cordis.patch.yml, then `systemctl --user restart dsh-web` when idle:
  *   - insert:
  *       - id: cowork-todo-context
- *         name: '/home/max-chang/workspace/cowork/deploy/dsh/dsh-todo-context-plugin.mjs'
+ *         name: '/path/to/cowork/deploy/dsh/dsh-todo-context-plugin.mjs'
  */
 
 export const name = 'cowork-todo-context';

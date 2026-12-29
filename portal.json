@@ -1,5 +1,5 @@
 {
-  "$comment": "Portal launcher catalog — services of SW1-ai-code-gen (192.168.200.31). Live copy: ~/.cowork/portal.json (override with COWORK_PORTAL), seeded from this file on first run and hot-reloaded on save. Per service: url (required; http(s)://… or a /path on the dashboard), label, description, icon (lucide name), category, enabled, order, accent (#hex), probe (health-check URL; a same-origin path such as \"/api/obsidian\" uses this server's built-in check; or false), caCert (optional PEM CA path for private HTTPS probes), backend (a page plugin's API, mounted at /api/<key>/: {\"proxy\": \"http://127.0.0.1:<port>/api\", \"tokenFile\"?} or {\"module\": \"<plugin>/.server/index.mjs\", \"options\"?} inside the portal-pages dir), unit + controllable (systemd --user lifecycle buttons; also needs serviceControl.enabled in config.json). localhost URLs are rewritten to the dashboard's host for remote viewers.",
+  "$comment": "Portal launcher catalog — an example host's services. Live copy: ~/.cowork/portal.json (override with COWORK_PORTAL), seeded from this file on first run and hot-reloaded on save. Per service: url (required; http(s)://… or a /path on the dashboard), label, description, icon (lucide name), category, enabled, order, accent (#hex), probe (health-check URL; a same-origin path such as \"/api/obsidian\" uses this server's built-in check; or false), caCert (optional PEM CA path for private HTTPS probes), backend (a page plugin's API, mounted at /api/<key>/: {\"proxy\": \"http://127.0.0.1:<port>/api\", \"tokenFile\"?} or {\"module\": \"<plugin>/.server/index.mjs\", \"options\"?} inside the portal-pages dir), unit + controllable (systemd --user lifecycle buttons; also needs serviceControl.enabled in config.json). localhost URLs are rewritten to the dashboard's host for remote viewers.",
   "accent": "#2563EB",
   "categories": [
     "Knowledge",
@@ -10,23 +10,23 @@
     "obsidian": {
       "url": "/obsidian.html",
       "label": "Obsidian Vault",
-      "description": "Shared knowledge base (vault ~/obsidian on SW1-ai-code-gen) — search and read the team vault in a web viewer.",
+      "description": "Shared knowledge base (the vault at obsidian.vaultPath) — search and read the team vault in a web viewer.",
       "icon": "book-open",
       "category": "Knowledge",
       "enabled": true,
       "probe": "/api/obsidian"
     },
     "dsh-web": {
-      "url": "https://192.168.200.31:3082/",
+      "url": "https://localhost:3082/",
       "label": "DeepSeek Harness (qwen3.8-27b)",
-      "description": "dsh web UI: DeepSeek agent harness driven by qwen3.8-27b on the on-prem vLLM gateway (192.168.200.122), thinking on by default (reasoning effort high; switchable off/low/medium/high in the model picker). systemd unit dsh-web.service (dsh web on 127.0.0.1:3080). The card opens the HTTPS gateway on :3082, which admits browsers signed in to this dashboard and runs the dsh token login for them.",
+      "description": "dsh web UI: DeepSeek agent harness driven by qwen3.8-27b on an on-prem vLLM gateway, thinking on by default (reasoning effort high; switchable off/low/medium/high in the model picker). systemd unit dsh-web.service (dsh web on 127.0.0.1:3080). The card opens the HTTPS gateway on :3082, which admits browsers signed in to this dashboard and runs the dsh token login for them.",
       "icon": "bot",
       "category": "Dev",
       "enabled": true,
       "probe": "http://127.0.0.1:3081/health"
     },
     "firecrawl": {
-      "url": "https://192.168.200.31:3003/",
+      "url": "https://localhost:3003/",
       "label": "Firecrawl",
       "description": "Self-hosted Firecrawl web scraping / crawling API for LLM pipelines (/v2/scrape, /v2/crawl, /v2/map, /v2/search). systemd unit firecrawl.service (docker compose, API on 127.0.0.1:3002); the card opens the HTTPS key gate on :3003 (firecrawl-gate.service), which admits browsers signed in to this dashboard and API clients sending Authorization: Bearer <cowork apiKey>.",
       "icon": "flame",

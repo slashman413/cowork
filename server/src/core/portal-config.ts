@@ -8,7 +8,7 @@ import { UNIT_RE } from './service-probe.js';
 /**
  * The Portal's launcher catalog lives in its own file — portal.json — instead
  * of being hard-coded in app.js / service-probe.ts. Same split as config.json:
- * the repo's portal.json is the default (this host's DGX Spark services) and
+ * the repo's portal.json is the default (an example host's services) and
  * the live copy is ~/.cowork/portal.json (override with COWORK_PORTAL), seeded
  * from the default on first use.
  *

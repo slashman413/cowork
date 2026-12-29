@@ -14,7 +14,7 @@ import { normalizePortal, PortalStore, PORTAL_TEMPLATE } from './portal-config.j
 
 const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'portal-')), 'portal.json');
 
-test('repo default portal.json is valid and lists the SW1-ai-code-gen services', () => {
+test('repo default portal.json is valid and lists the example services', () => {
   const view = normalizePortal(JSON.parse(fs.readFileSync(PORTAL_TEMPLATE, 'utf-8')), PORTAL_TEMPLATE);
   assert.deepEqual(view.errors, []);
   for (const k of ['obsidian', 'dsh-web', 'firecrawl']) {

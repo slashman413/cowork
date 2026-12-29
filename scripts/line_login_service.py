@@ -13,6 +13,8 @@ Every location comes from configuration, never from source:
                           (/api/artifacts/line-login/* -> <artifacts>/line-login/).
   LINE_LOGIN_REQUEST_DIR  override that request dir.
   LINE_COOKIES_FILE       where to save the session cookies.
+  LINE_CREATOR_MYPAGE     Creators Market page opened for login and after it
+                          (default https://creator.line.me/my/).
   LINE_LOGIN_ON_SUCCESS   optional command run after a successful login (split
                           shell-style, no shell); it gets LINE_COOKIES_FILE in env.
 """
@@ -80,7 +82,8 @@ PUBLIC_DIR = PATHS.public_dir
 REQUEST_DIR = PATHS.request_dir
 CANONICAL_COOKIES = PATHS.cookies_file
 
-MYPAGE = 'https://creator.line.me/my/W92XqLPqBOQfJ2Ro/sticker/'
+# Your Creators Market page (e.g. https://creator.line.me/my/<creator-id>/sticker/).
+MYPAGE = os.environ.get('LINE_CREATOR_MYPAGE', 'https://creator.line.me/my/')
 SCAN_HINT = '請開啟智慧手機版LINE中的行動條碼掃描器'
 
 def log(*args):
