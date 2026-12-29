@@ -284,9 +284,11 @@ export class ChatService {
         if (!real.startsWith(root! + path.sep) || seen.has(real)) continue;
         const st = fs.statSync(real);
         if (!st.isFile() || total + st.size > MAX_FILES_BYTES) continue;
+        const data = fs.readFileSync(real);
+        if (total + data.length > MAX_FILES_BYTES) continue;   // grew since the stat
         seen.add(real);
-        entries.push({ path: `outputs/${path.relative(root!, real).split(path.sep).join('/')}`, data: fs.readFileSync(real) });
-        total += st.size;
+        entries.push({ path: `outputs/${path.relative(root!, real).split(path.sep).join('/')}`, data });
+        total += data.length;
       } catch { /* removed since the task finished */ }
     }
     if (entries.length > MAX_LOOSE_FILES) {

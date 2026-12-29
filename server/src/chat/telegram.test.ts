@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'fs';
 import path from 'path';
 import { TelegramAdapter } from './telegram.js';
 import { ChatService } from './service.js';
@@ -26,7 +27,7 @@ function setup(tgOver: Partial<TelegramConfig> = {}, updates: any[][] = []) {
   const svc = new ChatService(cfg, store, new ChatState(stateFile));
   const tg = new TelegramAdapter(cfg.providers!.telegram!, svc, ff.fetch);
   svc.registerAdapter(tg);
-  return { store, svc, tg, ff, cfg, stateFile };
+  return { store, svc, tg, ff, cfg, stateFile, root };
 }
 
 const upd = (id: number, text: string, chat: any = { id: 42, type: 'private' }, from: any = { id: 42, username: 'alice', is_bot: false }) =>
@@ -120,4 +121,38 @@ test('telegram: an update that throws is skipped and the offset still advances',
   assert.equal(await tg.pollOnce(), 2);
   assert.equal(svc.state.getCursor('telegram.offset'), 302);
   assert.equal(store.listTasks({}).length, 1, 'the later update still ran');
+});
+
+test('telegram: a finished task posts its text, then result.md and outputs as documents; no dashboard link', async () => {
+  const { tg, store, ff, svc, root } = setup({}, [[upd(300, '/run weekly report')]]);
+  await tg.pollOnce();
+  const t = store.listTasks({ tag: 'chat-telegram' })[0];
+  const outDir = path.join(root, 'artifacts', t.id, 'outputs');
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'report.md'), 'REPORT');
+  t.status = 'done'; t.completedAt = new Date().toISOString(); t.result = 'TG-RESULT'; t.outputs = ['report.md'];
+  store.saveTask(t);
+  ff.calls.length = 0;
+  svc.reconcile();
+  await svc.deliver();
+  const urls = ff.calls.map(c => c.url.replace(BASE, ''));
+  assert.deepEqual(urls, ['/sendMessage', '/sendDocument', '/sendDocument'], 'text first, then one upload per file');
+  assert.doesNotMatch(JSON.parse(ff.calls[0].body).text, /https?:\/\/|#tasks\//);
+  const docs = await Promise.all(ff.calls.slice(1).map(async c => [(c.form!.get('document') as File).name, await (c.form!.get('document') as File).text(), c.form!.get('chat_id')]));
+  assert.deepEqual(docs, [['result.md', '# weekly report\n\nTG-RESULT\n', '42'], ['report.md', 'REPORT', '42']]);
+  assert.equal(svc.state.outbox()[0].status, 'sent');
+  // status <task> in the 1:1 chat re-sends the files after the reply.
+  ff.calls.length = 0;
+  await tg.processUpdate(upd(301, `/status ${t.id.slice(0, 8)}`));
+  assert.deepEqual(ff.calls.map(c => c.url.replace(BASE, '')), ['/sendMessage', '/sendDocument', '/sendDocument']);
+});
+
+test('telegram: a failed document upload is logged and does not fail (or re-send) the delivery', async () => {
+  const { store, root } = makeStore();
+  const ff = fakeFetch(call => call.url.endsWith('/sendMessage') ? { body: { ok: true, result: {} } } : call.url.endsWith('/sendDocument') ? { status: 413, body: { ok: false, description: 'Request Entity Too Large' } } : undefined);
+  const cfg: ChatConfig = { stateFile: path.join(root, 's.json'), providers: { telegram: { enabled: true, botToken: '123:SECRET', allowedUsers: ['42'], apiBase: 'https://tg.test' } } };
+  const svc = new ChatService(cfg, store, new ChatState(cfg.stateFile!));
+  const tg = new TelegramAdapter(cfg.providers!.telegram!, svc, ff.fetch);
+  await tg.send({ provider: 'telegram', id: '42', private: true }, 'hi', undefined, { files: [{ name: 'big.zip', data: Buffer.from('x') }] });
+  assert.deepEqual(ff.calls.map(c => c.url.replace(BASE, '')), ['/sendMessage', '/sendDocument']);
 });
