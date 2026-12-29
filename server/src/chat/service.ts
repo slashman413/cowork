@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { Store } from '../core/store.js';
 import type { EventBus } from '../core/events.js';
 import type { Task } from '../types.js';
@@ -30,16 +32,32 @@ export class SendError extends Error {
   }
 }
 
+/** A file attached to a chat message (a finished task's outputs). */
+export interface ChatFile { name: string; data: Buffer }
+
+/** What the core knows about a proactive message beyond its text. */
+export interface SendContext {
+  /** The requester's user id on this provider, so an adapter can fall back to a DM. */
+  userId?: string;
+  /** Task output files; only passed to adapters with `acceptsFiles`, and only where the destination may see results. */
+  files?: ChatFile[];
+}
+
 export interface ChatAdapter {
   readonly id: ChatProviderId;
+  /** True when send() delivers ctx.files as attachments. */
+  readonly acceptsFiles?: boolean;
   /** Deliver a proactive message. Resolve = provider accepted it. */
-  send(dest: Destination, text: string, item: Pick<OutboxItem, 'id' | 'retryKey'>): Promise<void>;
+  send(dest: Destination, text: string, item: Pick<OutboxItem, 'id' | 'retryKey'>, ctx?: SendContext): Promise<void>;
   start?(): void | Promise<void>;
   stop?(): void;
 }
 
 const MAX_ATTEMPTS = 8;
 const DELIVER_TICK_MS = 2000;
+/** Attachment caps per message: Discord allows 10 files and ~10 MiB on an unboosted server. */
+const MAX_FILES = 10;
+const MAX_FILES_BYTES = 8 * 1024 * 1024;
 
 export function shortId(id: string): string { return id.slice(0, 8); }
 
@@ -92,7 +110,7 @@ export class ChatService {
   /** Chat task the user may see, or null (not found and not permitted look the same).
    *  Only tasks created from chat are reachable — admins see every chat task, never
    *  dashboard/agent tasks. */
-  private accessibleTask(msg: InboundMessage, ref: string): Task | null {
+  private accessibleTask(msg: Pick<InboundMessage, 'provider' | 'userId'>, ref: string): Task | null {
     const task = this.store.getTask(ref);
     if (!task) return null;
     const link = this.state.getLink(task.id);
@@ -239,10 +257,52 @@ export class ChatService {
       `${i + 1}. ${f.label}${f.required ? ' (required)' : ''}${f.type === 'select' && f.options ? ` [${f.options.join(' / ')}]` : ''}`).join('\n');
   }
 
+  /** Results (excerpts, outputs) go to 1:1 chats, and to groups only when the operator opted in. */
+  private mayShowResults(dest: Destination): boolean {
+    return dest.private || !!this.provider(dest.provider).excerptsInGroups;
+  }
+
+  /**
+   * A finished task's deliverables as attachments: the files in its outputs/
+   * dir, or — when it has none and the result is longer than the excerpt — the
+   * full result as result.md. Capped by count and total size; files that
+   * resolve outside outputs/ are skipped.
+   */
+  taskFiles(task: Task): ChatFile[] {
+    const files: ChatFile[] = [];
+    const dir = task.outputs?.length ? this.store.artifactsPath(task.id) : null;
+    let root: string | null = null;
+    try { root = dir ? fs.realpathSync(path.join(dir, 'outputs')) : null; } catch { root = null; }
+    let total = 0;
+    for (const rel of root ? task.outputs! : []) {
+      if (files.length >= MAX_FILES) break;
+      try {
+        const real = fs.realpathSync(path.resolve(root!, rel));
+        if (!real.startsWith(root! + path.sep)) continue;
+        const st = fs.statSync(real);
+        if (!st.isFile() || total + st.size > MAX_FILES_BYTES) continue;
+        files.push({ name: path.basename(real), data: fs.readFileSync(real) });
+        total += st.size;
+      } catch { /* removed since the task finished */ }
+    }
+    const result = task.result?.trim() || '';
+    if (!files.length && result.length > (this.cfg.excerptChars ?? 600)) {
+      files.push({ name: 'result.md', data: Buffer.from(`# ${task.title}\n\n${result}\n`, 'utf-8') });
+    }
+    return files;
+  }
+
+  /** Attachments for a `status <task>` reply: the deliverables of a finished task the requester may see here. */
+  statusFiles(msg: Pick<InboundMessage, 'provider' | 'userId' | 'dest'>, ref: string): ChatFile[] {
+    const task = ref ? this.accessibleTask(msg, ref) : null;
+    if (!task || task.status !== 'done' || !this.mayShowResults(msg.dest)) return [];
+    return this.taskFiles(task);
+  }
+
   private excerpt(task: Task, dest: Destination): string {
     const n = this.cfg.excerptChars ?? 600;
     if (!n || !task.result) return '';
-    if (!dest.private && !this.provider(dest.provider).excerptsInGroups) return '';
+    if (!this.mayShowResults(dest)) return '';
     const r = task.result.trim();
     return r.length > n ? `${r.slice(0, n).trimEnd()}…` : r;
   }
@@ -255,7 +315,7 @@ export class ChatService {
     }
     const ex = task.status === 'done' ? this.excerpt(task, dest) : '';
     if (ex) parts.push('', ex);
-    if (task.status === 'done' && task.outputs?.length && (dest.private || this.provider(dest.provider).excerptsInGroups)) {
+    if (task.status === 'done' && task.outputs?.length && this.mayShowResults(dest)) {
       parts.push(`Outputs: ${task.outputs.slice(0, 5).join(', ')}${task.outputs.length > 5 ? ` (+${task.outputs.length - 5})` : ''}`);
     }
     if (url) parts.push(url);
@@ -270,7 +330,7 @@ export class ChatService {
     }
     const head = key.startsWith('done:') ? `✅ Task ${shortId(task.id)} done` : key.startsWith('failed:') ? `❌ Task ${shortId(task.id)} failed` : `⛔ Task ${shortId(task.id)} rejected`;
     const ex = this.excerpt(task, dest);
-    const outs = task.outputs?.length && (dest.private || this.provider(dest.provider).excerptsInGroups)
+    const outs = task.outputs?.length && this.mayShowResults(dest)
       ? `Outputs: ${task.outputs.slice(0, 5).join(', ')}` : '';
     return [`${head}: ${task.title}`, ex, outs, url].filter(Boolean).join('\n');
   }
@@ -312,7 +372,7 @@ export class ChatService {
         }
         const attempts = item.attempts + 1;
         try {
-          await adapter.send(item.dest, item.text, item);
+          await adapter.send(item.dest, item.text, item, this.sendContext(item, adapter));
           this.state.updateOutbox(item.id, { status: 'sent', attempts, sentAt: Date.now(), lastError: undefined });
         } catch (e) {
           const se = e instanceof SendError ? e : new SendError((e as Error)?.message || String(e), { retryable: true });
@@ -327,6 +387,20 @@ export class ChatService {
         }
       }
     } finally { this.delivering = false; }
+  }
+
+  /** Outbox key is `<taskId>|<gen>|<state key>` (see reconcile). */
+  private sendContext(item: OutboxItem, adapter: ChatAdapter): SendContext {
+    const [taskId, , ...rest] = item.key.split('|');
+    const stateKey = rest.join('|');
+    const link = this.state.getLink(taskId);
+    const ctx: SendContext = {};
+    if (link?.provider === item.dest.provider) ctx.userId = link.principal.slice(link.provider.length + 1);
+    if (adapter.acceptsFiles && stateKey.startsWith('done:') && this.mayShowResults(item.dest)) {
+      const task = this.store.getTask(taskId);
+      if (task?.status === 'done') ctx.files = this.taskFiles(task);
+    }
+    return ctx;
   }
 
   /** Re-queue a dead outbox item (operator retry). */

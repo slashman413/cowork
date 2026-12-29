@@ -19,7 +19,7 @@ export function makeStore(): { store: Store; root: string } {
   return { store: new Store(config, new EventBus()), root };
 }
 
-export interface FetchCall { url: string; method: string; headers: Record<string, string>; body: string }
+export interface FetchCall { url: string; method: string; headers: Record<string, string>; body: string; form?: FormData }
 type Route = (call: FetchCall) => { status?: number; body?: unknown; headers?: Record<string, string> } | undefined;
 
 /** A fetch that answers from `route` and records every call. */
@@ -28,7 +28,7 @@ export function fakeFetch(route: Route): { fetch: typeof fetch; calls: FetchCall
   const f = (async (input: any, init: any = {}) => {
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(init.headers || {})) headers[k.toLowerCase()] = String(v);
-    const call: FetchCall = { url: String(input), method: init.method || 'GET', headers, body: typeof init.body === 'string' ? init.body : '' };
+    const call: FetchCall = { url: String(input), method: init.method || 'GET', headers, body: typeof init.body === 'string' ? init.body : '', ...(init.body instanceof FormData ? { form: init.body } : {}) };
     calls.push(call);
     const r = route(call) || { status: 404, body: { error: 'no route' } };
     return new Response(r.body === undefined ? '' : JSON.stringify(r.body), { status: r.status ?? 200, headers: r.headers });

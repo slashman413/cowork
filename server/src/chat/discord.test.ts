@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import { DiscordAdapter, interactionText, COWORK_COMMAND } from './discord.js';
 import { ChatService } from './service.js';
@@ -193,4 +194,106 @@ test('discord portal check: only 401/403 blame the token; the newest check wins'
   assert.equal((await older).ok, false);
   assert.equal(newer.ok, true);
   assert.equal(dc.lastPortalCheck, newer, 'the slow older result did not overwrite the newer one');
+});
+
+/** Routes for the "app installed without a bot user" case: the guild channel answers 403 50001. */
+function dmSetup(opts: { excerptsInGroups?: boolean; dmStatus?: number } = {}) {
+  const { store, root } = makeStore();
+  const ff = fakeFetch(call => {
+    if (call.url === 'https://dc.test/channels/chan-1/messages') return { status: 403, body: { message: 'Missing Access', code: 50001 } };
+    if (call.url === 'https://dc.test/users/@me/channels') return { status: 200, body: { id: 'dm-1', type: 1 } };
+    if (call.url === 'https://dc.test/channels/dm-1/messages') return opts.dmStatus
+      ? { status: opts.dmStatus, body: { message: 'Cannot send messages to this user', code: 50007 } }
+      : { status: 200, body: { id: 'msg-dm' } };
+    if (call.url.startsWith('https://dc.test/webhooks/')) return { status: 200, body: { id: 'msg-f' } };
+    return undefined;
+  });
+  const cfg: ChatConfig = {
+    dashboardUrl: 'https://cowork.test', stateFile: path.join(root, 'state.json'),
+    providers: { discord: { enabled: true, applicationId: 'app1', publicKey: PUB_HEX, botToken: 'bot-token', allowedUsers: ['u-alice'], apiBase: 'https://dc.test', excerptsInGroups: opts.excerptsInGroups } },
+  };
+  const svc = new ChatService(cfg, store, new ChatState(cfg.stateFile!));
+  const dc = new DiscordAdapter(cfg.providers!.discord!, svc, ff.fetch);
+  svc.registerAdapter(dc);
+  return { store, svc, dc, ff, root };
+}
+
+/** Create a task from Discord and finish it with output files on disk. */
+async function finishedTask(s: ReturnType<typeof dmSetup>, outputs: Record<string, string>, result = 'REPORT-RESULT') {
+  await post(s.dc, command(`ix-${Math.random()}`, 'run', [{ type: 3, name: 'prompt', value: 'daily report' }]));
+  const t = s.store.listTasks({ tag: 'chat-discord' })[0];
+  const outDir = path.join(s.root, 'artifacts', t.id, 'outputs');
+  fs.mkdirSync(outDir, { recursive: true });
+  for (const [name, text] of Object.entries(outputs)) fs.writeFileSync(path.join(outDir, name), text);
+  fs.writeFileSync(path.join(s.root, 'secret.txt'), 'SECRET');
+  t.status = 'done'; t.completedAt = new Date().toISOString(); t.result = result;
+  t.outputs = [...Object.keys(outputs), '../../secret.txt'];
+  s.store.saveTask(t);
+  return t;
+}
+
+async function formFiles(form: FormData | undefined): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of form ? [...form.entries()] : []) if (k.startsWith('files[')) out[(v as File).name] = await (v as File).text();
+  return out;
+}
+
+test('discord: channel the bot cannot post in (50001) → completion goes to the requester DM with outputs attached', async () => {
+  const s = dmSetup({ excerptsInGroups: true });
+  await finishedTask(s, { 'report.md': '# Project A\n- shipped' });
+  s.svc.reconcile();
+  await s.svc.deliver();
+  const open = s.ff.calls.find(c => c.url === 'https://dc.test/users/@me/channels')!;
+  assert.deepEqual(JSON.parse(open.body), { recipient_id: 'u-alice' });
+  const dm = s.ff.calls.find(c => c.url === 'https://dc.test/channels/dm-1/messages')!;
+  assert.ok(dm.form, 'multipart when there are files');
+  const payload = JSON.parse(String(dm.form!.get('payload_json')));
+  assert.match(payload.content, /✅ Task .* done/);
+  assert.match(payload.content, /REPORT-RESULT/);
+  assert.deepEqual(payload.attachments, [{ id: 0, filename: 'report.md' }]);
+  assert.deepEqual(await formFiles(dm.form), { 'report.md': '# Project A\n- shipped' }, 'only outputs/ files; ../ escapes are skipped');
+  assert.equal(s.svc.state.outbox()[0].status, 'sent');
+});
+
+test('discord: without excerptsInGroups a guild notification carries no files, even via the DM fallback', async () => {
+  const s = dmSetup();
+  await finishedTask(s, { 'report.md': 'private' });
+  s.svc.reconcile();
+  await s.svc.deliver();
+  const dm = s.ff.calls.find(c => c.url === 'https://dc.test/channels/dm-1/messages')!;
+  assert.equal(dm.form, undefined);
+  assert.doesNotMatch(JSON.parse(dm.body).content, /REPORT-RESULT/);
+  assert.equal(s.svc.state.outbox()[0].status, 'sent');
+});
+
+test('discord: DM refused too → dead item names both the channel and the DM failure', async () => {
+  const s = dmSetup({ dmStatus: 403 });
+  await finishedTask(s, {});
+  s.svc.reconcile();
+  await s.svc.deliver();
+  const o = s.svc.state.outbox()[0];
+  assert.equal(o.status, 'dead');
+  assert.match(o.lastError!, /channel chan-1: Missing Access \(50001\); DM fallback\) HTTP 403.*50007/);
+});
+
+test('discord: status <task> on a finished task follows up with its output files', async () => {
+  const s = dmSetup({ excerptsInGroups: true });
+  const t = await finishedTask(s, { 'a.md': 'AAA', 'b.txt': 'BBB' });
+  const res = await post(s.dc, command('ix-status', 'status', [{ type: 3, name: 'task', value: t.id.slice(0, 8) }]));
+  assert.match(res.body.data.content, /Task .* — done/);
+  assert.match(res.body.data.content, /Outputs: a\.md, b\.txt/);
+  for (let i = 0; i < 20 && !s.ff.calls.some(c => c.url.includes('/webhooks/')); i++) await new Promise(r => setTimeout(r, 5));
+  const fu = s.ff.calls.find(c => c.url === 'https://dc.test/webhooks/app1/itok')!;
+  assert.ok(fu, 'follow-up posted to the interaction webhook');
+  assert.equal(fu.headers.authorization, undefined, 'interaction webhooks need no bot token');
+  assert.deepEqual(await formFiles(fu.form), { 'a.md': 'AAA', 'b.txt': 'BBB' });
+});
+
+test('discord: a long result with no outputs is attached as result.md', async () => {
+  const s = dmSetup({ excerptsInGroups: true });
+  const t = await finishedTask(s, {}, 'x'.repeat(2000));
+  t.outputs = undefined; s.store.saveTask(t);
+  assert.deepEqual(s.svc.taskFiles(s.store.getTask(t.id)!).map(f => f.name), ['result.md']);
+  t.result = 'short'; s.store.saveTask(t);
+  assert.deepEqual(s.svc.taskFiles(s.store.getTask(t.id)!), []);
 });
