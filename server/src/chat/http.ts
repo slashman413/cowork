@@ -4,10 +4,12 @@ export type FetchFn = typeof fetch;
 
 export interface HttpResult { status: number; body: any; headers: Headers }
 
-export async function requestJson(fetchFn: FetchFn, url: string, init: { method?: string; headers?: Record<string, string>; body?: unknown; form?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal }): Promise<HttpResult> {
+export async function requestJson(fetchFn: FetchFn, url: string, init: { method?: string; headers?: Record<string, string>; body?: unknown; form?: Record<string, string>; multipart?: FormData; timeoutMs?: number; signal?: AbortSignal }): Promise<HttpResult> {
   const headers: Record<string, string> = { ...(init.headers || {}) };
-  let body: string | undefined;
-  if (init.form) {
+  let body: string | FormData | undefined;
+  if (init.multipart) {
+    body = init.multipart;   // fetch sets the multipart Content-Type with its boundary
+  } else if (init.form) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded';
     body = new URLSearchParams(init.form).toString();
   } else if (init.body !== undefined) {
