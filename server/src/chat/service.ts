@@ -294,6 +294,7 @@ export class ChatService {
 
   /** Attachments for a `status <task>` reply: the deliverables of a finished task the requester may see here. */
   statusFiles(msg: Pick<InboundMessage, 'provider' | 'userId' | 'dest'>, ref: string): ChatFile[] {
+    if (!this.isAllowed(msg.provider, msg.userId)) return [];
     const task = ref ? this.accessibleTask(msg, ref) : null;
     if (!task || task.status !== 'done' || !this.mayShowResults(msg.dest)) return [];
     return this.taskFiles(task);

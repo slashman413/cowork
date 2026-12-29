@@ -114,7 +114,9 @@ export class DiscordAdapter implements ChatAdapter {
     const channelId = ix.channel_id || ix.channel?.id;
     if (!user?.id || !channelId) { res.json({ type: 4, data: { content: 'Cannot identify you or this channel.', flags: EPHEMERAL } }); return; }
     const text = interactionText(ix.data);
-    const dest: Destination = { provider: 'discord', id: String(channelId), private: !ix.guild_id, extra: ix.guild_id ? { guildId: ix.guild_id } : undefined };
+    // Only a 1:1 DM (channel type 1) is private; a group DM (type 3) also has no guild_id.
+    const isPrivate = ix.channel?.type !== undefined ? ix.channel.type === 1 : !ix.guild_id;
+    const dest: Destination = { provider: 'discord', id: String(channelId), private: isPrivate, extra: ix.guild_id ? { guildId: ix.guild_id } : undefined };
     const reply = await this.service.handle({ provider: 'discord', eventId: String(ix.id), userId: String(user.id), userName: user.username, text, dest });
     const privateReply = /^(whoami|help)\b/.test(text) || /^You are not authorized/.test(reply);
     res.json({ type: 4, data: { content: truncate(reply || 'OK', TEXT_MAX), allowed_mentions: { parse: [] }, ...(privateReply ? { flags: EPHEMERAL } : {}) } });
@@ -126,10 +128,13 @@ export class DiscordAdapter implements ChatAdapter {
   };
 
   /** Post a finished task's files as a follow-up to an interaction (valid for 15 minutes; needs no bot membership). */
-  private async followUp(applicationId: string, token: string, files: ChatFile[]): Promise<void> {
+  private async followUp(applicationId: string, token: string, files: ChatFile[], retryDelayMs = 1000): Promise<void> {
     try {
-      const r = await this.post(`${this.api()}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(token)}`,
-        { content: '', allowed_mentions: { parse: [] } }, files, false);
+      const url = `${this.api()}/webhooks/${encodeURIComponent(applicationId)}/${encodeURIComponent(token)}`;
+      const payload = { content: '', allowed_mentions: { parse: [] } };
+      let r = await this.post(url, payload, files, false);
+      // A follow-up that overtakes Discord's processing of the initial reply gets 10015 Unknown Webhook.
+      if (r.status === 404) { await new Promise(res => setTimeout(res, retryDelayMs)); r = await this.post(url, payload, files, false); }
       if (r.status !== 200 && r.status !== 204) console.warn(`chat: discord status follow-up failed: HTTP ${r.status} ${redact(JSON.stringify(r.body)).slice(0, 200)}`);
     } catch (e) {
       console.warn('chat: discord status follow-up failed:', redact((e as Error).message));
@@ -150,7 +155,7 @@ export class DiscordAdapter implements ChatAdapter {
     const cached = this.dmChannels.get(userId);
     if (cached) return cached;
     const r = await requestJson(this.fetchFn, `${this.api()}/users/@me/channels`, { headers: { Authorization: `Bot ${this.cfg.botToken}` }, body: { recipient_id: userId } });
-    if (r.status !== 200 || !r.body?.id) throw sendErrorFor('discord DM open', r, { goneOn: [403, 404] });
+    if (r.status !== 200 || !r.body?.id) throw sendErrorFor('discord DM open', r, { permanentOn: [400, 403, 404] });
     this.dmChannels.set(userId, String(r.body.id));
     return String(r.body.id);
   }
@@ -167,7 +172,6 @@ export class DiscordAdapter implements ChatAdapter {
   async send(dest: Destination, text: string, item: Pick<OutboxItem, 'retryKey'>, ctx: SendContext = {}): Promise<void> {
     const payload = { content: truncate(text, TEXT_MAX), allowed_mentions: { parse: [] }, nonce: item.retryKey.replace(/-/g, '').slice(0, 25), enforce_nonce: true };
     let r = await this.postMessage(dest.id, payload, ctx.files);
-    let target = 'discord';
     if (r.status === 200 || r.status === 201) return;
     if (r.status === 403 && !dest.private && ctx.userId && NO_CHANNEL_ACCESS.has(Number(r.body?.code))) {
       // Slash commands reach us from servers where the app has no bot user
@@ -177,18 +181,22 @@ export class DiscordAdapter implements ChatAdapter {
       let dm: string;
       try { dm = await this.dmChannel(ctx.userId); }
       catch (e) {
+        // A refused DM is about this one user: never suspend the shared channel for it.
         const opts = e instanceof SendError ? e.opts : { retryable: true };
         throw new SendError(`channel ${dest.id}: ${why}; ${(e as Error).message}`, opts);
       }
       r = await this.postMessage(dm, payload, ctx.files);
-      target = `discord (channel ${dest.id}: ${why}; DM fallback)`;
       if (r.status === 200 || r.status === 201) {
         console.log(`chat: discord cannot post in channel ${dest.id} — ${why}; delivered to the requester's DM instead. Add the bot to that server (scope "bot") to post in the channel.`);
         return;
       }
+      // DMs closed (50007) etc.: this item fails; the channel stays usable for other users' fallbacks.
+      const err = sendErrorFor(`discord (channel ${dest.id}: ${why}; DM fallback)`, r, { retryAfterMs: r.status === 429 ? Math.ceil((Number(r.body?.retry_after) || 5) * 1000) : undefined });
+      if (r.status === 403 || r.status === 404) throw new SendError(err.message, { retryable: false });
+      throw err;
     }
     const retryAfter = r.status === 429 ? Math.ceil((Number(r.body?.retry_after) || Number(r.headers.get('retry-after')) || 5) * 1000) : undefined;
-    throw sendErrorFor(target, r, { goneOn: [403, 404], retryAfterMs: retryAfter });
+    throw sendErrorFor('discord', r, { goneOn: [403, 404], retryAfterMs: retryAfter });
   }
 
   /** Last portal check (see checkPortal); surfaced by GET /api/chat/status. */

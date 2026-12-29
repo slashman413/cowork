@@ -274,6 +274,32 @@ test('discord: DM refused too → dead item names both the channel and the DM fa
   const o = s.svc.state.outbox()[0];
   assert.equal(o.status, 'dead');
   assert.match(o.lastError!, /channel chan-1: Missing Access \(50001\); DM fallback\) HTTP 403.*50007/);
+  assert.equal(s.svc.state.isSuspended({ provider: 'discord', id: 'chan-1', private: false }), false,
+    'one user\'s closed DMs must not suspend the shared channel for everyone else\'s fallback');
+  s.svc.state.enqueue({ provider: 'discord', id: 'chan-1', private: false }, 'second', 'k2');
+  await s.svc.deliver();
+  assert.equal(s.ff.calls.filter(c => c.url === 'https://dc.test/channels/chan-1/messages').length, 2, 'the channel is still tried');
+});
+
+test('discord: status files are withheld from users no longer on the allowlist', async () => {
+  const s = dmSetup({ excerptsInGroups: true });
+  const t = await finishedTask(s, { 'a.md': 'AAA' });
+  s.svc['cfg'].providers!.discord!.allowedUsers = [];
+  const res = await post(s.dc, command('ix-revoked', 'status', [{ type: 3, name: 'task', value: t.id.slice(0, 8) }]));
+  assert.match(res.body.data.content, /not authorized/);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(s.ff.calls.some(c => c.url.includes('/webhooks/')), false, 'no follow-up with files');
+  assert.deepEqual(s.svc.statusFiles({ provider: 'discord', userId: 'u-alice', dest: { provider: 'discord', id: 'chan-1', private: true } }, t.id), []);
+});
+
+test('discord: a group DM (no guild_id, channel type 3) is not treated as private', async () => {
+  const s = dmSetup();
+  const t = await finishedTask(s, { 'a.md': 'AAA' });
+  const groupDm = command('ix-gdm', 'status', [{ type: 3, name: 'task', value: t.id.slice(0, 8) }], { guild_id: undefined, member: undefined, user: { id: 'u-alice', username: 'alice' }, channel: { id: 'gdm-1', type: 3 }, channel_id: 'gdm-1' });
+  const res = await post(s.dc, groupDm);
+  assert.doesNotMatch(res.body.data.content, /REPORT-RESULT|Outputs:/);
+  const dm = command('ix-dm', 'status', [{ type: 3, name: 'task', value: t.id.slice(0, 8) }], { guild_id: undefined, member: undefined, user: { id: 'u-alice', username: 'alice' }, channel: { id: 'dm-9', type: 1 }, channel_id: 'dm-9' });
+  assert.match((await post(s.dc, dm)).body.data.content, /REPORT-RESULT/);
 });
 
 test('discord: status <task> on a finished task follows up with its output files', async () => {
