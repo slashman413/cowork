@@ -82,7 +82,7 @@ export interface DiscordConfig extends ProviderCommon {
 export interface ChatConfig {
   /** Master switch. Default true when the file exists (providers still opt in). */
   enabled?: boolean;
-  /** Dashboard origin for "open in Cowork" links, e.g. https://cowork.example:6868. */
+  /** Dashboard origin, shown in /api/chat/status. Chat messages never carry dashboard links: chat users usually cannot reach the dashboard, so finished tasks attach their files instead. */
   dashboardUrl?: string;
   /** Default workspace for tasks created from chat. */
   workspaceId?: string;

@@ -120,7 +120,8 @@ test('teams: proactive notification after completion uses the stored conversatio
   await svc.deliver();
   const sent = ff.calls.filter(c => c.url === `${SERVICE_URL}v3/conversations/a%3Aconv1/activities`);
   assert.equal(sent.length, 1);
-  assert.match(JSON.parse(sent[0].body).text, /✅[\s\S]*TEAMS-MARKER[\s\S]*https:\/\/cowork.test\/#tasks\//);
+  assert.match(JSON.parse(sent[0].body).text, /✅[\s\S]*TEAMS-MARKER/);
+  assert.doesNotMatch(JSON.parse(sent[0].body).text, /https?:\/\/|#tasks\//, 'no dashboard link');
   assert.equal(svc.state.outbox()[0].status, 'sent');
   void teams;
 });

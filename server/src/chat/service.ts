@@ -7,6 +7,7 @@ import type { Task } from '../types.js';
 import { allowPrompts, type ChatConfig, type ChatProviderId, type ProviderCommon } from './config.js';
 import { HELP_TEXT, parseCommand } from './commands.js';
 import { ChatState, type Destination, type OutboxItem } from './state.js';
+import { zipFiles, type ZipEntry } from './zip.js';
 
 /**
  * Provider-neutral core of the chat integrations: turns a verified inbound
@@ -55,8 +56,10 @@ export interface ChatAdapter {
 
 const MAX_ATTEMPTS = 8;
 const DELIVER_TICK_MS = 2000;
-/** Attachment caps per message: Discord allows 10 files and ~10 MiB on an unboosted server. */
-const MAX_FILES = 10;
+/** More deliverables than this go out as one zip instead of loose files. */
+export const MAX_LOOSE_FILES = 3;
+/** Caps per message (Discord allows ~10 MiB on an unboosted server): files in one zip, and total bytes before compression. */
+const MAX_ZIP_ENTRIES = 50;
 const MAX_FILES_BYTES = 8 * 1024 * 1024;
 
 export function shortId(id: string): string { return id.slice(0, 8); }
@@ -100,11 +103,6 @@ export class ChatService {
   }
   private isAdmin(id: ChatProviderId, userId: string): boolean {
     return (this.provider(id).admins || []).includes(userId);
-  }
-
-  taskUrl(taskId: string): string {
-    const base = (this.cfg.dashboardUrl || '').replace(/\/+$/, '');
-    return base ? `${base}/#tasks/${encodeURIComponent(taskId)}` : '';
   }
 
   /** Chat task the user may see, or null (not found and not permitted look the same).
@@ -248,8 +246,7 @@ export class ChatService {
   }
 
   private createdText(task: Task): string {
-    const url = this.taskUrl(task.id);
-    return `Created task ${shortId(task.id)}: ${task.title}\nI'll message you here when it finishes or needs input.` + (url ? `\n${url}` : '');
+    return `Created task ${shortId(task.id)}: ${task.title}\nI'll message you here when it finishes or needs input.`;
   }
 
   private questionList(task: Task): string {
@@ -263,33 +260,42 @@ export class ChatService {
   }
 
   /**
-   * A finished task's deliverables as attachments: the files in its outputs/
-   * dir, or — when it has none and the result is longer than the excerpt — the
-   * full result as result.md. Capped by count and total size; files that
-   * resolve outside outputs/ are skipped.
+   * A finished task's deliverables as attachments: its result as result.md plus
+   * the files in its outputs/ dir. Up to MAX_LOOSE_FILES go out as they are;
+   * more are zipped into one archive (result.md, outputs/<path>). Capped by
+   * count and total size; files that resolve outside outputs/ are skipped.
    */
   taskFiles(task: Task): ChatFile[] {
-    const files: ChatFile[] = [];
+    const entries: ZipEntry[] = [];
+    let total = 0;
+    const result = task.result?.trim() || '';
+    if (result) {
+      const data = Buffer.from(`# ${task.title}\n\n${result}\n`, 'utf-8');
+      if (data.length <= MAX_FILES_BYTES) { entries.push({ path: 'result.md', data }); total += data.length; }
+    }
     const dir = task.outputs?.length ? this.store.artifactsPath(task.id) : null;
     let root: string | null = null;
     try { root = dir ? fs.realpathSync(path.join(dir, 'outputs')) : null; } catch { root = null; }
-    let total = 0;
+    const seen = new Set<string>();
     for (const rel of root ? task.outputs! : []) {
-      if (files.length >= MAX_FILES) break;
+      if (entries.length >= MAX_ZIP_ENTRIES) break;
       try {
         const real = fs.realpathSync(path.resolve(root!, rel));
-        if (!real.startsWith(root! + path.sep)) continue;
+        if (!real.startsWith(root! + path.sep) || seen.has(real)) continue;
         const st = fs.statSync(real);
         if (!st.isFile() || total + st.size > MAX_FILES_BYTES) continue;
-        files.push({ name: path.basename(real), data: fs.readFileSync(real) });
-        total += st.size;
+        const data = fs.readFileSync(real);
+        if (total + data.length > MAX_FILES_BYTES) continue;   // grew since the stat
+        seen.add(real);
+        entries.push({ path: `outputs/${path.relative(root!, real).split(path.sep).join('/')}`, data });
+        total += data.length;
       } catch { /* removed since the task finished */ }
     }
-    const result = task.result?.trim() || '';
-    if (!files.length && result.length > (this.cfg.excerptChars ?? 600)) {
-      files.push({ name: 'result.md', data: Buffer.from(`# ${task.title}\n\n${result}\n`, 'utf-8') });
+    if (entries.length > MAX_LOOSE_FILES) {
+      return [{ name: `task-${shortId(task.id)}-files.zip`, data: zipFiles(entries) }];
     }
-    return files;
+    const names = new Set<string>();
+    return entries.map(e => ({ name: uniqueName(path.posix.basename(e.path), names), data: e.data }));
   }
 
   /** Attachments for a `status <task>` reply: the deliverables of a finished task the requester may see here. */
@@ -309,7 +315,6 @@ export class ChatService {
   }
 
   statusText(task: Task, dest: Destination): string {
-    const url = this.taskUrl(task.id);
     const parts = [`Task ${shortId(task.id)} — ${statusLabel(task)}`, task.title];
     if (task.status === 'wait-input' && task.interaction?.status !== 'submitted') {
       parts.push(this.questionList(task), `Reply: answer ${shortId(task.id)} <text>`);
@@ -319,21 +324,19 @@ export class ChatService {
     if (task.status === 'done' && task.outputs?.length && this.mayShowResults(dest)) {
       parts.push(`Outputs: ${task.outputs.slice(0, 5).join(', ')}${task.outputs.length > 5 ? ` (+${task.outputs.length - 5})` : ''}`);
     }
-    if (url) parts.push(url);
     return parts.join('\n');
   }
 
   notificationText(task: Task, key: string, dest: Destination): string {
-    const url = this.taskUrl(task.id);
     if (key.startsWith('ask:')) {
       return [`❓ Task ${shortId(task.id)} needs your input: ${task.title}`, this.questionList(task),
-        (task.interaction?.fields.length || 0) > 1 ? `Reply: answer ${shortId(task.id)} #1 <text> #2 <text>` : `Reply: answer ${shortId(task.id)} <text>`, url].filter(Boolean).join('\n');
+        (task.interaction?.fields.length || 0) > 1 ? `Reply: answer ${shortId(task.id)} #1 <text> #2 <text>` : `Reply: answer ${shortId(task.id)} <text>`].filter(Boolean).join('\n');
     }
     const head = key.startsWith('done:') ? `✅ Task ${shortId(task.id)} done` : key.startsWith('failed:') ? `❌ Task ${shortId(task.id)} failed` : `⛔ Task ${shortId(task.id)} rejected`;
     const ex = this.excerpt(task, dest);
     const outs = task.outputs?.length && this.mayShowResults(dest)
       ? `Outputs: ${task.outputs.slice(0, 5).join(', ')}` : '';
-    return [`${head}: ${task.title}`, ex, outs, url].filter(Boolean).join('\n');
+    return [`${head}: ${task.title}`, ex, outs].filter(Boolean).join('\n');
   }
 
   /** Compare each linked task with what was last notified; enqueue what's owed. Returns #enqueued. */
@@ -433,6 +436,16 @@ export class ChatService {
     this.timers = [];
     for (const a of this.adapters.values()) a.stop?.();
   }
+}
+
+/** `name`, or `name (2)`, `name (3)`… — the first not yet in `taken` (which it joins). */
+function uniqueName(name: string, taken: Set<string>): string {
+  const ext = path.posix.extname(name);
+  const stem = name.slice(0, name.length - ext.length);
+  let out = name;
+  for (let i = 2; taken.has(out); i++) out = `${stem} (${i})${ext}`;
+  taken.add(out);
+  return out;
 }
 
 /** Strip anything that looks like a credential before it reaches logs/state. */

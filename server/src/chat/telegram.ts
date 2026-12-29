@@ -1,8 +1,9 @@
 import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import type { TelegramConfig } from './config.js';
-import { SendError, redact, type ChatAdapter, type ChatService } from './service.js';
-import type { Destination } from './state.js';
+import { SendError, redact, type ChatAdapter, type ChatFile, type ChatService, type SendContext } from './service.js';
+import type { Destination, OutboxItem } from './state.js';
+import { parseCommand } from './commands.js';
 import { requestJson, truncate, type FetchFn, type HttpResult } from './http.js';
 
 /**
@@ -17,6 +18,10 @@ import { requestJson, truncate, type FetchFn, type HttpResult } from './http.js'
  * checked against webhookSecret (register it with POST /api/chat/telegram/webhook).
  *
  * In groups only explicit /commands are accepted (keep BotFather privacy mode on).
+ *
+ * A finished task's files (result.md + outputs, or one zip) follow the text as
+ * sendDocument uploads, best effort: the text is the delivery, so a failed
+ * upload is logged and never re-sends the text.
  */
 
 const API = 'https://api.telegram.org';
@@ -25,6 +30,7 @@ const CURSOR = 'telegram.offset';
 
 export class TelegramAdapter implements ChatAdapter {
   readonly id = 'telegram' as const;
+  readonly acceptsFiles = true;
   private running = false;
   private abort: AbortController | null = null;
   private loop: Promise<void> | null = null;
@@ -51,7 +57,10 @@ export class TelegramAdapter implements ChatAdapter {
       userName: msg.from.username || msg.from.first_name, text: msg.text, dest,
     });
     if (text) {
-      try { await this.send(dest, text); }
+      const cmd = parseCommand(msg.text);
+      const files = cmd.kind === 'status' && cmd.taskId
+        ? this.service.statusFiles({ provider: 'telegram', userId: String(msg.from.id), dest }, cmd.taskId) : [];
+      try { await this.send(dest, text, undefined, { files }); }
       catch (e) { console.warn('chat: telegram reply failed:', (e as Error).message); }
     }
   }
@@ -118,15 +127,31 @@ export class TelegramAdapter implements ChatAdapter {
     this.abort?.abort();
   }
 
-  async send(dest: Destination, text: string): Promise<void> {
+  async send(dest: Destination, text: string, _item?: Pick<OutboxItem, 'id' | 'retryKey'>, ctx: SendContext = {}): Promise<void> {
     const body: Record<string, unknown> = { chat_id: dest.id, text: truncate(text, TEXT_MAX), link_preview_options: { is_disabled: true } };
     if (dest.extra?.threadId) body.message_thread_id = Number(dest.extra.threadId);
     const r = await this.call('sendMessage', body);
-    if (r.status === 200 && r.body?.ok) return;
+    if (r.status === 200 && r.body?.ok) {
+      for (const f of ctx.files || []) await this.sendDocument(dest, f);
+      return;
+    }
     const desc = `telegram HTTP ${r.status}: ${r.body?.description || ''}`;
     if (r.status === 429) throw new SendError(desc, { retryable: true, retryAfterMs: (Number(r.body?.parameters?.retry_after) || 30) * 1000 });
     if (r.status === 403 || (r.status === 400 && /chat not found/i.test(r.body?.description || ''))) throw new SendError(desc, { retryable: false, gone: true });
     throw new SendError(desc, { retryable: r.status >= 500 });
+  }
+
+  /** Upload one file to the chat; failures are logged, not thrown (see the header comment). */
+  private async sendDocument(dest: Destination, file: ChatFile): Promise<void> {
+    const base = (this.cfg.apiBase || API).replace(/\/+$/, '');
+    const form = new FormData();
+    form.append('chat_id', dest.id);
+    if (dest.extra?.threadId) form.append('message_thread_id', String(dest.extra.threadId));
+    form.append('document', new Blob([new Uint8Array(file.data)]), file.name);
+    try {
+      const r = await requestJson(this.fetchFn, `${base}/bot${this.cfg.botToken}/sendDocument`, { multipart: form, timeoutMs: 60_000 });
+      if (!(r.status === 200 && r.body?.ok)) console.warn(`chat: telegram sendDocument ${file.name} HTTP ${r.status}: ${redact(r.body?.description || '')}`);
+    } catch (e) { console.warn(`chat: telegram sendDocument ${file.name} failed: ${redact((e as Error).message)}`); }
   }
 
   /** Register the webhook (webhook mode). */
