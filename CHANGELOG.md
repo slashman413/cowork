@@ -26,6 +26,7 @@ Design: AUTO-ORCHESTRATION-PLAN.md (cowork tasks b7671475, 5d93b2b8), QWEN-PERSO
 ## [Unreleased]
 
 ### Added
+- `deploy/chat-config-migrate.sh`: copy chat integrations (provider blocks plus their `<field>File` secrets) to another Cowork server with `export`/`import`, or `push` over ssh. Import backs up first, refuses to overwrite differing settings without `--force`, checks workspace ids against the target, and restarts only when idle (docs/chat-integrations.md, "Move chat to another Cowork server").
 - Chat integrations for **Microsoft Teams, LINE, Telegram and Discord** (`server/src/chat/`, docs/chat-integrations.md): `run` / `status` / `answer` / `whoami` from chat, one notification when a task needs input and one when it finishes, replay-safe inbound handling, durable outbox with provider retry keys, `/api/chat/status`. Off until configured in `~/.cowork/chat.json`.
 - `CHANGELOG.md` documenting the `v1.0.0`, `v1.0.1`, and `v1.0.2` release history.
 - `smithery.yaml` container MCP manifest for Smithery registry deployment.

@@ -90,6 +90,12 @@ Outbound calls get a client-credentials token for scope `https://api.botframewor
 2. Set the webhook URL to `https://<public host>/hooks/chat/line`, turn on **Use webhook**, and click **Verify** (an empty batch returns 200). Turn off the auto-reply and greeting messages so users don't get two replies. Turn on **webhook redelivery**.
 3. Message the account `whoami` and add the `U…` id to `allowedUsers`. To use the bot in groups, enable "Allow bot to join group chats". LINE delivers every group message, so in groups and rooms the bot handles only messages that @mention it or start with `/` or `cowork` (for example `cowork run …`). Everything else is ignored silently. Events older than two days are dropped as replays.
 
+Things that commonly go wrong:
+- **Verify fails with 404 `chat provider not enabled`:** Cowork has not loaded the LINE block yet. Both `channelSecret` and `channelAccessToken` (or their `…File` entries) must be present, then restart. Verify only works after that restart.
+- **Verify fails with 401 `bad signature`:** the channel secret is wrong. Copy it with the console's copy button instead of retyping it.
+- **Every message gets a second, canned reply:** in Official Account Manager, open 設定 → 回應設定 (Settings → Response settings). Set Webhook to on and turn off 自動回應訊息 (auto-response) and 加入好友的歡迎訊息 (greeting message).
+- **Restarting:** use `systemd-run --user --collect deploy/redeploy-server-when-idle.sh --no-build`, not `systemctl --user restart cowork-mcp`. A plain restart kills any task that is running, because local agents run inside the service.
+
 Receipts use the free reply token. Completion messages are **push messages, which count against the monthly quota.** Check the account plan before enabling a busy group. A 429 (rate limit or quota) backs off for 15 minutes.
 
 ### 3. Telegram
@@ -114,6 +120,33 @@ Commands are answered inline (interaction response type 4). Creating a task is a
 - `POST /api/chat/outbox/<id>/retry` re-queues a dead delivery and clears the destination's suspension.
 - **Roll back one provider:** set `enabled: false` and restart. Its webhook returns 404 and its outbox rows stay pending, untouched, until it is re-enabled.
 - Logs never include tokens. `redact()` strips bot tokens and `Bearer`/`Bot` credentials from error text.
+
+## Move chat to another Cowork server
+
+`deploy/chat-config-migrate.sh` copies the chat setup, including the secret files it names, from one server to another:
+
+```bash
+# One step over ssh. The target does not need this script; it is sent over ssh.
+deploy/chat-config-migrate.sh push user@other-host --workspace <workspace id on the target> --restart
+
+# Or in two steps, moving the bundle yourself:
+deploy/chat-config-migrate.sh export /tmp/chat.tgz --providers line,discord   # on this server
+deploy/chat-config-migrate.sh import /tmp/chat.tgz --workspace <id> --dry-run  # on the target: preview
+deploy/chat-config-migrate.sh import /tmp/chat.tgz --workspace <id> --restart  # on the target: apply
+```
+
+What travels: each selected provider's block from `chat.json` (allowlists, admins, options) and every file it names with `<field>File`. The target stores those files as `~/.priv/<name>`, mode 0600. What stays behind: `chat-state.json`, because its links, outbox and dedupe keys point at this server's tasks, plus `stateFile` and `dashboardUrl`. Secrets supplied through `COWORK_*` environment variables are not exported, so set them on the target yourself.
+
+Import safety:
+- **Backups.** The target's `chat.json` is backed up before it changes, and any secret file being replaced is too.
+- **Other providers.** Provider blocks that are not in the bundle stay as they are.
+- **Conflicts.** A provider block or secret file that differs from the bundle stops the import unless you pass `--force`.
+- **Workspaces.** Each imported `workspaceId` is checked against the target's `/api/workspaces`. Workspace ids differ between servers, so pass `--workspace` to choose one the target has. If the target server is not running, or refuses the API key (set `COWORK_API_KEY`), the import warns and does not check.
+- **Restart.** `--restart` waits until the target is idle before restarting it.
+
+The bundle holds live credentials. `push` deletes it on both sides. After `export`/`import`, delete it yourself.
+
+**One server per bot.** Teams, LINE and Discord each send a bot's webhooks to exactly one URL, so copying the configuration does not make the bot answer on the new server. Either move the bot: repoint its webhook URL to the new server's public host (the import prints where each setting is), then set `enabled: false` for it on the old server. Or register a separate bot for the second server and edit its block after importing. Two servers must never poll the same Telegram bot.
 
 ## Acceptance checklist (live, per provider)
 
