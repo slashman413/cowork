@@ -8,9 +8,11 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { loadChatConfig, providerEnabled, SECRET_FILE_FIELDS } from './config.js';
 
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../deploy/chat-config-migrate.sh');
 const WS = 'ws-target-1111';
+const ODD_WS = "ws two;touch EVIL '$x";
 const HAS_PY = spawnSync('python3', ['--version']).status === 0;
 
 let server: http.Server;
@@ -19,7 +21,7 @@ before(async () => {
   server = http.createServer((req, res) => {
     if (req.url === '/api/workspaces') {
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify([{ id: WS, name: 'target ws' }, { id: 'ws-src', name: 'same id as source' }]));
+      res.end(JSON.stringify([{ id: WS, name: 'target ws' }, { id: 'ws-src', name: 'same id as source' }, { id: ODD_WS, name: 'odd' }]));
     } else { res.statusCode = 404; res.end(); }
   });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
@@ -35,9 +37,9 @@ function home(): string {
 }
 
 // Async spawn: spawnSync would block the event loop that serves the fake API.
-function run(h: string, args: string[], api = apiUrl): Promise<{ code: number | null; out: string }> {
+function run(h: string, args: string[], api = apiUrl, extra: Record<string, string> = {}, cwd?: string): Promise<{ code: number | null; out: string }> {
   return new Promise(resolve => {
-    const c = spawn('bash', [SCRIPT, ...args], { env: { PATH: process.env.PATH, HOME: h, COWORK_API_URL: api } });
+    const c = spawn('bash', [SCRIPT, ...args], { cwd, env: { PATH: process.env.PATH, HOME: h, COWORK_API_URL: api, ...extra } });
     let out = '';
     c.stdout.on('data', d => { out += d; });
     c.stderr.on('data', d => { out += d; });
@@ -192,19 +194,72 @@ test('push exports, copies and imports over ssh without leaving the bundle on ei
   // ssh/scp stand-ins: run the remote command locally with the target's HOME.
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-migrate-bin-'));
   const remoteTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-migrate-rtmp-'));
-  fs.writeFileSync(path.join(bin, 'ssh'), `#!/usr/bin/env bash\nshift\nHOME='${t}' TMPDIR='${remoteTmp}' exec bash -c "$*"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'ssh'), `#!/usr/bin/env bash\nwhile [[ "$1" == -* ]]; do shift; done\nshift\nHOME='${t}' TMPDIR='${remoteTmp}' exec bash -c "$*"\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'scp'), `#!/usr/bin/env bash\n[[ "$1" == -q ]] && shift\ncp "$1" "\${2#*:}"\n`, { mode: 0o755 });
-  const r = await new Promise<{ code: number | null; out: string }>(resolve => {
-    const c = spawn('bash', [SCRIPT, 'push', 'target-host', '--providers', 'line', '--workspace', WS],
-      { env: { PATH: `${bin}:${process.env.PATH}`, HOME: h, COWORK_API_URL: apiUrl } });
-    let out = '';
-    c.stdout.on('data', d => { out += d; });
-    c.stderr.on('data', d => { out += d; });
-    c.on('close', code => resolve({ code, out }));
-  });
+  const localTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-migrate-ltmp-'));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-migrate-cwd-'));
+  const r = await run(h, ['push', 'target-host', '--providers', 'line', '--workspace', ODD_WS], apiUrl,
+    { PATH: `${bin}:${process.env.PATH}`, TMPDIR: localTmp }, cwd);
   assert.equal(r.code, 0, r.out);
   const c = readJson(path.join(t, '.cowork', 'chat.json'));
-  assert.equal(c.providers.line.workspaceId, WS);
+  assert.equal(c.providers.line.workspaceId, ODD_WS, 'argument with spaces and shell metacharacters arrives intact');
   assert.equal(fs.readFileSync(path.join(t, '.priv', 'line-channel-secret'), 'utf-8'), 'sec-123\n');
   assert.deepEqual(fs.readdirSync(remoteTmp), [], 'remote bundle removed');
+  assert.deepEqual(fs.readdirSync(localTmp), [], 'local bundle removed');
+  assert.deepEqual(fs.readdirSync(cwd), [], 'nothing was executed from the argument');
+  const bad = await run(h, ['push', 'target-host', '--workspace'], apiUrl, { PATH: `${bin}:${process.env.PATH}` });
+  assert.equal(bad.code, 2);
+  assert.match(bad.out, /--workspace needs a value/);
+});
+
+test('the server loads the imported config: secrets resolve and the provider starts', { skip: !HAS_PY }, async () => {
+  const { h, bundle } = sourceHost();
+  assert.equal((await run(h, ['export', bundle])).code, 0);
+  // Default ~/.priv, and a priv dir outside HOME (absolute refs).
+  const t = home();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-migrate-priv-'));
+  const t2 = home();
+  assert.equal((await run(t, ['import', bundle, '--workspace', WS])).code, 0);
+  const r2 = await run(t2, ['import', bundle, '--workspace', WS], apiUrl, { COWORK_PRIV_DIR: outside });
+  assert.equal(r2.code, 0, r2.out);
+  assert.equal(readJson(path.join(t2, '.cowork', 'chat.json')).providers.line.channelSecretFile, path.join(outside, 'line-channel-secret'));
+  const oldHome = process.env.HOME;
+  try {
+    for (const target of [t, t2]) {
+      process.env.HOME = target;
+      const cfg = loadChatConfig(path.join(target, '.cowork', 'chat.json'), {});
+      assert.equal(cfg.providers!.line!.channelSecret, 'sec-123');
+      assert.equal(cfg.providers!.line!.channelAccessToken, 'tok-456');
+      assert.equal(cfg.providers!.discord!.botToken, 'dtok');
+      assert.ok(providerEnabled(cfg, 'line') && providerEnabled(cfg, 'discord'));
+    }
+  } finally { process.env.HOME = oldHome; }
+});
+
+test('import tolerates "providers": null on the target and rejects dot-only secret names', { skip: !HAS_PY }, async () => {
+  const { h, bundle } = sourceHost();
+  assert.equal((await run(h, ['export', bundle, '--providers', 'line'])).code, 0);
+  const t = home();
+  fs.writeFileSync(path.join(t, '.cowork', 'chat.json'), '{"providers": null, "dashboardUrl": "https://t"}');
+  const r = await run(t, ['import', bundle, '--workspace', WS]);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(Object.keys(readJson(path.join(t, '.cowork', 'chat.json')).providers), ['line']);
+
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-migrate-dots-'));
+  fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify({ kind: 'cowork-chat-bundle', version: 1, providers: ['line'] }));
+  fs.writeFileSync(path.join(d, 'chat.json'), JSON.stringify({ providers: { line: { enabled: true } } }));
+  fs.writeFileSync(path.join(d, 'x'), 'x');
+  const evil = path.join(d, 'dots.tgz');
+  assert.equal(spawnSync('tar', ['-czf', evil, '-C', d, 'manifest.json', 'chat.json', '--transform', 's,^x$,priv/..,', 'x']).status, 0);
+  const e = await run(home(), ['import', evil]);
+  assert.equal(e.code, 1, e.out);
+  assert.match(e.out, /unexpected entry/);
+});
+
+test('the script knows the same <field>File secrets as the server', () => {
+  const src = fs.readFileSync(SCRIPT, 'utf-8');
+  const block = src.slice(src.indexOf('SECRET_FILE_FIELDS = {'), src.indexOf('}', src.indexOf('SECRET_FILE_FIELDS = {')));
+  const parsed: Record<string, string[]> = {};
+  for (const m of block.matchAll(/'(\w+)': \(([^)]*)\)/g)) parsed[m[1]] = [...m[2].matchAll(/'(\w+)'/g)].map(x => x[1]);
+  assert.deepEqual(parsed, SECRET_FILE_FIELDS);
 });

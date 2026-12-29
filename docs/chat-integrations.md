@@ -141,7 +141,7 @@ Import safety:
 - **Backups.** The target's `chat.json` is backed up before it changes, and any secret file being replaced is too.
 - **Other providers.** Provider blocks that are not in the bundle stay as they are.
 - **Conflicts.** A provider block or secret file that differs from the bundle stops the import unless you pass `--force`.
-- **Workspaces.** Each imported `workspaceId` is checked against the target's `/api/workspaces`. Workspace ids differ between servers, so pass `--workspace` to choose one the target has. If the target server is not running, the import warns and does not check.
+- **Workspaces.** Each imported `workspaceId` is checked against the target's `/api/workspaces`. Workspace ids differ between servers, so pass `--workspace` to choose one the target has. If the target server is not running, or refuses the API key (set `COWORK_API_KEY`), the import warns and does not check.
 - **Restart.** `--restart` waits until the target is idle before restarting it.
 
 The bundle holds live credentials. `push` deletes it on both sides. After `export`/`import`, delete it yourself.

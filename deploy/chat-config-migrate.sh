@@ -24,8 +24,10 @@
 # push    export + scp + remote import in one step. The target does not need
 #         this script: it is sent over ssh. The bundle is removed on both sides.
 #
-# Env: COWORK_CHAT_CONFIG (default ~/.cowork/chat.json), COWORK_PRIV_DIR
-#      (default ~/.priv), COWORK_API_URL (default http://localhost:6868),
+# Env: COWORK_CHAT_CONFIG (default: chat.json beside $COWORK_CONFIG, else
+#      ~/.cowork/chat.json, as the server does), COWORK_PRIV_DIR (default ~/.priv),
+#      COWORK_API_URL (default http://localhost:6868), COWORK_API_KEY (default:
+#      config.json server.apiKey, else the api-key file beside config.json),
 #      COWORK_REPO (for --restart; default: the repo this script lives in, then
 #      ~/workspace/cowork).
 #
@@ -46,8 +48,10 @@ if [[ "$cmd" == "push" ]]; then
   export_args=(); import_args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --providers) export_args+=("$1" "${2:-}"); shift 2 ;;
-      --workspace) import_args+=("$1" "${2:-}"); shift 2 ;;
+      --providers|--workspace)
+        [[ -n "${2:-}" ]] || { echo "ERROR: $1 needs a value" >&2; exit 2; }
+        if [[ "$1" == --providers ]]; then export_args+=("$1" "$2"); else import_args+=("$1" "$2"); fi
+        shift 2 ;;
       --force|--dry-run|--restart) import_args+=("$1"); shift ;;
       *) echo "ERROR: unknown option $1" >&2; exit 2 ;;
     esac
@@ -57,15 +61,18 @@ if [[ "$cmd" == "push" ]]; then
   remote_tmp=""
   cleanup() {
     rm -f "$local_tmp"
-    if [[ -n "$remote_tmp" ]]; then ssh "$target" "rm -f '$remote_tmp'" || true; fi
+    if [[ -n "$remote_tmp" ]]; then ssh -n "$target" "rm -f $(printf '%q' "$remote_tmp")" || true; fi
   }
   trap cleanup EXIT
-  bash "$self" export "$local_tmp" "${export_args[@]}"
-  remote_tmp="$(ssh "$target" 'umask 077; mktemp -t cowork-chat-bundle.XXXXXX.tgz')"
+  bash "$self" export "$local_tmp" ${export_args[@]+"${export_args[@]}"}
+  remote_tmp="$(ssh -n "$target" 'umask 077; mktemp -t cowork-chat-bundle.XXXXXX.tgz')"
   [[ "$remote_tmp" == /* ]] || { echo "ERROR: could not create a temp file on $target" >&2; exit 1; }
   scp -q "$local_tmp" "$target:$remote_tmp"
   # The script goes over stdin; the bundle is already a file on the target.
-  ssh "$target" bash -s -- import "$remote_tmp" "${import_args[@]}" < "$self"
+  # ssh hands one string to the remote shell, so quote every argument for it.
+  remote_cmd="bash -s -- import $(printf '%q' "$remote_tmp")"
+  for a in ${import_args[@]+"${import_args[@]}"}; do remote_cmd+=" $(printf '%q' "$a")"; done
+  ssh "$target" "$remote_cmd" < "$self"
   exit 0
 fi
 
@@ -79,7 +86,7 @@ fi
 
 set +e
 python3 - "$cmd" "$target" "$@" <<'PY'
-import datetime, hashlib, io, json, os, re, socket, sys, tarfile, tempfile, urllib.request
+import datetime, io, json, os, re, socket, sys, tarfile, tempfile, urllib.error, urllib.request
 
 PROVIDERS = ('teams', 'line', 'telegram', 'discord')
 SECRET_FILE_FIELDS = {
@@ -95,11 +102,14 @@ WEBHOOK_STEP = {
     'telegram': 'Telegram poll mode: turn telegram off on the old server first (only one server may poll a bot)',
 }
 HOME = os.path.expanduser('~')
-CHAT = os.environ.get('COWORK_CHAT_CONFIG') or os.path.join(HOME, '.cowork', 'chat.json')
+_CFG = re.sub(r'^~', HOME, os.environ.get('COWORK_CONFIG') or os.path.join(HOME, '.cowork', 'config.json'))
+CONFIG = _CFG
+# Same lookup as server/src/chat/config.ts chatConfigPath().
+CHAT = os.environ.get('COWORK_CHAT_CONFIG') or os.path.join(os.path.dirname(_CFG), 'chat.json')
 PRIV = os.environ.get('COWORK_PRIV_DIR') or os.path.join(HOME, '.priv')
 API = (os.environ.get('COWORK_API_URL') or 'http://localhost:6868').rstrip('/')
-STAMP = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-NAME_RE = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
+STAMP = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+NAME_RE = re.compile(r'^(?!\.+$)[A-Za-z0-9._-]{1,128}$')
 
 
 def die(msg, code=1):
@@ -109,6 +119,13 @@ def die(msg, code=1):
 
 def expand(p):
     return re.sub(r'^~(?=/|$)', HOME, p.strip())
+
+
+def priv_ref(name):
+    """How chat.json names a secret written to PRIV: ~/… when under HOME."""
+    full = os.path.join(os.path.abspath(PRIV), name)
+    home = os.path.abspath(HOME)
+    return '~' + full[len(home):] if full.startswith(home + os.sep) else full
 
 
 def write_private(path, data, mode=0o600):
@@ -230,21 +247,37 @@ def read_bundle(path):
     return man, json.loads(members['chat.json']), {n[5:]: d for n, d in members.items() if n.startswith('priv/')}
 
 
-def target_workspaces():
-    """Workspaces of the server on this host, or None when it cannot be asked."""
-    key_file = os.path.join(os.path.dirname(CHAT), 'api-key')
-    headers = {}
+def api_key():
+    """Same sources as the server: config.json server.apiKey, else api-key beside it."""
+    if os.environ.get('COWORK_API_KEY'):
+        return os.environ['COWORK_API_KEY'].strip()
     try:
-        headers['x-api-key'] = open(key_file).read().strip()
-    except OSError:
+        k = (json.load(open(CONFIG)).get('server') or {}).get('apiKey')
+        if isinstance(k, str) and k.strip():
+            return k.strip()
+    except (OSError, ValueError, AttributeError):
         pass
+    try:
+        return open(os.path.join(os.path.dirname(CONFIG), 'api-key')).read().strip()
+    except OSError:
+        return ''
+
+
+def target_workspaces():
+    """(workspaces, None) from the server on this host, or (None, reason)."""
+    key = api_key()
+    headers = {'x-api-key': key} if key else {}
     try:
         req = urllib.request.Request(API + '/api/workspaces', headers=headers)
         with urllib.request.urlopen(req, timeout=5) as r:
             data = json.load(r)
-        return {w['id']: w.get('name') or w.get('title') or '' for w in data if isinstance(w, dict) and 'id' in w}
-    except Exception:
-        return None
+        return {w['id']: w.get('name') or w.get('title') or '' for w in data if isinstance(w, dict) and 'id' in w}, None
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return None, f'{API} refused the API key (HTTP {e.code}); set COWORK_API_KEY'
+        return None, f'{API}/api/workspaces answered HTTP {e.code}'
+    except Exception as e:
+        return None, f'{API} is not reachable ({type(e).__name__}); is the server running? Set COWORK_API_URL if it listens elsewhere'
 
 
 def do_import(bundle, argv):
@@ -256,18 +289,25 @@ def do_import(bundle, argv):
     cfg = json.load(open(CHAT)) if os.path.exists(CHAT) else {}
     if not isinstance(cfg, dict):
         die(f'{CHAT} must hold a JSON object')
-    providers = cfg.setdefault('providers', {})
+    if not isinstance(cfg.get('providers'), dict):
+        cfg['providers'] = {}
+    providers = cfg['providers']
     incoming = {p: json.loads(json.dumps(bcfg['providers'][p])) for p in names}
     if opts['workspace']:
         for b in incoming.values():
             b['workspaceId'] = opts['workspace']
+    for p, b in incoming.items():
+        for field in SECRET_FILE_FIELDS[p]:
+            ref = b.get(field + 'File')
+            if isinstance(ref, str) and ref.startswith('~/.priv/') and ref[8:] in files:
+                b[field + 'File'] = priv_ref(ref[8:])
 
     problems = []
     # Workspace check: a chat task must land in a workspace this server has.
-    ws = target_workspaces()
+    ws, why = target_workspaces()
     wanted = sorted({b.get('workspaceId') for b in incoming.values() if b.get('workspaceId')})
     if ws is None:
-        print(f'WARNING: could not list workspaces at {API}; workspaceId(s) {", ".join(wanted) or "(none)"} not checked.')
+        print(f'WARNING: could not list workspaces: {why}. workspaceId(s) {", ".join(wanted) or "(none)"} not checked.')
     else:
         missing = [w for w in wanted if w not in ws]
         if missing:
