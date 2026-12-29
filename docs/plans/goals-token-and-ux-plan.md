@@ -1,7 +1,7 @@
 # Goals: token efficiency and UX plan
 
-**Status:** implemented 2026-11-06 except the time-gated checks (one week live, phase 3 arms). See task 0b0c378e. **Date:** 2026-11-06. **Code baseline:** `main` @ `716339f`.
-**Evidence:** scripts, raw output, and screenshots are in `artifacts/b5867526-b135-42b2-b8bd-f2296ab903ef/`.
+**Status:** implemented 2026-11-06 except the time-gated checks (one week live, phase 3 arms). **Date:** 2026-11-06. **Code baseline:** `main` @ `716339f`.
+**Evidence:** scripts, raw output, and screenshots are in the evidence task's private artifacts folder (not in the repo).
 
 ## 1. Bottom line
 
@@ -88,11 +88,11 @@ The Achiever's prompt is about 2.9k tokens (cl100k estimate), of which 1.1k is a
 | Finding | Evidence | Effect |
 |---|---|---|
 | The prompt sends the minutes **path**, then says "the minutes above" | `server/src/core/goals.ts:482` sets `latestMinutes` to `minutes[...].artifact`; `server/src/core/dispatcher.ts:1085` prints it | 8 of the 13 Bash calls in real turns were for that file, several using `find / -path ...`. The instruction to act on the Judger depends on the agent finding it |
-| Rate-limit text counts as unparseable JSON | 24 of 32 sessions were `<synthetic>` "You've hit your weekly limit". They used 0 tokens but each counted as a failure | `goal-6710dc94`: 14 blocks in 23 hours, 10-21 08:22 to 10-22 07:19 UTC |
+| Rate-limit text counts as unparseable JSON | 24 of 32 sessions were `<synthetic>` "You've hit your weekly limit". They used 0 tokens but each counted as a failure | goal B: 14 blocks in 23 hours, 10-21 08:22 to 10-22 07:19 UTC |
 | Only the first local agent in the chain is tried | `execForChain` returns one agent; `askExecutor` has no fallback or cooldown check, while `store.agentCooldownUntil` and `isRateLimitFailure` already exist | The goal's second agent, local Qwen, was never tried |
-| Half-open probes pay for a full turn | 3 Opus `block` turns on 10-22 and 10-23, about 65.8k tokens of context each (before the lean profile), each confirming the same expired LINE login | About 197k tokens of context for one repeated answer. The same turn would start near 27k today |
-| The reason for a rejected move is lost | Logs on 11-06: `emit rejected — no workable phase`, then more failed turns | `goal-39dbfa70` has 3 of 3 phases audited, a criterion not yet marked met, and no phase to work on. It has blocked 10 times since 11-05 and is still looping |
-| Raw Achiever output is discarded on failure | The log only says "timeout or unparseable JSON" | The cause on `goal-39dbfa70` (default router agent) **cannot be determined today** |
+| Half-open probes pay for a full turn | 3 Opus `block` turns on 10-22 and 10-23, about 65.8k tokens of context each (before the lean profile), each confirming the same expired third-party login | About 197k tokens of context for one repeated answer. The same turn would start near 27k today |
+| The reason for a rejected move is lost | Logs on 11-06: `emit rejected — no workable phase`, then more failed turns | goal A has 3 of 3 phases audited, a criterion not yet marked met, and no phase to work on. It has blocked 10 times since 11-05 and is still looping |
+| Raw Achiever output is discarded on failure | The log only says "timeout or unparseable JSON" | The cause on goal A (default router agent) **cannot be determined today** |
 | `emit` cannot set `tier`, `acceptance`, or `verify` | No goal task carries `tier`; 22 of 52 tasks went through the sharpener, 22 got a spec verdict | Extra LLM calls per task, and 22 of 34 execution tasks ran on Opus |
 | Full Bash on text from untrusted sources | The prompt embeds task results, and the Achiever runs with `--dangerously-skip-permissions` | The judge path already avoids this with `--tools ''` (`server/src/core/dispatcher.ts:1796`) |
 
@@ -102,7 +102,7 @@ The Achiever's prompt is about 2.9k tokens (cl100k estimate), of which 1.1k is a
 |---|---:|---|
 | `GET /api/goals` | 90,258 B, ~28.7k tokens | `phases` 42 KB, of which `attention` is 34 KB; `history` 38 KB |
 | `GET /api/goals/templates` | 26,098 B | Fetched on every render, even with the form closed |
-| One goal's `history` | 24 KB (`goal-6710dc94`) | 34 of 43 rows are block/resume pairs, about 560 characters each, mostly the same text |
+| One goal's `history` | 24 KB (goal B) | 34 of 43 rows are block/resume pairs, about 560 characters each, mostly the same text |
 | Compact summary, prototyped | 2,369 chars, ~695 tokens | `scripts/ux_probe.py` |
 
 **MCP is not the main prize.** A `list_goals` call could cost 28.7k tokens, but transcripts on this host show 1 `list_goals` and 9 `get_goal` calls, 58k characters in all. Compacting these is cheap and still worth doing, but the benefit is mainly to the page and to server work.
@@ -123,9 +123,9 @@ Measured live with Playwright (`scripts/capture_goals.py`, `scripts/ux_probe.py`
 
 | Finding | Evidence |
 |---|---|
-| Sleep is invisible | 3 goals say `active`; each has only a future scheduled task (11-14, 11-15, 12-18). `goal-fcc427a4` will do nothing for six weeks |
+| Sleep is invisible | 3 goals say `active`; each has only a future scheduled task (11-14, 11-15, 12-18). goal C will do nothing for six weeks |
 | `blocked` mixes unrelated causes | The same red panel covers a rate-limit blip, a parse fault, and a login only the CEO can fix |
-| Progress misleads | `goal-39dbfa70` shows a full bar at 3/3 audited, yet is not achieved and has no phase left to run |
+| Progress misleads | goal A shows a full bar at 3/3 audited, yet is not achieved and has no phase left to run |
 | No budget display | The API omits used count; the card omits both numbers |
 | No edit control | `PATCH /goals/:id` exists; no page code calls it, though block text tells the reader to raise the budget |
 | No task view | `GET /goals/:id/tasks` is unused by the page |
@@ -206,10 +206,10 @@ Commit `b7d5353e0130`. It has 119 UX guidelines and a searchable database. I ran
 | Mechanism | Change | Measured basis | Expected effect |
 |---|---|---|---|
 | Tool-less Achiever | New `reasonArgv`: `--tools ''`, empty MCP, auto-memory off, empty scratch cwd, no `--dangerously-skip-permissions`. Applies to Claude; other execs unchanged | Matrix E to H | 26.9k to 2.9k before the prompt |
-| Zero-token probes | A block records a typed check: `agent-available`, `file-exists`, `http-200`, or `after-time`. The server runs it, and a turn fires only when it passes | 3 repeated `block` turns at ~65.8k each | No LLM turn per failed probe. No free-form commands: this text comes from an LLM. A login check like the LINE one has no typed form, so those goals keep the capped LLM probe, which emits a mechanical task to run the check |
+| Zero-token probes | A block records a typed check: `agent-available`, `file-exists`, `http-200`, or `after-time`. The server runs it, and a turn fires only when it passes | 3 repeated `block` turns at ~65.8k each | No LLM turn per failed probe. No free-form commands: this text comes from an LLM. A login check like that one has no typed form, so those goals keep the capped LLM probe, which emits a mechanical task to run the check |
 | Rate-limit awareness | Use `isRateLimitFailure` and `agentCooldownUntil`; walk the chain; if all are cooling, set `nextRetryAt` to the reset, with no failure counted and no block row | 24 of 32 sessions | Removes the false-block storm |
 | Auto-memory off for goal tasks | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, behind a flag, A/B first | Matrix: −7,643 per run | About 6% of weighted execution tokens |
-| Trim `MEMORY.md` | Bring the 2,422-character LINE sticker line back to a one-line pointer. It breaks the index's own rule | Longest line is 16% of the file | Helps all runs, and is the fallback if the A/B fails |
+| Trim `MEMORY.md` | Bring its 2,422-character longest line back to a one-line pointer. It breaks the index's own rule | Longest line is 16% of the file | Helps all runs, and is the fallback if the A/B fails |
 | Judger digest | Give the Judger each task's evidence block and artifact list, and cap report and minutes length | Lean Judgers: 20 messages, about 26k output tokens each | Hypothesis: −30% per Judger |
 | Tiered emit | Achiever sets `tier`; default stops being Opus for mechanical and standard work | No goal task has a `tier` today | Less quota use. Token count may not move; measure both |
 | Per-goal token budget | Optional `tokenBudget` beside `stepBudget`; over budget blocks with a specific reason | Depends on phase 0 | Bounded spend on long goals |
@@ -283,13 +283,13 @@ A server-side `displayState` replaces reasoning across `status`, phases, open ta
 
 | Display state | Derived from | Line shown | Live example today |
 |---|---|---|---|
-| Needs you | Block with a human-only code or an open `wait-input` task | "Log in to LINE Creators", with the action | none now |
+| Needs you | Block with a human-only code or an open `wait-input` task | "Log in to <service>", with the action | none now |
 | Running | A generated task is claimed or in progress | "Running: <task> · 12 min" | none now |
 | Thinking | Achiever turn in flight | "Choosing the next move" | none now |
 | Auditing | Phase is `completing`, or Judger is open | "Reviewing: <phase>" | none now |
-| Sleeping | Only future scheduled tasks are open | "Next check 11-14 10:00" | `goal-2c438b06`, `goal-6710dc94`, `goal-fcc427a4` |
-| Retrying | Transient block code, or chain cooling | "Rate limited, retry at 17:00" | `goal-6710dc94` on 10-21 and 10-22 |
-| Stuck | All phases audited, criterion unmet, repeated failures | "No phase left to work on" | `goal-39dbfa70` |
+| Sleeping | Only future scheduled tasks are open | "Next check 11-14 10:00" | goal D, goal B, goal C |
+| Retrying | Transient block code, or chain cooling | "Rate limited, retry at 17:00" | goal B on 10-21 and 10-22 |
+| Stuck | All phases audited, criterion unmet, repeated failures | "No phase left to work on" | goal A |
 | Paused, Draft, Achieved | As stored | Date and closing evidence link | none now |
 
 **Time display:** relative up to 24 hours, then the date. Use tabular numerals (`number-tabular`), plus an "Updated N s ago" line that turns stale when the event stream drops.
@@ -308,8 +308,8 @@ Desktop (≥1024 px)                                       Mobile (<1024 px)
 │ No phase left  6/35   │ Plan a phase [primary]    │    │ ▮▮▮  6/35 tasks    │
 │ ▮▮▮                   │                           │    ├────────────────────┤
 ├───────────────────────┤ Done when: <criterion>    │    │ ◐ Sleeping         │
-│ ◐ Sleeping            │ Latest brief: <NEXT MOVE> │    │ KDP revenue        │
-│ KDP revenue           │ ▮▮▮▯▯ phases  6/35 tasks  │    │ Next check 11-15   │
+│ ◐ Sleeping            │ Latest brief: <NEXT MOVE> │    │ Sales total        │
+│ Sales total           │ ▮▮▮▯▯ phases  6/35 tasks  │    │ Next check 11-15   │
 │ Next check 11-15      │                           │    │ ▮▮▮▯▯  10/200      │
 │ ▮▮▮▯▯  10/200         │ [Overview][Phases]        │    └────────────────────┘
 └───────────────────────┴ [Decisions][Files]────────┘    Tap: full-screen detail,
@@ -349,7 +349,7 @@ Each phase is a set of tracer-bullet tickets (`to-tickets`), each runnable in on
 | Save per-run usage to `task.context.usage`; check whether `agy` and `hermes` report it | none |
 | Log Achiever turns and raw failed replies | none |
 | Freeze harnesses: `scripts/goals-token-baseline.py`, `scripts/goals-ux-baseline.py`, fixture copy of the 4 goals | none |
-| Capture why `goal-39dbfa70` replies fail to parse, and record the cause | Achiever log |
+| Capture why goal A replies fail to parse, and record the cause | Achiever log |
 
 **Verification:** 10 consecutive goal tasks show usage or an explicit "not metered". Two baseline runs on the fixture agree within 2%. The harness detects a deliberately added 1k-token line. If telemetry refutes section 2, stop and re-plan.
 
@@ -445,14 +445,14 @@ Settings edit; create flow with inline validation; block and delete dialogs; ico
 
 ## 10. Open items
 
-- **Unknown:** why `goal-39dbfa70` replies fail to parse. Phase 0 captures the raw output.
+- **Unknown:** why goal A replies fail to parse. Phase 0 captures the raw output.
 - **Unknown:** usage reporting from `agy` and `hermes`. 18 of 52 tasks are unmetered until then, and Attention is the most affected role.
 - **Not analyzed:** whole-file writes to `goals/<id>.json` from different event paths may lose updates. Moving history to JSONL reduces exposure, but this was not tested.
 - **Out of scope:** the fleet-wide bootstrap beyond goal tasks. If the phase 3 changes hold, they are candidates for all tasks, as a separate decision.
 
 ## Appendix: reproducing the evidence
 
-Run from `artifacts/b5867526-b135-42b2-b8bd-f2296ab903ef/scripts/`. All are read-only against goals and tasks. `bootstrap_matrix.py` makes 16 short Haiku calls.
+Run from the evidence task's `scripts/` folder. All are read-only against goals and tasks. `bootstrap_matrix.py` makes 16 short Haiku calls.
 
 | Script | Produces |
 |---|---|

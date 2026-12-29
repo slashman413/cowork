@@ -226,7 +226,7 @@ To take Cowork viral, we do not spam; we execute a **high-relevance, value-first
 
 ### Channel 7: YouTube & Bilibili Creator Ecosystem (AI Developers)
 - **Creators:** Matthew Berman, IndyDevDan, WorldofAI, AI Explained, David Ondrej.
-- **Chinese Market Ecosystem:** The `@AI高玩` channel, Bilibili AI developers, V2EX, and Zhihu AI engineering topics.
+- **Chinese Market Ecosystem:** Chinese-language AI YouTube channels, Bilibili AI developers, V2EX, and Zhihu AI engineering topics.
 
 ---
 
