@@ -247,6 +247,12 @@
       // A full rebuild replaces the rail; carry its scroll position over so an
       // action in the tree (new session, delete, …) does not jump back to the top.
       const railTop = pageEl?.querySelector('.ws-nav-scroll')?.scrollTop || 0;
+      // A soft render keeps the rail, but the Inbox above the tree can change
+      // height (read rows dropped below). Hold the tree where it is on screen
+      // rather than re-applying an old scrollTop, which would undo the browser's
+      // own scroll anchoring and slide the clicked session away.
+      const anchor = pageEl && soft ? pageEl.querySelector('#ws-tree-root') : null;
+      const anchorTop = anchor?.getBoundingClientRect().top;
       if (!pageEl || !soft) {
         this.contentEl.innerHTML = `
           <div class="dsh-page ws-page" id="workspaces-page" data-mode="${mobilePane}">
@@ -370,7 +376,12 @@
         this._wsBindTree(treeEl);
       }
       const rail = this.contentEl.querySelector('.ws-nav-scroll');
-      if (rail && railTop && rail.scrollTop !== railTop) rail.scrollTop = railTop;
+      if (rail && anchor?.isConnected) {
+        const drift = anchor.getBoundingClientRect().top - anchorTop;
+        if (Math.abs(drift) >= 1) rail.scrollTop += drift;
+      } else if (rail && railTop && rail.scrollTop !== railTop) {
+        rail.scrollTop = railTop;
+      }
 
       const mainEl = this.contentEl.querySelector('#ws-main-pane');
       if (mainEl) {
