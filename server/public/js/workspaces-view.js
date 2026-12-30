@@ -355,7 +355,14 @@
         }));
       } else {
         pageEl.dataset.mode = mobilePane;
+        // Moving to another route keeps the rail mounted, so do what a rebuilt
+        // panel used to do: drop rows read here (kept only so `u` can undo).
+        if (this._wsRenderedHash !== location.hash && this._attnRecent?.size) {
+          this._attnRecent.clear();
+          this._attnRenderPanel?.();
+        }
       }
+      this._wsRenderedHash = location.hash;
 
       const treeEl = this.contentEl.querySelector('#ws-tree-root');
       if (treeEl) {

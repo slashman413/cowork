@@ -238,7 +238,7 @@
       panel.addEventListener('click', async (e) => {
         if (e.target.closest('[data-attn-collapse]')) {
           e.preventDefault();
-          this._attnSetPanelCollapsed(panel, !this._attnPanelCollapsed());
+          this._attnSetPanelCollapsed(panel, !panel.classList.contains('is-collapsed'));
           return;
         }
         const exp = e.target.closest('[data-attn-expand]');
@@ -272,7 +272,7 @@
 
     _attnPanelKey(panel, e) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (panel.querySelector('#attn-panel-body')?.hidden) return; // a folded Inbox has no navigable rows
+      if (e.key !== '?' && panel.querySelector('#attn-panel-body')?.hidden) return; // a folded Inbox has no navigable rows
       const rows = [...panel.querySelectorAll('.attn-row')];
       if (!rows.length) return;
       const active = document.activeElement;

@@ -309,7 +309,7 @@ test('Inbox fold: shell follows the saved pref, the toggle hides the list and sa
   assert.ok(classes.has('is-collapsed'));
   assert.equal(self._attnPanelCollapsed(), true, 'saved');
   html = self._attnPanelShellHTML();
-  assert.match(html, /aria-expanded="false"/, 'a rebuilt panel (navigation / reload) stays folded');
+  assert.match(html, /aria-expanded="false"/, 'a rebuilt panel (reload, coming back to Projects) stays folded');
   assert.match(html, /id="attn-panel-body" hidden/);
 
   let prevented = false;
