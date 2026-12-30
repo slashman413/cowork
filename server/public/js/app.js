@@ -2065,7 +2065,9 @@ class App {
       switch (this.currentPage?.type) {
         case 'dashboard': await this.renderDashboard(this.currentPage); break;
         case 'portal': await this.renderPortal(this.currentPage); break;
-        case 'workspaces': await this.renderWorkspaces(); break;
+        // Soft: moving between sessions keeps the mounted Projects rail (and its
+        // scroll position). It falls back to a full build when the page is not mounted.
+        case 'workspaces': await this.renderWorkspaces({ soft: true }); break;
         case 'workers': await this.renderConnections(); break;
         case 'tasks': await this.renderInbox(); break;
         case 'recipes': await this.renderRecipes(); break;

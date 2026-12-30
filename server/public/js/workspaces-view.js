@@ -244,6 +244,9 @@
 
       const activeWs = this._wsFind(activeWsId);
       const pageEl = this.contentEl.querySelector('#workspaces-page');
+      // A full rebuild replaces the rail; carry its scroll position over so an
+      // action in the tree (new session, delete, …) does not jump back to the top.
+      const railTop = pageEl?.querySelector('.ws-nav-scroll')?.scrollTop || 0;
       if (!pageEl || !soft) {
         this.contentEl.innerHTML = `
           <div class="dsh-page ws-page" id="workspaces-page" data-mode="${mobilePane}">
@@ -359,6 +362,8 @@
         treeEl.innerHTML = this._wsTreeHTML(this._wsCache);
         this._wsBindTree(treeEl);
       }
+      const rail = this.contentEl.querySelector('.ws-nav-scroll');
+      if (rail && railTop && rail.scrollTop !== railTop) rail.scrollTop = railTop;
 
       const mainEl = this.contentEl.querySelector('#ws-main-pane');
       if (mainEl) {
