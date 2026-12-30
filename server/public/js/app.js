@@ -987,6 +987,7 @@ class App {
     this.setupSSE();
     await this.loadLayout();
     this.navigate();
+    this._attnInit?.().catch(() => {});   // nav badge + tab title (attention-view.js)
   }
 
   initMobileNav() {
@@ -1130,7 +1131,14 @@ class App {
     // Any inbound SSE frame means the stream is live — flip the badge to "Live"
     // immediately (more reliable than relying solely on EventSource.onopen).
     this.updateConnectionStatus('connected');
-    if (!data.type || data.type === 'ping' || data.type === 'connected') return;
+    if (data.type === 'connected') { this._attnScheduleRefresh?.(); return; }   // (re)connected: catch up on missed changes
+    if (!data.type || data.type === 'ping') return;
+    // Derived attention change: refresh the badge + Needs-you panel (one debounced fetch).
+    if (data.type === 'attentionChanged') {
+      this._attnScheduleRefresh?.();
+      if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) this._wsScheduleRefresh();
+      return;
+    }
     // goalUpdated / workspaceUpdated / sessionUpdated are targeted refresh hints.
     if (data.type === 'goalUpdated') {
       if (this.currentPage?.type === 'goals') this._goalsSchedule();
@@ -2183,12 +2191,15 @@ class App {
           openTasks: ['inbox', (sum.pending || 0) + (sum.inProgress || 0),
             `Open Tasks (${(sum.completed || 0) - (sum.failed || 0)} done${sum.failed ? `, ${sum.failed} failed` : ''}${sum.scheduled ? `, ${sum.scheduled} scheduled` : ''}${sum.waitingInput ? `, ${sum.waitingInput} wait input` : ''})`],
           personas: ['users', s.rosterCount, 'Personas'],
+          // Attention Hub (GET /api/status inboxSummary.needsYou / .unseen).
+          needsYou: ['circle-question-mark', sum.needsYou ?? sum.waitingInput ?? 0, 'Needs you'],
+          unseen: ['mail', sum.unseen ?? 0, 'New results'],
           failedTasks: ['circle-x', sum.failed || 0, 'Failed Tasks'],
           waitingInput: ['message-circle-question', sum.waitingInput || 0, 'Waiting for Input'],
           scheduled: ['calendar-clock', sum.scheduled || 0, 'Scheduled Tasks'],
           uptime: ['timer', s.uptime != null ? dur(s.uptime) : '—', 'Server Uptime'],
         };
-        const items = w.items?.length ? w.items : ['workers', 'openTasks', 'personas'];
+        const items = (w.items?.length ? w.items : ['needsYou', 'workers', 'openTasks', 'personas']).filter(k => defs[k]);
         return `${w.title ? `<h4 class="section-title">${esc(w.title)}</h4>` : ''}<div class="grid-4">${items.map((k) => {
           const [icon, value, label] = defs[k];
           return `<div class="card stat-card">
@@ -3072,8 +3083,9 @@ class App {
     const wsLabel = c.workspaceName || ((t.workspaceId || c.workspaceId) ? ((this._wsCache || []).find(w => w.id === (t.workspaceId || c.workspaceId))?.name || '') : '');
     const tags = [
       wsLabel ? `<span class="dsh-tag is-business">${esc(wsLabel)}</span>` : '',
-      t.interaction && t.interaction.status !== 'submitted' ? `<span class="dsh-tag is-warn">awaiting input</span>` : '',
-      !failed && c.qualityFlag === 'concerns' ? `<span class="dsh-tag is-warn">concerns</span>` : '',
+      t.attention?.state === 'needs-you' ? `<span class="dsh-tag is-attn">needs you</span>` : '',
+      t.attention?.state === 'concerns' ? `<span class="dsh-tag is-warn" title="${esc(t.attention.line || '')}">concerns</span>` : '',
+      t.attention?.state === 'waiting' ? `<span class="dsh-tag" title="${esc(t.attention.line || '')}">waiting</span>` : '',
       t.status === 'scheduled' && t.scheduledAt ? `<span class="dsh-tag is-business">${esc(new Date(t.scheduledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span>` : '',
       t.recurrence ? `<span class="dsh-tag">${esc(describeRecurrence(t.recurrence))}</span>`
         : (t.loopIntervalHours ? `<span class="dsh-tag">every ${esc(String(t.loopIntervalHours))}h</span>` : ''),
@@ -3185,7 +3197,7 @@ class App {
       agentLabel ? `<span class="dsh-tag is-business">${esc(agentLabel)}</span>` : (isRunning ? `<span class="dsh-tag">agent: unassigned</span>` : ''),
       thinkingLabel ? `<span class="dsh-tag">thinking: ${esc(thinkingLabel)}</span>` : (isRunning ? `<span class="dsh-tag">thinking: default</span>` : ''),
       personaLabel ? `<span class="dsh-tag">${esc(personaLabel)}</span>` : '',
-      !failed && c.qualityFlag === 'concerns' ? `<span class="dsh-tag is-warn" title="${esc(c.concerns || '')}">⚠ concerns</span>` : '',
+      t.attention?.state === 'concerns' ? `<span class="dsh-tag is-warn" title="${esc(t.attention.line || '')}">⚠ concerns</span>` : '',
       c.specVerdict && c.specVerdict.verdict ? (() => {
         const sv = c.specVerdict;
         const v = String(sv.verdict).toUpperCase();
@@ -4148,8 +4160,9 @@ class App {
       if (sort === 'oldest') return (Date.parse(a.createdAt || '') || 0) - (Date.parse(b.createdAt || '') || 0);
       if (sort === 'title') return String(a.title || '').localeCompare(String(b.title || ''));
       if (sort === 'status') {
-        const rank = { 'wait-input': 0, 'in-progress': 1, claimed: 2, pending: 3, scheduled: 4, paused: 5, failed: 6, done: 7 };
-        return (rank[isTaskFailed(a) ? 'failed' : a.status] ?? 9) - (rank[isTaskFailed(b) ? 'failed' : b.status] ?? 9);
+        // One urgency order everywhere: the server's attention rank (needs-you first).
+        const r = (t) => (window.attnRank ? window.attnRank(t.attention?.state) : 99);
+        return r(a) - r(b) || (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0);
       }
       return (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0);
     };

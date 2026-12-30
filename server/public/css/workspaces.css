@@ -949,3 +949,20 @@
   object-fit: cover;
   display: block;
 }
+
+/* Attention Hub: unread sessions read bold; the why sits under the title. */
+.ws-tree-item.is-unseen .ws-tree-item-title { font-weight: 650; color: var(--dsw-label-primary); }
+.ws-tree-item-line {
+  font-size: 11px;
+  color: var(--dsw-label-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-tree-item-line[data-attn-tone="needs-you"] { color: var(--dsw-attn); }
+.ws-tree-item-line[data-attn-tone="failed"] { color: var(--dsw-error); }
+.ws-tree-item-line[data-attn-tone="concerns"] { color: var(--dsw-warn); }
+.ws-tree-name-row .attn-glyph { width: 14px; height: 14px; }
+.ws-callout-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ws-callout-text { white-space: pre-wrap; color: var(--dsw-label-secondary); }
+.ws-callout-actions { display: flex; gap: 6px; flex-wrap: wrap; }

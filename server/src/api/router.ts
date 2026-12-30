@@ -8,12 +8,14 @@ import { activePortalPath } from '../core/portal-config.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 import type { Store } from '../core/store.js';
+import type { Task } from '../types.js';
 import { buildCalendar } from '../core/calendar.js';
 import type { EventBus } from '../core/events.js';
 import { mergeWorktree, removeWorktree } from '../core/worktree.js';
 import { sharpenInBackground } from '../core/sharpener.js';
 import { applyPstackCommand, PLAYBOOK_KEYS, DEFAULT_PSTACK_SKILLS_DIR } from '../core/playbooks.js';
 import { boundTaskArtifacts } from '../core/artifact-list.js';
+import { attentionLine, taskAttention } from '../core/attention.js';
 import { autoRouteConfig, pinPolicy, pinSunset } from '../core/auto-route.js';
 import { validateAutoRoute } from './orchestration.js';
 
@@ -105,10 +107,19 @@ export function createApiRouter(store: Store, eventBus: EventBus, opts: { attent
   /** Project a task for REST responses: cap over-long artifact lists and mirror
    *  `context.agentAuto` (defaulting to false when explicitly pinned) at top level
    *  so callers inspecting `.agentAuto` see the pin state directly. */
+  const lookupTask = (id: string) => store.getTask(id);
   const presentTask = (task: any) => {
-    const t = boundTaskArtifacts(task);
+    let t = boundTaskArtifacts(task);
     if (t && typeof t === 'object' && t.agentAuto === undefined && t.context && ('agentAuto' in t.context || typeof t.context.agent === 'string')) {
-      return { ...t, agentAuto: t.context.agentAuto === true };
+      t = { ...t, agentAuto: t.context.agentAuto === true };
+    }
+    // Attention Hub: the one derived state + its one-line why (core/attention.ts),
+    // so the Tasks page sorts and labels exactly like sessions and the Needs-you panel.
+    if (t && typeof t === 'object' && typeof t.status === 'string') {
+      try {
+        const a = taskAttention(t as Task, lookupTask);
+        t = { ...t, attention: { state: a.state, line: attentionLine(a.reason) } };
+      } catch { /* never let a derivation bug break the task list */ }
     }
     return t;
   };

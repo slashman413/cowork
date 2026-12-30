@@ -12,6 +12,7 @@ import { Workspaces } from './workspaces.js';
 import { AttentionLedger } from './attention-ledger.js';
 import { AttentionService } from './attention-service.js';
 import { createAttentionRouter } from '../api/attention.js';
+import { createApiRouter } from '../api/router.js';
 import type { Config } from '../types.js';
 
 /**
@@ -328,4 +329,48 @@ test('review fix: session views show "auto-answer gave up" exactly like /api/att
     assert.equal((fromSession.reason as any).autoAnswer, 'exhausted');
     assert.equal(fromSession.line, fromHub.line);
   } finally { env.cleanup(); }
+});
+
+test('dashboard contract: /api/inbox + /api/tasks items carry attention {state,line}; /api/status counts; session rows carry notable/subject/revision', async () => {
+  const env = makeEnv();
+  const app = express();
+  app.use(express.json());
+  app.use('/api', createApiRouter(env.store, env.bus, { attentionCounts: () => env.attention.counts() }));
+  const server = http.createServer(app);
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+  const get = async (p: string) => (await fetch(base + p)).json() as Promise<any>;
+  try {
+    const ask = env.turn('ask');
+    env.store.parkForInput({ taskId: ask.taskId, questions: ['Which env?'] });
+    const c = env.turn('concerns');
+    const t = env.store.getTask(c.taskId)!;
+    t.context = { ...(t.context || {}), resultStatus: 'DONE_WITH_CONCERNS', qualityFlag: 'concerns', concerns: 'deploy not proven', deliveryGaps: ['deploy'] };
+    env.store.saveTask(t);
+    await env.store.completeTask({ taskId: c.taskId, result: 'ok', internal: true });
+
+    const inbox: any[] = await get('/inbox');
+    const byId = (list: any[], id: string) => list.find(x => x.id === id);
+    assert.deepEqual(byId(inbox, ask.taskId).attention, { state: 'needs-you', line: 'Which env?' });
+    assert.equal(byId(inbox, c.taskId).attention.state, 'concerns');
+    assert.match(byId(inbox, c.taskId).attention.line, /deploy/);
+    const { tasks } = await get('/tasks');
+    assert.equal(byId(tasks, ask.taskId).attention.state, 'needs-you');
+    assert.equal((await get(`/inbox/${c.taskId}`)).attention?.state, 'concerns', 'single-task GET (live patches) carries it too');
+
+    const status = await get('/status');
+    assert.equal(status.inboxSummary.needsYou, 1);
+    assert.equal(status.inboxSummary.unseen, 2);
+
+    const row = env.ws.listWorkspaces().find(w => w.id === env.project.id)!;
+    const s = row.sessions.find(x => x.id === c.sessionId)!.attention;
+    assert.equal(s.notable, true);
+    assert.equal(s.subject, `task:${c.taskId}`);
+    assert.match(s.revision, /^concerns:/);
+    assert.equal(row.unseenCount, 2);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    env.cleanup();
+  }
 });

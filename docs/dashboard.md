@@ -93,7 +93,7 @@ keeps serving the last good layout.
 | Type | Options | Shows |
 |------|---------|-------|
 | `sysbar` | `tiles`: `cpu` `gpu` `memory` `thermal` (order kept); `hideUnavailable` | host load tiles + drill-down dialogs; hide the GPU/temp tile on hosts without one |
-| `stats` | `items`: `workers` `openTasks` `personas` `failedTasks` `waitingInput` `scheduled` `uptime` | counter cards |
+| `stats` | `items`: `needsYou` `unseen` `workers` `openTasks` `personas` `failedTasks` `waitingInput` `scheduled` `uptime` | counter cards (`needsYou` = open questions + goals that need you; `unseen` = new results nobody has read) |
 | `dispatcher` | — | dispatcher state, running tasks, role → agent chain |
 | `activity` | `limit` 1–30 | live SSE event feed |
 | `platforms` | — | per-platform up/down |
