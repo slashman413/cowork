@@ -3217,6 +3217,28 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
   font-weight: 600;
   color: var(--dsw-label-primary);
 }
+.attn-panel.is-collapsed .attn-panel-head { padding-bottom: 0; }
+.attn-panel.is-collapsed { padding-bottom: 8px; }
+.attn-panel-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin: -2px 0 -2px -4px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.attn-panel-toggle:hover { background: var(--dsw-hover-bg); }
+.attn-panel-toggle:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-business) 45%, transparent); }
+.attn-panel-chevron { display: inline-flex; color: var(--dsw-label-tertiary); transition: transform 0.15s ease; }
+.attn-panel-chevron svg { width: 14px; height: 14px; }
+.attn-panel.is-collapsed .attn-panel-chevron { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .attn-panel-chevron { transition: none; } }
 .attn-panel-title { display: inline-flex; align-items: center; gap: 6px; }
 .attn-panel-title svg { width: 14px; height: 14px; }
 .attn-help-btn { margin-left: auto; }

@@ -42,6 +42,7 @@
     { key: 'done', title: 'New results', fold: true },
   ];
   const FOLD_AT = 5;
+  const PANEL_PREFS_KEY = 'cowork-attn-panel';
 
   function metaFor(state) {
     const m = META.meta[state];
@@ -198,15 +199,36 @@
 
     /** The panel shell. The body is filled by _attnRenderPanel (also on every attentionChanged). */
     _attnPanelShellHTML() {
+      const collapsed = this._attnPanelCollapsed();
       return `
-        <section class="attn-panel" id="attn-panel" aria-labelledby="attn-panel-title" tabindex="0">
+        <section class="attn-panel${collapsed ? ' is-collapsed' : ''}" id="attn-panel" aria-labelledby="attn-panel-title" tabindex="0">
           <div class="attn-panel-head">
-            <span class="attn-panel-title"><i data-lucide="inbox"></i><span id="attn-panel-title">Inbox</span></span>
+            <button type="button" class="attn-panel-toggle" data-attn-collapse aria-expanded="${!collapsed}" aria-controls="attn-panel-body" title="${collapsed ? 'Expand' : 'Collapse'} Inbox">
+              <span class="attn-panel-chevron" aria-hidden="true"><i data-lucide="chevron-down"></i></span>
+              <span class="attn-panel-title"><i data-lucide="inbox"></i><span id="attn-panel-title">Inbox</span></span>
+            </button>
             <span class="ws-count-pill" id="attn-panel-count" hidden></span>
             <button type="button" class="ws-mini-btn attn-help-btn" data-attn-help title="Keyboard: j/k move · Enter open · u unread · e read + next" aria-label="Keyboard shortcuts"><i data-lucide="keyboard"></i></button>
           </div>
-          <div class="attn-panel-body" id="attn-panel-body"></div>
+          <div class="attn-panel-body" id="attn-panel-body"${collapsed ? ' hidden' : ''}></div>
         </section>`;
+    },
+
+    /** Inbox fold state; kept in localStorage so it survives navigation and reloads. */
+    _attnPanelCollapsed() {
+      return !!this._dshLoadPrefs(PANEL_PREFS_KEY, { collapsed: false }).collapsed;
+    },
+
+    _attnSetPanelCollapsed(panel, collapsed) {
+      this._dshSavePrefs(PANEL_PREFS_KEY, { collapsed });
+      panel.classList.toggle('is-collapsed', collapsed);
+      const body = panel.querySelector('#attn-panel-body');
+      if (body) body.hidden = collapsed;
+      const btn = panel.querySelector('[data-attn-collapse]');
+      if (btn) {
+        btn.setAttribute('aria-expanded', String(!collapsed));
+        btn.title = `${collapsed ? 'Expand' : 'Collapse'} Inbox`;
+      }
     },
 
     _attnBindPanel(panel) {
@@ -214,6 +236,11 @@
       panel.dataset.bound = '1';
       this._attnRecent = new Map(); // a fresh panel starts from the live snapshot
       panel.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-attn-collapse]')) {
+          e.preventDefault();
+          this._attnSetPanelCollapsed(panel, !panel.classList.contains('is-collapsed'));
+          return;
+        }
         const exp = e.target.closest('[data-attn-expand]');
         if (exp) { e.preventDefault(); (this._attnExpanded ||= {})[exp.dataset.attnExpand] = true; this._attnRenderPanel(); return; }
         const grp = e.target.closest('[data-attn-seen-group]');
@@ -245,6 +272,7 @@
 
     _attnPanelKey(panel, e) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== '?' && panel.querySelector('#attn-panel-body')?.hidden) return; // a folded Inbox has no navigable rows
       const rows = [...panel.querySelectorAll('.attn-row')];
       if (!rows.length) return;
       const active = document.activeElement;

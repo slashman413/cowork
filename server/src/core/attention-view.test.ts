@@ -283,6 +283,44 @@ test('panel keys act on the FOCUSED row, not a stale clicked one; Enter on a row
   assert.equal(h.ctx.document.activeElement, h.rows[0], 'clamped at the top');
 });
 
+test('Inbox fold: shell follows the saved pref, the toggle hides the list and saves it, keys skip a folded list', () => {
+  const { ctx, proto } = load();
+  const store: Record<string, string> = {};
+  ctx.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
+  const self = Object.create(proto);
+  self._dshLoadPrefs = (k: string, d: any) => ({ ...d, ...JSON.parse(store[k] || '{}') });
+  self._dshSavePrefs = (k: string, p: any) => { store[k] = JSON.stringify({ ...JSON.parse(store[k] || '{}'), ...p }); };
+
+  let html: string = self._attnPanelShellHTML();
+  assert.match(html, /data-attn-collapse aria-expanded="true"/, 'expanded by default');
+  assert.doesNotMatch(html, /id="attn-panel-body" hidden/);
+
+  const body: any = { hidden: false };
+  const btn: any = { attrs: {} as Record<string, string>, setAttribute(n: string, v: string) { this.attrs[n] = v; }, title: '' };
+  const classes = new Set<string>();
+  const panel: any = {
+    classList: { toggle: (c: string, on: boolean) => (on ? classes.add(c) : classes.delete(c)) },
+    querySelector: (sel: string) => (sel === '#attn-panel-body' ? body : sel === '[data-attn-collapse]' ? btn : null),
+    querySelectorAll: () => [{ dataset: {} }],
+  };
+  self._attnSetPanelCollapsed(panel, true);
+  assert.equal(body.hidden, true, 'list hidden');
+  assert.equal(btn.attrs['aria-expanded'], 'false');
+  assert.ok(classes.has('is-collapsed'));
+  assert.equal(self._attnPanelCollapsed(), true, 'saved');
+  html = self._attnPanelShellHTML();
+  assert.match(html, /aria-expanded="false"/, 'a rebuilt panel (reload, coming back to Projects) stays folded');
+  assert.match(html, /id="attn-panel-body" hidden/);
+
+  let prevented = false;
+  self._attnPanelKey(panel, { key: 'j', preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, false, 'j/k do nothing on a folded list');
+
+  self._attnSetPanelCollapsed(panel, false);
+  assert.equal(body.hidden, false);
+  assert.equal(self._attnPanelCollapsed(), false);
+});
+
 test('rows read from the panel stay (shown read) so u can undo; they come back unread from the snapshot', async () => {
   const { proto } = load();
   const self = Object.create(proto);
