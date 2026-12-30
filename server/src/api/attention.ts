@@ -22,9 +22,13 @@ export function createAttentionRouter(attention: AttentionService): Router {
   });
 
   router.get('/attention', (req, res) => {
-    const states = typeof req.query.states === 'string'
-      ? req.query.states.split(',').map(s => s.trim()).filter((s): s is AttentionState => (ATTENTION_STATES as readonly string[]).includes(s))
-      : undefined;
+    let states: AttentionState[] | undefined;
+    if (typeof req.query.states === 'string' && req.query.states.trim()) {
+      const asked = req.query.states.split(',').map(s => s.trim()).filter(Boolean);
+      const bad = asked.filter(s => !(ATTENTION_STATES as readonly string[]).includes(s));
+      if (bad.length) return res.status(400).json({ error: `Unknown state(s): ${bad.join(', ')}. Valid: ${ATTENTION_STATES.join(', ')}` });
+      states = asked as AttentionState[];
+    }
     const limit = Number(req.query.limit);
     res.json(attention.snapshot({
       ...(typeof req.query.workspaceId === 'string' && req.query.workspaceId ? { workspaceId: req.query.workspaceId } : {}),

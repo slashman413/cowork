@@ -222,6 +222,7 @@ test('REST: GET /attention, /attention/meta, POST seen/unseen', async () => {
     snap = await (await fetch(`${base}/attention`)).json() as any;
     assert.equal(snap.counts.unseen, 0);
     assert.equal((await post('/attention/seen', { nope: 1 })).status, 400);
+    assert.equal((await fetch(`${base}/attention?states=bogus`)).status, 400, 'unknown states are an error, not "everything"');
     const u = await (await post('/attention/unseen', { subject: it.subject })).json() as any;
     assert.equal(u.ok, true);
     snap = await (await fetch(`${base}/attention?states=done`)).json() as any;
@@ -253,5 +254,78 @@ test('first boot baselines existing clean results as seen; failed and concerns s
     const again = new AttentionLedger(env.ledgerFile);
     assert.equal(again.fresh, false, 'file written even on first run');
     assert.equal(new AttentionService({ store: env.store, ledger: again, bus: env.bus }).baselineFirstRun(), 0);
+  } finally { env.cleanup(); }
+});
+
+test('review fix: a session task that is not a turn (Continue follow-up) is never superseded', async () => {
+  const env = makeEnv();
+  try {
+    const { taskId } = env.turn('turn');
+    await env.store.completeTask({ taskId, result: 'ok', internal: true });
+    const cont = env.store.continueTask(taskId)!;
+    assert.ok(cont.sessionId || cont.context?.sessionId, 'continuation keeps the session link');
+    assert.equal(cont.context?.sessionTurnIndex, undefined, 'but is not a turn');
+    env.store.claimTask({ taskId: cont.id, workerId: 'w1' });
+    await env.store.completeTask({ taskId: cont.id, result: 'FAILED: broke', internal: true });
+    const snap = env.attention.snapshot();
+    const mine = snap.items.find(i => i.taskId === cont.id);
+    assert.ok(mine, `failed continuation is listed (got ${snap.items.map(i => `${i.taskId?.slice(0, 8)}:${i.state}`).join(',')})`);
+    assert.equal(mine!.state, 'failed');
+    assert.equal(snap.counts.failed, 1);
+  } finally { env.cleanup(); }
+});
+
+test('review fix: archived sessions leave Needs-you; short ids mark the full id; unknown states are rejected', async () => {
+  const env = makeEnv();
+  try {
+    const a = env.turn('archive me');
+    await env.store.completeTask({ taskId: a.taskId, result: 'FAILED: x', internal: true });
+    const ws = env.ws;
+    const attention = new AttentionService({ store: env.store, ledger: env.ledger, bus: env.bus, archivedSessions: () => ws.archivedSessionIds() });
+    assert.ok(attention.snapshot().items.some(i => i.taskId === a.taskId));
+    ws.updateSession(a.sessionId, { archived: true } as any);
+    assert.ok(!attention.snapshot().items.some(i => i.taskId === a.taskId), 'archived → put away');
+
+    const b = env.turn('short id');
+    await env.store.completeTask({ taskId: b.taskId, result: 'ok', internal: true });
+    const rev = attention.forTask(b.taskId)!.revision;
+    const r = attention.markSeen([{ subject: `task:${b.taskId.slice(0, 8)}`, revision: rev }]);
+    assert.deepEqual(r.applied, [`task:${b.taskId}`]);
+    assert.equal(attention.forTask(b.taskId)!.unseen, false);
+  } finally { env.cleanup(); }
+});
+
+test('review fix: first-boot baseline also puts away failed/concerns older than 14 days', async () => {
+  const env = makeEnv();
+  try {
+    const old = env.turn('old failure');
+    await env.store.completeTask({ taskId: old.taskId, result: 'FAILED: old', internal: true });
+    const t = env.store.getTask(old.taskId)!;
+    t.completedAt = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
+    env.store.saveTask(t);
+    const recent = env.turn('recent failure');
+    await env.store.completeTask({ taskId: recent.taskId, result: 'FAILED: new', internal: true });
+    fs.rmSync(env.ledgerFile, { force: true });
+    const svc = new AttentionService({ store: env.store, ledger: new AttentionLedger(env.ledgerFile), bus: env.bus });
+    assert.equal(svc.baselineFirstRun(), 1);
+    assert.equal(svc.forTask(old.taskId)!.unseen, false);
+    assert.equal(svc.forTask(recent.taskId)!.unseen, true);
+  } finally { env.cleanup(); }
+});
+
+test('review fix: session views show "auto-answer gave up" exactly like /api/attention', () => {
+  const env = makeEnv();
+  try {
+    const { sessionId, taskId } = env.turn('aa');
+    env.store.parkForInput({ taskId, questions: ['Q?'] });
+    const t = env.store.getTask(taskId)!;
+    t.context = { ...(t.context || {}), autoAnswer: { count: 3 } };
+    env.store.saveTask(t);
+    env.ws.setSeenCheck((s, r) => env.ledger.isSeen(s, r), { maxAutoAnswers: () => 3 });
+    const svc = new AttentionService({ store: env.store, ledger: env.ledger, bus: env.bus, maxAutoAnswers: () => 3 });
+    const fromSession = env.ws.sessionView(env.ws.getSession(sessionId)!).attention;
+    const fromHub = svc.snapshot().items.find(i => i.taskId === taskId)!;
+    assert.equal((fromSession.reason as any).autoAnswer, 'exhausted');
+    assert.equal(fromSession.line, fromHub.line);
   } finally { env.cleanup(); }
 });

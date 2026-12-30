@@ -2039,8 +2039,9 @@ export class Store {
       remoteWaitSince: undefined,
       awaitingInput: true,
       inputQuestions: qs,
-      // A new question round: attention keys seen marks and notifications on it,
-      // so the same questions asked again later read as new.
+      // A new question round: attention keys its seen marks on it, so the same
+      // questions asked again later read as unread on the dashboard. (Chat keeps
+      // keying on the question text plus its own re-arm, see chat/service.ts.)
       awaitingInputAt: new Date().toISOString()
     };
     this.saveTask(task, { notify: 'always' });   // taskUpdated: sessions/chat/dashboard learn of the question now

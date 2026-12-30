@@ -3,7 +3,8 @@
  * map in the status dir: subject → the revision that was on screen. A subject is
  * unseen when it is notable and its current revision has no mark — so a new
  * question round or a new result makes it unread again without anyone clearing
- * anything (ADR attention-hub §4.2). Losing the file only marks things unread.
+ * anything (ADR attention-hub §4.2). Losing the file loses no work: the next boot
+ * re-runs the first-boot baseline (AttentionService.baselineFirstRun).
  */
 import fs from 'fs';
 import path from 'path';

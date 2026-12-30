@@ -371,10 +371,11 @@ async function main() {
   // check; the service answers /api/attention + MCP list_attention and pushes
   // attentionChanged over SSE.
   const attentionLedger = new AttentionLedger(path.join(config.paths.status, 'attention-seen.json'));
+  const maxAutoAnswers = () => config.orchestration.autoAnswer?.enabled
+    ? (config.orchestration.autoAnswer.maxAttempts ?? Dispatcher.MAX_AUTO_ANSWERS) : undefined;
   const attention = new AttentionService({
-    store, ledger: attentionLedger, bus: eventBus, goals,
-    maxAutoAnswers: () => config.orchestration.autoAnswer?.enabled
-      ? (config.orchestration.autoAnswer.maxAttempts ?? Dispatcher.MAX_AUTO_ANSWERS) : undefined,
+    store, ledger: attentionLedger, bus: eventBus, goals, maxAutoAnswers,
+    archivedSessions: () => workspaces.archivedSessionIds(),
   });
   try {
     const n = attention.baselineFirstRun();
@@ -382,7 +383,7 @@ async function main() {
   } catch (e) { console.error('Attention: first-run baseline failed:', e); }
   attention.attach();
   attentionRef.service = attention;
-  workspaces.setSeenCheck((subject, revision) => attentionLedger.isSeen(subject, revision));
+  workspaces.setSeenCheck((subject, revision) => attentionLedger.isSeen(subject, revision), { maxAutoAnswers });
   app.use('/api', createAttentionRouter(attention));
   eventBus.on('taskCompleted', (evt: any) => {
     try { goals.onTaskCompleted(evt.payload.task); }

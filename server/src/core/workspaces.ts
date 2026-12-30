@@ -247,6 +247,7 @@ export class Workspaces {
   private readonly repoRoot: string;
   /** Read-only view of AttentionLedger (set by index.ts); absent → nothing reads as unseen. */
   private seen?: SeenCheck;
+  private maxAutoAnswers?: () => number | undefined;
 
   constructor(
     workspacesDir: string,
@@ -278,9 +279,16 @@ export class Workspaces {
     return this.repoRoot;
   }
 
-  /** Wire the seen marks in (AttentionLedger stays their only owner; this only reads). */
-  public setSeenCheck(check: SeenCheck): void {
+  /** Wire the seen marks in (AttentionLedger stays their only owner; this only reads),
+   *  plus the auto-answer cap so "auto-answer gave up" reads the same as in /api/attention. */
+  public setSeenCheck(check: SeenCheck, opts: { maxAutoAnswers?: () => number | undefined } = {}): void {
     this.seen = check;
+    this.maxAutoAnswers = opts.maxAutoAnswers;
+  }
+
+  /** Ids of archived sessions (AttentionService leaves their results out of Needs-you). */
+  public archivedSessionIds(): Set<string> {
+    return new Set(this.readAllSessionsRaw().filter(s => s.archived).map(s => s.id));
   }
 
   // ── Attention read-model (core/attention.ts; computed on read, never persisted) ──
@@ -289,7 +297,7 @@ export class Workspaces {
 
   public turnAttention(turn: SessionTurn): AttentionView {
     const task = turn.taskId ? this.store.getTask(turn.taskId) : null;
-    return task ? attentionView(task, this.lookupTask, this.seen) : turnOnlyAttention(turn);
+    return task ? attentionView(task, this.lookupTask, this.seen, { maxAutoAnswers: this.maxAutoAnswers?.() }) : turnOnlyAttention(turn);
   }
 
   /** A session reads as its LAST turn: earlier turns' results are superseded by the conversation. */

@@ -66,7 +66,12 @@ export interface AttentionServiceDeps {
   goals?: Goals;
   /** orchestration.autoAnswer.maxAttempts, so "auto-answer gave up" can be shown. */
   maxAutoAnswers?: () => number | undefined;
+  /** Ids of archived sessions: their results are put away, not news. */
+  archivedSessions?: () => ReadonlySet<string>;
 }
+
+/** Finished results older than this are history on the first boot, whatever their state. */
+const BASELINE_HISTORY_MS = 14 * 24 * 3600_000;
 
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
 
@@ -110,17 +115,32 @@ export class AttentionService {
     return attentionView(t, this.lookup, this.seen, { maxAutoAnswers: this.deps.maxAutoAnswers?.() });
   }
 
-  /** For each session, the id of its latest turn's task: earlier turns are superseded by the conversation. */
+  /** A session turn's index, or null for a task that is not a turn (a Continue
+   *  follow-up or a task filed into the session): those are never superseded. */
+  private static turnIndex(t: Task): number | null {
+    const v = t.context?.sessionTurnIndex;
+    return typeof v === 'number' && Number.isFinite(v) ? v : (typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
+  }
+
+  /** For each session, the id of its latest TURN task: earlier turns are superseded by the conversation. */
   private latestTurnTasks(tasks: Task[]): Map<string, string> {
-    const best = new Map<string, Task>();
-    const turnIdx = (t: Task) => (Number.isFinite(Number(t.context?.sessionTurnIndex)) ? Number(t.context!.sessionTurnIndex) : -1);
+    const best = new Map<string, { id: string; idx: number; createdAt: string }>();
     for (const t of tasks) {
       const sid = sessionOf(t);
-      if (!sid) continue;
+      const idx = AttentionService.turnIndex(t);
+      if (!sid || idx === null) continue;
       const cur = best.get(sid);
-      if (!cur || turnIdx(t) > turnIdx(cur) || (turnIdx(t) === turnIdx(cur) && t.createdAt > cur.createdAt)) best.set(sid, t);
+      if (!cur || idx > cur.idx || (idx === cur.idx && t.createdAt > cur.createdAt)) best.set(sid, { id: t.id, idx, createdAt: t.createdAt });
     }
-    return new Map([...best].map(([sid, t]) => [sid, t.id]));
+    return new Map([...best].map(([sid, b]) => [sid, b.id]));
+  }
+
+  /** True for an older turn of a session (a newer turn exists). Non-turn tasks never are. */
+  private static superseded(t: Task, latest: Map<string, string>): boolean {
+    const sid = sessionOf(t);
+    if (!sid || AttentionService.turnIndex(t) === null) return false;
+    const newest = latest.get(sid);
+    return !!newest && newest !== t.id;
   }
 
   private taskItem(t: Task, a: AttentionView): AttentionItem {
@@ -172,7 +192,9 @@ export class AttentionService {
   snapshot(q: AttentionQuery = {}): AttentionSnapshot {
     const tasks = this.deps.store.listTasks({});
     const latest = this.latestTurnTasks(tasks);
-    const want = q.states?.length ? new Set(q.states) : null;
+    let archived: ReadonlySet<string> = new Set();
+    try { archived = this.deps.archivedSessions?.() || archived; } catch (e) { console.error('Attention: archived sessions lookup failed:', e); }
+    const want = q.states ? new Set(q.states) : null;
     const items: AttentionItem[] = [];
     const needsYouTasks = new Set<string>();
 
@@ -181,8 +203,8 @@ export class AttentionService {
       const a = this.viewOf(t);
       if (a.state === 'needs-you') needsYouTasks.add(t.id);
       const sid = sessionOf(t);
-      const superseded = !!sid && latest.get(sid) !== t.id;
-      const include = a.state === 'needs-you' || (!superseded && a.notable && (a.unseen || q.includeSeen));
+      const putAway = AttentionService.superseded(t, latest) || (!!sid && archived.has(sid));
+      const include = a.state === 'needs-you' || (!putAway && a.notable && (a.unseen || q.includeSeen));
       if (!include) continue;
       if (want && !want.has(a.state)) continue;
       items.push(this.taskItem(t, a));
@@ -213,18 +235,24 @@ export class AttentionService {
   }
 
   /**
-   * First boot only (no ledger file yet): mark every clean `done` result that
-   * already exists as seen, so upgrading doesn't flood "New results" with history.
-   * Failed and done-with-concerns results stay unread on purpose: the old UI
-   * showed concerns as a green "done", so the person has never been told.
-   * Writes the ledger file either way, so this runs once. Returns the count marked.
+   * First boot only (no ledger file yet): mark existing results as seen so the
+   * upgrade doesn't flood "New results" with history — every clean `done`, and
+   * failed / done-with-concerns results older than 14 days. Recent failed and
+   * concerns results stay unread on purpose: the old UI showed concerns as a
+   * green "done", so the person has never been told. Writes the ledger file
+   * either way, so this runs once (deleting the file re-runs it).
    */
-  baselineFirstRun(): number {
+  baselineFirstRun(now = Date.now()): number {
     if (!this.deps.ledger.fresh) return 0;
     const marks: Array<{ subject: AttentionSubject; revision: string }> = [];
     for (const t of this.deps.store.listTasks({})) {
       const a = this.viewOf(t);
-      if (a.state === 'done' && a.notable) marks.push({ subject: `task:${t.id}`, revision: a.revision });
+      if (!a.notable || a.state === 'needs-you') continue;
+      const finished = Date.parse(t.completedAt || t.createdAt || '');
+      const old = Number.isFinite(finished) && now - finished > BASELINE_HISTORY_MS;
+      if (a.state === 'done' || ((a.state === 'failed' || a.state === 'concerns') && old)) {
+        marks.push({ subject: `task:${t.id}`, revision: a.revision });
+      }
     }
     this.deps.ledger.markSeen(marks, 'baseline');
     this.deps.ledger.flush();
@@ -236,26 +264,32 @@ export class AttentionService {
     return this.snapshot({ limit: 1 }).counts;
   }
 
-  /** Current revision of a subject, or null when it does not exist. */
-  private currentRevision(subject: AttentionSubject): string | null {
-    const [kind, id] = [subject.slice(0, subject.indexOf(':')), subject.slice(subject.indexOf(':') + 1)];
-    if (kind === 'task') return this.forTask(id)?.revision ?? null;
-    let list: GoalSummary[] = [];
-    try { list = this.deps.goals?.summaries() || []; } catch { return null; }
-    const g = list.find(x => x.goalId === id);
-    return g ? goalAttention(g)?.revision ?? null : null;
-  }
-
   /**
    * Record what a person saw. A mark for a revision that is no longer current is
-   * ignored: they saw an older result, so the newer one stays unread.
+   * ignored: they saw an older result, so the newer one stays unread. A task may
+   * be named by its short id; the mark is stored under the full id.
    */
   markSeen(marks: Array<{ subject: string; revision: string }>, by?: string): { applied: AttentionSubject[]; ignored: number } {
     const valid: Array<{ subject: AttentionSubject; revision: string }> = [];
+    let goalRevs: Map<string, string> | null = null;   // goal summaries are computed once per call
     let ignored = 0;
     for (const m of marks.slice(0, 500)) {
-      if (!isAttentionSubject(m?.subject) || typeof m.revision !== 'string' || this.currentRevision(m.subject) !== m.revision) { ignored++; continue; }
-      valid.push({ subject: m.subject, revision: m.revision });
+      if (!isAttentionSubject(m?.subject) || typeof m.revision !== 'string') { ignored++; continue; }
+      const id = m.subject.slice(m.subject.indexOf(':') + 1);
+      if (m.subject.startsWith('task:')) {
+        const t = this.deps.store.getTask(id);
+        if (!t || this.viewOf(t).revision !== m.revision) { ignored++; continue; }
+        valid.push({ subject: `task:${t.id}`, revision: m.revision });
+      } else {
+        if (!goalRevs) {
+          goalRevs = new Map();
+          let list: GoalSummary[] = [];
+          try { list = this.deps.goals?.summaries() || []; } catch { /* none */ }
+          for (const g of list) { const ga = goalAttention(g); if (ga) goalRevs.set(g.goalId, ga.revision); }
+        }
+        if (goalRevs.get(id) !== m.revision) { ignored++; continue; }
+        valid.push({ subject: m.subject, revision: m.revision });
+      }
     }
     const applied = this.deps.ledger.markSeen(valid, by);
     for (const s of applied) this.recheck(s);
@@ -264,8 +298,13 @@ export class AttentionService {
 
   markUnseen(subject: string): boolean {
     if (!isAttentionSubject(subject)) return false;
-    const had = this.deps.ledger.markUnseen(subject);
-    if (had) this.recheck(subject);
+    let canonical: AttentionSubject = subject;
+    if (subject.startsWith('task:')) {
+      const t = this.deps.store.getTask(subject.slice(5));
+      if (t) canonical = `task:${t.id}`;
+    }
+    const had = this.deps.ledger.markUnseen(canonical);
+    if (had) this.recheck(canonical);
     return had;
   }
 
