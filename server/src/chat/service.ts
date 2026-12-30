@@ -4,6 +4,7 @@ import path from 'path';
 import type { Store } from '../core/store.js';
 import type { EventBus } from '../core/events.js';
 import type { Task } from '../types.js';
+import { attentionLine, taskAttention } from '../core/attention.js';
 import { allowPrompts, type ChatConfig, type ChatProviderId, type ProviderCommon } from './config.js';
 import { HELP_TEXT, parseCommand } from './commands.js';
 import { ChatState, type Destination, type OutboxItem } from './state.js';
@@ -64,22 +65,45 @@ const MAX_FILES_BYTES = 8 * 1024 * 1024;
 
 export function shortId(id: string): string { return id.slice(0, 8); }
 
-/** The state a notification is owed for, or null when nothing is worth posting. */
+/**
+ * The state a notification is owed for, or null when nothing is worth posting.
+ * Built on core/attention.ts so chat, the session tree and the Needs-you panel
+ * agree on what "done", "failed" and "needs you" mean. Key formats are stable
+ * (ask:/done:/failed:/rejected: + new concerns:) so existing links are not
+ * re-announced after an upgrade.
+ */
 export function notifyKey(task: Task | null): string | null {
   if (!task) return null;
-  if (task.status === 'wait-input' && task.interaction && task.interaction.status !== 'submitted') {
-    const labels = task.interaction.fields.map(f => f.label).join('\u0000');
-    return `ask:${crypto.createHash('sha256').update(labels).digest('hex').slice(0, 12)}`;
+  const a = taskAttention(task);
+  switch (a.state) {
+    case 'needs-you': {
+      const labels = (task.interaction?.fields || []).map(f => f.label).join('\u0000');
+      return `ask:${crypto.createHash('sha256').update(labels).digest('hex').slice(0, 12)}`;
+    }
+    case 'failed': return `${task.status === 'rejected' ? 'rejected' : 'failed'}:${task.completedAt || ''}`;
+    case 'concerns': return `concerns:${task.completedAt || ''}`;
+    case 'done': return `done:${task.completedAt || ''}`;
+    default: return null;
   }
-  if (task.status === 'done') return `${task.failed ? 'failed' : 'done'}:${task.completedAt || ''}`;
-  if (task.status === 'rejected') return `rejected:${task.completedAt || ''}`;
-  return null;
+}
+
+const FINISH_KEY = /^(done|failed|rejected|concerns):/;
+
+/** Same completion, new label (e.g. a key notified as done: before concerns: existed). */
+function sameFinish(a: string, b: string | undefined): boolean {
+  return !!b && FINISH_KEY.test(a) && FINISH_KEY.test(b) && a.slice(a.indexOf(':')) === b.slice(b.indexOf(':'));
 }
 
 export function statusLabel(task: Task): string {
-  if (task.status === 'done') return task.failed ? 'failed' : 'done';
-  if (task.status === 'wait-input') return 'waiting for your answer';
-  return task.status;
+  const a = taskAttention(task);
+  switch (a.state) {
+    case 'needs-you': return 'waiting for your answer';
+    case 'failed': return task.status === 'rejected' ? 'rejected' : a.reason.kind === 'failed' && a.reason.why === 'blocked' ? 'blocked' : 'failed';
+    case 'concerns': return 'done with concerns';
+    case 'done': return 'done';
+    case 'waiting': return a.reason.kind === 'background' ? 'waiting on background work' : 'waiting on an upstream task';
+    default: return task.status;
+  }
 }
 
 export class ChatService {
@@ -332,11 +356,19 @@ export class ChatService {
       return [`❓ Task ${shortId(task.id)} needs your input: ${task.title}`, this.questionList(task),
         (task.interaction?.fields.length || 0) > 1 ? `Reply: answer ${shortId(task.id)} #1 <text> #2 <text>` : `Reply: answer ${shortId(task.id)} <text>`].filter(Boolean).join('\n');
     }
-    const head = key.startsWith('done:') ? `✅ Task ${shortId(task.id)} done` : key.startsWith('failed:') ? `❌ Task ${shortId(task.id)} failed` : `⛔ Task ${shortId(task.id)} rejected`;
+    const id = shortId(task.id);
+    const head = key.startsWith('done:') ? `✅ Task ${id} done`
+      : key.startsWith('concerns:') ? `⚠️ Task ${id} done with concerns`
+      : key.startsWith('failed:') ? `❌ Task ${id} ${statusLabel(task)}`
+      : `⛔ Task ${id} rejected`;
+    const a = taskAttention(task);
+    // The "why" (unproven delivery stages, the BLOCKED reason) is not result text, so groups see it too.
+    const why = a.state === 'concerns' || (a.state === 'failed' && a.reason.kind === 'failed' && a.reason.why === 'blocked')
+      ? attentionLine(a.reason) : '';
     const ex = this.excerpt(task, dest);
     const outs = task.outputs?.length && this.mayShowResults(dest)
       ? `Outputs: ${task.outputs.slice(0, 5).join(', ')}` : '';
-    return [`${head}: ${task.title}`, ex, outs].filter(Boolean).join('\n');
+    return [`${head}: ${task.title}`, why, ex, outs].filter(Boolean).join('\n');
   }
 
   /** Compare each linked task with what was last notified; enqueue what's owed. Returns #enqueued. */
@@ -354,6 +386,8 @@ export class ChatService {
         continue;
       }
       if (key === link.lastKey) continue;
+      // Already announced this completion under its old label: re-label, don't re-post.
+      if (sameFinish(key, link.lastKey)) { this.state.setLinkKey(task.id, key); continue; }
       // Persist the outbox row before advancing lastKey: a crash in between re-enqueues,
       // and enqueue() drops the duplicate by key.
       if (this.state.enqueue(link.dest, this.notificationText(task, key, link.dest), `${task.id}|${link.gen || 0}|${key}`)) n++;

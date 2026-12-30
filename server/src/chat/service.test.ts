@@ -254,3 +254,39 @@ test('review round 2: stale partials never leak into a later round; "#42" inside
   assert.match(await svc.handle(msg('p4', `answer ${sid} #1 see issue #42 for details`)), /resumed/);
   assert.equal(store.getTask(id)!.context?.humanInput?.['Q1?'], 'see issue #42 for details');
 });
+
+test('attention parity: DONE_WITH_CONCERNS posts its own message with the unproven stage; BLOCKED says blocked', async () => {
+  const { svc, store } = setup();
+  await svc.handle(msg('c1', 'run deploy it'));
+  const t = store.listTasks({ tag: 'chat' })[0];
+  t.status = 'done'; t.completedAt = 'c-1'; t.result = 'shipped';
+  t.context = { ...(t.context || {}), resultStatus: 'DONE_WITH_CONCERNS', concerns: 'Delivery: deploy not proven.', deliveryGaps: ['deploy'] };
+  store.saveTask(t);
+  assert.equal(notifyKey(store.getTask(t.id)), 'concerns:c-1');
+  assert.equal(svc.reconcile(), 1);
+  const text = svc.state.outbox().at(-1)!.text;
+  assert.match(text, /⚠️ Task .* done with concerns/);
+  assert.match(text, /Not proven: deploy/);
+
+  await svc.handle(msg('c2', 'run need creds'));
+  const b = store.listTasks({ tag: 'chat' }).find(x => x.id !== t.id)!;
+  b.status = 'done'; b.completedAt = 'b-1'; b.result = 'FAILED — STATUS: BLOCKED';
+  b.context = { ...(b.context || {}), resultStatus: 'BLOCKED', blockedReason: 'no deploy key' };
+  store.saveTask(b);
+  assert.equal(svc.reconcile(), 1);
+  assert.match(svc.state.outbox().at(-1)!.text, /❌ Task .* blocked[\s\S]*Blocked: no deploy key/);
+});
+
+test('attention parity: a completion already announced under its old label is not re-posted after upgrade', async () => {
+  const { svc, store } = setup();
+  await svc.handle(msg('u1', 'run x'));
+  const t = store.listTasks({ tag: 'chat' })[0];
+  t.status = 'done'; t.completedAt = 'u-1'; t.result = 'ok';
+  t.context = { ...(t.context || {}), resultStatus: 'DONE_WITH_CONCERNS', concerns: 'gap' };
+  store.saveTask(t);
+  svc.state.setLinkKey(t.id, 'done:u-1');   // what the old notifyKey recorded for this completion
+  assert.equal(svc.reconcile(), 0, 'no second message for the same completion');
+  assert.equal(svc.state.getLink(t.id)!.lastKey, 'concerns:u-1', 're-labelled');
+  t.completedAt = 'u-2'; store.saveTask(t);
+  assert.equal(svc.reconcile(), 1, 'a new completion still notifies');
+});

@@ -216,13 +216,16 @@ type names are **camelCase** and each frame is `{ type, payload, timestamp }`
 |-------|---------|
 | `workerRegistered` | `{ worker }` |
 | `heartbeat` | `{ workerId, status, currentTask? }` |
-| `taskCreated` | `{ task }` |
+| `taskCreated` | `{ task }` — a NEW task exists (create, continue) |
+| `taskUpdated` | `{ task, from }` — a task changed in place: parked on `wait-input`, answered, deferred for background work, released from `scheduled` (now runnable), handed over, re-run, reassigned, edited, paused/resumed. `from` is the prior status. Clients that wake on new runnable work should also wake on this. |
 | `taskClaimed` | `{ task, workerId }` |
 | `taskCompleted` | `{ task }` |
 | `taskDeleted` | `{ taskId, status? }` |
 | `taskPaused` | `{ task, from }` |
 | `taskResumed` | `{ task }` |
 | `goalUpdated` | `{ goalId }` |
+| `attentionChanged` | `{ subject, state, revision, unseen, workspaceId?, sessionId? }` — derived: a task's or goal's attention state or seen mark changed (see `GET /api/attention`) |
+| `workspaceUpdated` / `sessionUpdated` | `{ workspaceId }` / `{ workspaceId, sessionId }` |
 | `agentExecuted` | `{ agentId, exec, taskId }` |
 
 Subscribe with `curl -N http://localhost:6868/api/events` (no buffering). There is

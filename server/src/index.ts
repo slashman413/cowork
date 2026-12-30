@@ -49,6 +49,9 @@ import { portalBackendsMiddleware } from './core/portal-backends.js';
 import { createChat } from './chat/index.js';
 import { CHAT_PROVIDERS, missingFields } from './chat/config.js';
 import { sharpenInBackground } from './core/sharpener.js';
+import { AttentionLedger } from './core/attention-ledger.js';
+import { AttentionService } from './core/attention-service.js';
+import { createAttentionRouter } from './api/attention.js';
 
 /**
  * Agents spawned by the dispatcher inherit this process's PATH. A systemd unit's
@@ -328,7 +331,9 @@ async function main() {
   app.get('/api/events', createSSEHandler(eventBus));
 
   // REST API
-  const apiRouter = createApiRouter(store, eventBus);
+  // Filled in once Goals and Workspaces exist (below); /status reads it lazily.
+  const attentionRef: { service?: AttentionService } = {};
+  const apiRouter = createApiRouter(store, eventBus, { attentionCounts: () => attentionRef.service?.counts() });
   app.use('/api', apiRouter);
   app.use('/api', chat.api);
 
@@ -360,6 +365,25 @@ async function main() {
   const workspaces = new Workspaces(workspacesDir, store, eventBus);
   workspaces.attachToEventBus();
   app.use('/api', createWorkspaceRouter(workspaces));
+
+  // Attention Hub (core/attention*.ts): one owner for "what needs me, and why".
+  // The ledger is the only writer of seen marks; sessions read them through a
+  // check; the service answers /api/attention + MCP list_attention and pushes
+  // attentionChanged over SSE.
+  const attentionLedger = new AttentionLedger(path.join(config.paths.status, 'attention-seen.json'));
+  const attention = new AttentionService({
+    store, ledger: attentionLedger, bus: eventBus, goals,
+    maxAutoAnswers: () => config.orchestration.autoAnswer?.enabled
+      ? (config.orchestration.autoAnswer.maxAttempts ?? Dispatcher.MAX_AUTO_ANSWERS) : undefined,
+  });
+  try {
+    const n = attention.baselineFirstRun();
+    if (n) console.log(`Attention: first run — marked ${n} existing done result(s) as seen (failed / concerns stay unread)`);
+  } catch (e) { console.error('Attention: first-run baseline failed:', e); }
+  attention.attach();
+  attentionRef.service = attention;
+  workspaces.setSeenCheck((subject, revision) => attentionLedger.isSeen(subject, revision));
+  app.use('/api', createAttentionRouter(attention));
   eventBus.on('taskCompleted', (evt: any) => {
     try { goals.onTaskCompleted(evt.payload.task); }
     catch (e) { console.error('Goals: taskCompleted handler failed:', e); }
@@ -386,7 +410,7 @@ async function main() {
   });
 
   // MCP Server
-  const mcpServer = createMcpServer(config, store, eventBus, goals);
+  const mcpServer = createMcpServer(config, store, eventBus, goals, attention);
 
   const mcpHandler = async (req: express.Request, res: express.Response) => {
     try {

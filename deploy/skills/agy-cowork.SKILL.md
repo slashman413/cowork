@@ -567,6 +567,7 @@ frame is `{ type, payload, timestamp }`:
 | `agentRegistered` | `{ agent }` |
 | `heartbeat` | `{ agentId, status, currentTask? }` |
 | `taskCreated` | `{ task }` |
+| `taskUpdated` | `{ task, from }` (changed in place: parked, answered, released, re-run, paused…) |
 | `taskClaimed` | `{ task, agentId }` |
 | `taskCompleted` | `{ task }` |
 

@@ -141,7 +141,7 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
     const ws = workspaces.getWorkspace(req.params.id);
     if (!ws) return res.status(404).json({ error: 'Workspace not found' });
     const includeArchived = req.query.archived === '1' || req.query.archived === 'true';
-    res.json({ workspaceId: ws.id, sessions: workspaces.listSessions(ws.id, { includeArchived }) });
+    res.json({ workspaceId: ws.id, sessions: workspaces.listSessions(ws.id, { includeArchived }).map(s => workspaces.sessionView(s)) });
   });
 
   router.post('/workspaces/:id/sessions', (req, res) => {
@@ -157,14 +157,14 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
     const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId.trim()
       ? req.query.workspaceId.trim() : undefined;
     const includeArchived = req.query.archived === '1' || req.query.archived === 'true';
-    res.json({ sessions: workspaces.listSessions(workspaceId, { includeArchived }) });
+    res.json({ sessions: workspaces.listSessions(workspaceId, { includeArchived }).map(s => workspaces.sessionView(s)) });
   });
 
   router.get('/sessions/:sessionId', (req, res) => {
     const session = workspaces.getSession(req.params.sessionId);
     if (!session) return res.status(404).json({ error: 'Session not found' });
     const workspace = workspaces.getWorkspace(session.workspaceId);
-    res.json({ ...session, workspace });
+    res.json({ ...workspaces.sessionView(session), workspace });
   });
 
   router.patch('/sessions/:sessionId', (req, res) => {

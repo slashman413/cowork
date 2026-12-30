@@ -266,7 +266,7 @@ artifacts/:taskId[/:file] | outputs/:taskId[/:file] | inputs/:taskId[/:file]` ·
 `GET/POST goals`, `GET/PATCH/DELETE goals/:id`,
 `POST goals/:id/{activate,pause,block}`, `GET goals/:id/tasks`.
 
-SSE event names are camelCase: `workerRegistered`, `taskCreated`, `taskClaimed`,
+SSE event names are camelCase: `workerRegistered`, `taskCreated`, `taskUpdated`, `taskClaimed`,
 `taskCompleted`, `taskDeleted`, `taskPaused`, `taskResumed`, `goalUpdated`, `heartbeat`,
 `agentExecuted`. Consume with `curl -kN`.
 

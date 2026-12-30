@@ -943,6 +943,10 @@ export interface DashboardData {
     completed: number;
     /** Finished tasks that exhausted their fallback chain (task.failed === true). */
     failed: number;
+    /** Attention Hub: open questions + goals that need a person (GET /api/attention counts.needsYou). */
+    needsYou?: number;
+    /** Attention Hub: notable results not yet seen. */
+    unseen?: number;
   };
   platformStatus: Record<string, boolean>;
   rosterCount: number;
@@ -967,6 +971,17 @@ export interface CoworkEventPayloads {
    *  `from` is the status before the change (equal to task.status when only other
    *  fields changed). taskCreated keeps meaning "a new task exists". */
   taskUpdated: { task: Task; from: Task['status'] };
+  /** Derived (core/attention-service.ts): a subject's attention (state, revision,
+   *  unseen) changed. Emitted only by AttentionService; the dashboard patches the
+   *  Needs-you panel and badges from it without refetching. */
+  attentionChanged: {
+    subject: string;
+    state: import('./core/attention.js').AttentionState;
+    revision: string;
+    unseen: boolean;
+    workspaceId?: string;
+    sessionId?: string;
+  };
 }
 
 export type SessionStatus = 'idle' | 'working' | 'wait-input' | 'paused' | 'error' | 'archived';

@@ -6,6 +6,8 @@ import type { Config } from '../types.js';
 import type { Store } from '../core/store.js';
 import type { EventBus } from '../core/events.js';
 import type { Goals } from '../core/goals.js';
+import type { AttentionService } from '../core/attention-service.js';
+import { ATTENTION_STATES } from '../core/attention.js';
 import { LEGACY_REGISTER_KEY, noteLegacyRegister, withLegacyPin } from '../legacy-wire.js';
 import { THINKING_LEVELS } from '../core/thinking.js';
 import { registerAgent, removeAgentCascade, clientTaskView } from '../config.js';
@@ -90,7 +92,7 @@ function capEnv(env: Record<string, unknown>): import('../types.js').AgentEnv {
   return out;
 }
 
-function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: Goals): McpServer {
+function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: Goals, attention?: AttentionService): McpServer {
   const server = new McpServer({
     name: config.server.name || 'Multi-Agent Cowork Server',
     version: config.server.version || '1.0.0'
@@ -416,6 +418,35 @@ function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: G
       }
     }
   );
+
+  // 7b. list_attention — the Attention Hub's "what needs me" (same as GET /api/attention).
+  if (attention) {
+    server.tool(
+      'list_attention',
+      'What needs a person, across every workspace: open questions (needs-you), failed ' +
+      'and done-with-concerns results, and new results nobody has read yet — each with a ' +
+      'one-line reason and a dashboard link. Sorted by urgency. Same data as GET /api/attention.',
+      {
+        workspace_id: z.string().optional().describe('Only this workspace'),
+        states: z.array(z.enum(ATTENTION_STATES as unknown as [string, ...string[]])).optional().describe('Keep only these states'),
+        include_seen: z.boolean().default(false).describe('Also list results that were already read'),
+        limit: z.number().int().positive().max(500).default(20)
+      },
+      async (args) => {
+        try {
+          const snap = attention.snapshot({
+            ...(args.workspace_id ? { workspaceId: args.workspace_id } : {}),
+            ...(args.states?.length ? { states: args.states as any } : {}),
+            includeSeen: args.include_seen,
+            limit: args.limit
+          });
+          return { content: [{ type: 'text', text: JSON.stringify(snap) }] };
+        } catch (e: any) {
+          return { content: [{ type: 'text', text: e.message }], isError: true };
+        }
+      }
+    );
+  }
 
   // 8. get_task — direct O(1) single-task lookup by taskId (or task_id alias)
   //    without scanning the full inbox. Returns full task status, result,
@@ -759,9 +790,9 @@ function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: G
   return server;
 }
 
-export function createMcpServer(config: Config, store: Store, eventBus: EventBus, goals?: Goals) {
+export function createMcpServer(config: Config, store: Store, eventBus: EventBus, goals?: Goals, attention?: AttentionService) {
   const handleRequest = async (req: any, res: any) => {
-    const server = buildServer(config, store, eventBus, goals);
+    const server = buildServer(config, store, eventBus, goals, attention);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on('close', () => {
       transport.close();
