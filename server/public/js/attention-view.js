@@ -60,6 +60,20 @@
     const label = opts.label || (quiet ? 'Done' : m.label);
     return `<span class="attn-glyph" data-attn="${esc(state)}" data-tone="${esc(quiet ? 'quiet' : m.tone)}" role="img" aria-label="${esc(label)}" title="${esc(opts.title || label)}"><i data-lucide="${esc(quiet ? 'check' : m.icon)}"></i></span>`;
   }
+  /**
+   * Is enough of a result on screen to count as seen? Half of it, or half of the
+   * visible pane when the result is taller than the pane, so a long report scrolled
+   * into view counts (a plain intersectionRatio >= 0.5 never fires for those).
+   * Rects are {top, bottom}; `pane` is the scroll container clipped to the viewport.
+   */
+  function attnVisibleEnough(el, pane) {
+    const elH = el.bottom - el.top;
+    const paneH = pane.bottom - pane.top;
+    if (elH <= 0 || paneH <= 0) return false;
+    const shown = Math.min(el.bottom, pane.bottom) - Math.max(el.top, pane.top);
+    return shown > 0 && shown >= 0.5 * Math.min(elH, paneH);
+  }
+  window.attnVisibleEnough = attnVisibleEnough;
   window.attnGlyph = attnGlyph;
   window.attnLabel = (state) => metaFor(state).label;
   window.attnRank = (state) => (META.rank[state] ?? 99);
@@ -103,7 +117,7 @@
       if (!item) return;
       let b = item.querySelector('.nav-attn-badge');
       if (!n) { b?.remove(); return; }
-      if (!b) { b = document.createElement('span'); b.className = 'nav-attn-badge'; item.appendChild(b); }
+      if (!b) { b = document.createElement('span'); b.className = 'nav-attn-badge'; b.setAttribute('role', 'img'); item.appendChild(b); }
       b.textContent = n > 99 ? '99+' : String(n);
       b.dataset.tone = needs ? 'attn' : 'unread';
       b.setAttribute('aria-label', needs ? `${needs} need${needs === 1 ? 's' : ''} you` : `${unseen} new result${unseen === 1 ? '' : 's'}`);
@@ -113,7 +127,13 @@
     // ── Needs-you panel ────────────────────────────────────────────────────
 
     _attnPanelHTML(snap) {
-      const items = snap?.items || [];
+      // Rows read from the panel stay (shown read) until the panel is rebuilt, so
+      // `u` can undo an `e` / "Mark all read" — the snapshot itself drops them.
+      const live = snap?.items || [];
+      const recent = this._attnRecent || new Map();
+      for (const subject of live.filter(i => i.unseen).map(i => i.subject)) recent.delete(subject);
+      const listed = new Set(live.map(i => i.subject));
+      const items = [...live, ...[...recent.values()].filter(i => !listed.has(i.subject))];
       if (!items.length) {
         return `<div class="attn-empty" role="status"><i data-lucide="check-check"></i><span>You're all caught up</span></div>`;
       }
@@ -126,13 +146,14 @@
         const focusAt = rows.findIndex(r => r.subject === focus);
         const visible = !g.fold || expanded[g.key] ? rows.length : Math.max(FOLD_AT, focusAt + 1);
         const unseenInGroup = rows.filter(r => r.unseen).length;
+        const liveInGroup = rows.filter(r => listed.has(r.subject)).length; // recently-read rows don't count
         const html = rows.slice(0, visible).map(it => this._attnRowHTML(it, idx++)).join('');
         const more = rows.length - visible;
         return `
           <div class="attn-group" data-attn-group="${esc(g.key)}">
             <div class="attn-group-head">
               <span class="attn-group-title">${esc(g.title)}</span>
-              <span class="ws-count-pill">${rows.length}</span>
+              ${liveInGroup ? `<span class="ws-count-pill">${liveInGroup}</span>` : ''}
               ${g.key !== 'needs-you' && unseenInGroup ? `<button type="button" class="attn-link" data-attn-seen-group="${esc(g.key)}" title="Mark every ${esc(g.title.toLowerCase())} item as read">Mark all read</button>` : ''}
             </div>
             <div class="attn-rows">${html}</div>
@@ -178,9 +199,9 @@
     /** The panel shell. The body is filled by _attnRenderPanel (also on every attentionChanged). */
     _attnPanelShellHTML() {
       return `
-        <section class="attn-panel" id="attn-panel" aria-label="Needs you" tabindex="0">
+        <section class="attn-panel" id="attn-panel" aria-labelledby="attn-panel-title" tabindex="0">
           <div class="attn-panel-head">
-            <span class="attn-panel-title"><i data-lucide="inbox"></i><span>Inbox</span></span>
+            <span class="attn-panel-title"><i data-lucide="inbox"></i><span id="attn-panel-title">Inbox</span></span>
             <span class="ws-count-pill" id="attn-panel-count" hidden></span>
             <button type="button" class="ws-mini-btn attn-help-btn" data-attn-help title="Keyboard: j/k move · Enter open · u unread · e read + next" aria-label="Keyboard shortcuts"><i data-lucide="keyboard"></i></button>
           </div>
@@ -191,6 +212,7 @@
     _attnBindPanel(panel) {
       if (!panel || panel.dataset.bound) return;
       panel.dataset.bound = '1';
+      this._attnRecent = new Map(); // a fresh panel starts from the live snapshot
       panel.addEventListener('click', async (e) => {
         const exp = e.target.closest('[data-attn-expand]');
         if (exp) { e.preventDefault(); (this._attnExpanded ||= {})[exp.dataset.attnExpand] = true; this._attnRenderPanel(); return; }
@@ -211,33 +233,45 @@
         const row = e.target.closest('.attn-row');
         if (row) this._attnFocus = row.dataset.attnSubject;
       });
-      panel.addEventListener('keydown', (e) => {
-        if (e.metaKey || e.ctrlKey || e.altKey) return;
-        const rows = [...panel.querySelectorAll('.attn-row')];
-        if (!rows.length) return;
-        let i = rows.findIndex(r => r.dataset.attnSubject === this._attnFocus);
-        const go = (n) => {
-          const r = rows[Math.max(0, Math.min(rows.length - 1, n))];
-          this._attnFocus = r.dataset.attnSubject;
-          rows.forEach(x => x.classList.toggle('is-focused', x === r));
-          r.focus();
-        };
-        const cur = rows[i];
-        switch (e.key) {
-          case 'j': case 'ArrowDown': e.preventDefault(); go(i < 0 ? 0 : i + 1); break;
-          case 'k': case 'ArrowUp': e.preventDefault(); go(i < 0 ? 0 : i - 1); break;
-          case 'Enter': if (cur && document.activeElement !== cur) { e.preventDefault(); location.hash = cur.getAttribute('href'); } break;
-          case 'u': if (cur) { e.preventDefault(); this._attnToggleUnread(cur); } break;
-          case 'e': if (cur) {
-            e.preventDefault();
-            const next = rows[i + 1] || rows[i - 1];
-            this._attnFocus = next ? next.dataset.attnSubject : null;
-            this._attnMarkSeen([{ subject: cur.dataset.attnSubject, revision: cur.dataset.attnRevision }]);
-          } break;
-          case '?': e.preventDefault(); panel.querySelector('[data-attn-help]')?.click(); break;
-          default: return;
-        }
+      // The current row is the one that has focus (Tab, click or j/k all count).
+      panel.addEventListener('focusin', (e) => {
+        const row = e.target.closest?.('.attn-row');
+        if (!row) return;
+        this._attnFocus = row.dataset.attnSubject;
+        panel.querySelectorAll('.attn-row').forEach(x => x.classList.toggle('is-focused', x === row));
       });
+      panel.addEventListener('keydown', (e) => this._attnPanelKey(panel, e));
+    },
+
+    _attnPanelKey(panel, e) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const rows = [...panel.querySelectorAll('.attn-row')];
+      if (!rows.length) return;
+      const active = document.activeElement;
+      const onRow = active?.closest?.('.attn-row');
+      let i = onRow ? rows.indexOf(onRow) : rows.findIndex(r => r.dataset.attnSubject === this._attnFocus);
+      const go = (n) => {
+        const r = rows[Math.max(0, Math.min(rows.length - 1, n))];
+        this._attnFocus = r.dataset.attnSubject;
+        rows.forEach(x => x.classList.toggle('is-focused', x === r));
+        r.focus();
+      };
+      const cur = rows[i];
+      switch (e.key) {
+        case 'j': case 'ArrowDown': e.preventDefault(); go(i < 0 ? 0 : i + 1); break;
+        case 'k': case 'ArrowUp': e.preventDefault(); go(i < 0 ? 0 : i - 1); break;
+        // A focused row / button activates natively; only the panel itself opens its current row.
+        case 'Enter': if (cur && active === panel) { e.preventDefault(); location.hash = cur.getAttribute('href'); } break;
+        case 'u': if (cur) { e.preventDefault(); this._attnToggleUnread(cur); } break;
+        case 'e': if (cur) {
+          e.preventDefault();
+          const next = rows[i + 1] || rows[i - 1];
+          this._attnFocus = next ? next.dataset.attnSubject : null;
+          this._attnMarkSeen([{ subject: cur.dataset.attnSubject, revision: cur.dataset.attnRevision }]);
+        } break;
+        case '?': e.preventDefault(); panel.querySelector('[data-attn-help]')?.click(); break;
+        default: return;
+      }
     },
 
     async _attnToggleUnread(row) {
@@ -248,6 +282,11 @@
 
     async _attnMarkSeen(marks) {
       if (!marks.length) return;
+      const recent = (this._attnRecent ||= new Map());
+      for (const m of marks) {
+        const it = (this._attnSnap?.items || []).find(x => x.subject === m.subject);
+        if (it && it.state !== 'needs-you') recent.set(it.subject, { ...it, unseen: false });
+      }
       try { await this.api.post('/attention/seen', { marks }); }
       catch (err) { this.toast('error', err.message); }
       await this._attnRefresh();
@@ -265,31 +304,48 @@
     // ── Seen only when actually on screen ────────────────────────────────────
 
     /**
-     * Watch the open session's last turn. It is marked seen when its result is at
-     * least half visible AND the tab is visible AND the window has focus — opening
-     * a session in a background tab, or scrolling past it, marks nothing.
+     * Watch the open session's last turn. It is marked seen when its result is on
+     * screen (attnVisibleEnough: half of it, or half the pane for a long report)
+     * AND the tab is visible AND the window has focus — opening a session in a
+     * background tab marks nothing. Stops by itself once the turn leaves the DOM.
      */
     _attnWatchSession(session) {
-      this._attnObserver?.disconnect();
-      this._attnWatched = null;
+      this._attnUnwatch();
       const a = session?.attention;
       this._attnOpenSubject = a?.subject || null;
       if (this._attnKeepUnread && this._attnKeepUnread !== a?.subject) this._attnKeepUnread = null;
       if (!a || !a.unseen || !a.subject || this._attnKeepUnread === a.subject) return;
       const target = this.contentEl?.querySelector('#ws-turns-inner .ws-turn:last-of-type .ws-turn-agent');
-      if (!target || typeof IntersectionObserver === 'undefined') return;
-      this._attnWatched = { subject: a.subject, revision: a.revision, visible: false };
-      this._attnObserver = new IntersectionObserver((entries) => {
-        for (const en of entries) if (this._attnWatched) this._attnWatched.visible = en.isIntersecting && en.intersectionRatio >= 0.5;
-        this._attnCheckOnScreen();
-      }, { threshold: [0, 0.5, 1] });
-      this._attnObserver.observe(target);
+      if (!target) return;
+      const w = this._attnWatched = { subject: a.subject, revision: a.revision, el: target, pane: target.closest('.ws-turns-scroll') };
+      // Observer + scroll are only triggers; _attnCheckOnScreen measures for itself.
+      let raf = 0;
+      const poke = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; this._attnCheckOnScreen(); }); };
+      if (typeof IntersectionObserver !== 'undefined') {
+        this._attnObserver = new IntersectionObserver(poke, { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] });
+        this._attnObserver.observe(target);
+      }
+      w.pane?.addEventListener('scroll', poke, { passive: true });
+      w.stop = () => { w.pane?.removeEventListener('scroll', poke); if (raf) cancelAnimationFrame(raf); };
+      poke();
+    },
+
+    _attnUnwatch() {
+      this._attnObserver?.disconnect();
+      this._attnObserver = null;
+      this._attnWatched?.stop?.();
+      this._attnWatched = null;
     },
 
     _attnCheckOnScreen() {
       const w = this._attnWatched;
-      if (!w || !w.visible || w.sent) return;
+      if (!w || w.sent) return;
+      if (!w.el.isConnected) { this._attnUnwatch(); return; } // left the page / re-rendered
       if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      const r = w.el.getBoundingClientRect();
+      const p = w.pane ? w.pane.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+      const pane = { top: Math.max(p.top, 0), bottom: Math.min(p.bottom, window.innerHeight) };
+      if (!attnVisibleEnough(r, pane)) return;
       w.sent = true;
       this._attnMarkSeen([{ subject: w.subject, revision: w.revision }]).then(() => {
         // The tree's bold title + pip clear on the next refresh.

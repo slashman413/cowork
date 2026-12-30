@@ -35,6 +35,7 @@
   --dsw-attn: #C026D3;
   --dsw-attn-soft: #FDF4FF;
   --dsw-unread: #2563EB;
+  --dsw-on-badge: #FFFFFF;
   --dsw-menu-bg: rgba(248, 249, 250, 0.96);
   --dsw-elevation-panel: 0 0 0 1px var(--dsw-border-l1), 0 3px 8px rgba(0, 0, 0, 0.04), 0 0 16px rgba(0, 0, 0, 0.02);
   --dsw-elevation-prominent: 0 0 0 1px var(--dsw-border-l2), 0 6px 20px rgba(0, 0, 0, 0.08);
@@ -153,6 +154,7 @@
   --dsw-attn: #E879F9;
   --dsw-attn-soft: rgba(232, 121, 249, 0.14);
   --dsw-unread: #7AAAFF;
+  --dsw-on-badge: #0F1115;
   --dsw-menu-bg: rgba(44, 44, 46, 0.96);
   --dsw-elevation-panel: 0 0 0 1px var(--dsw-border-l1), 0 4px 12px rgba(0, 0, 0, 0.28);
   --dsw-elevation-prominent: 0 0 0 1px var(--dsw-border-l2), 0 8px 24px rgba(0, 0, 0, 0.44);
@@ -3172,7 +3174,7 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
   padding: 0 5px;
   border-radius: 999px;
   background: var(--dsw-unread);
-  color: #fff;
+  color: var(--dsw-on-badge);
   font-size: 10.5px;
   font-weight: 600;
   line-height: 16px;
@@ -3191,7 +3193,7 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
   font-weight: 600;
   line-height: 18px;
   text-align: center;
-  color: #fff;
+  color: var(--dsw-on-badge);
   background: var(--dsw-unread);
 }
 .nav-attn-badge[data-tone="attn"] { background: var(--dsw-attn); }

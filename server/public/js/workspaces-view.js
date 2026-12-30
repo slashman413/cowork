@@ -425,7 +425,7 @@
                   <i data-lucide="folder"></i>
                   <span class="ws-tree-name" title="${esc(ws.name)}">${esc(ws.name)}</span>
                   ${['needs-you', 'failed', 'concerns'].includes(ws.attention) ? attnGlyph(ws.attention, { title: `A session here: ${attnLabel(ws.attention)}` }) : ''}
-                  ${ws.unseenCount ? `<span class="attn-unseen-count" title="${ws.unseenCount} session${ws.unseenCount === 1 ? '' : 's'} with an unread result" aria-label="${ws.unseenCount} unread">${ws.unseenCount}</span>` : ''}
+                  ${ws.unseenCount ? `<span class="attn-unseen-count" title="${ws.unseenCount} session${ws.unseenCount === 1 ? '' : 's'} with an unread result" role="img" aria-label="${ws.unseenCount} unread">${ws.unseenCount}</span>` : ''}
                 </div>
                 ${ws.path ? `<div class="ws-tree-path" title="${esc(ws.path)}">${esc(ws.path)}</div>` : ''}
               </div>
@@ -959,7 +959,7 @@
             <div class="ws-turn-agent">
               <div class="ws-turn-agent-head">
                 <div class="ws-turn-agent-head-left">
-                  ${attnGlyph(a.state, { unseen: a.unseen })}
+                  ${attnGlyph(a.state, { unseen: a.unseen && isLast })}
                   <strong style="color:var(--dsw-label-primary)">${esc(statusLabel)}</strong>
                   ${a.unseen && isLast ? '<span class="attn-new-tag">New</span>' : ''}
                   ${turn.agent ? `<span class="dsh-tag">${esc(shortAgent(turn.agent))}</span>` : ''}
