@@ -477,8 +477,7 @@ export class Store {
     ctx.autoRerunOnReset = enabled;
     if (enabled) delete ctx.autoRerunCount;
     task.context = ctx;
-    this.saveTask(task);
-    this.eventBus.emitTaskCreated(task);   // nudge live dashboards to refresh
+    this.saveTask(task, { notify: 'always' });   // emits taskUpdated
     return task;
   }
 
@@ -859,8 +858,7 @@ export class Store {
               lastSkipReason: `previous run ${outstanding.id} still ${outstanding.status}`,
             };
             task.scheduledAt = next.toISOString();
-            this.saveTask(task);
-            this.eventBus.emitTaskCreated(task);
+            this.saveTask(task, { notify: 'always' });   // emits taskUpdated
             console.warn(`Store: recurring task ${task.id} skipped this slot: its previous run ${outstanding.id} is still ${outstanding.status}. Next slot is ${task.scheduledAt}. Task: ${task.title}`);
             continue;
           }
@@ -885,8 +883,7 @@ export class Store {
           inFlight.set(task.id, child);
           backlog++;
           task.scheduledAt = next.toISOString();
-          this.saveTask(task);
-          this.eventBus.emitTaskCreated(task);   // nudge dashboards: parent re-armed
+          this.saveTask(task, { notify: 'always' });   // emits taskUpdated
           released.push(child);                   // the child is what entered the pool
           continue;
         }
@@ -905,8 +902,7 @@ export class Store {
       if (task.tags?.includes('manual') && !awaiting) {
         console.warn(`Store: released scheduled task ${task.id} is tagged \`manual\` — the dispatcher will NOT auto-run it; it will sit in \`pending\`. Remove the manual tag to let it dispatch, or trigger it by hand. — ${task.title}`);
       }
-      this.saveTask(task);
-      this.eventBus.emitTaskCreated(task);   // nudge live dashboards to refresh
+      this.saveTask(task, { notify: 'always' });   // emits taskUpdated
       released.push(task);
     }
     return released;
@@ -1010,8 +1006,7 @@ export class Store {
     if (task.tags?.includes('manual') && !awaiting) {
       console.warn(`Store: run-now released task ${task.id} is tagged \`manual\` — the dispatcher will NOT auto-run it; it will sit in \`pending\`. Remove the manual tag to let it dispatch, or trigger it by hand. — ${task.title}`);
     }
-    this.saveTask(task);
-    this.eventBus.emitTaskCreated(task);   // nudge live dashboards to refresh
+    this.saveTask(task, { notify: 'always' });   // emits taskUpdated
     return task;
   }
 
@@ -1261,8 +1256,7 @@ export class Store {
     delete task.claimedBy;
     delete task.claimedAt;
     task.context = ctx;
-    this.saveTask(task);
-    this.eventBus.emitTaskCreated(task);   // nudge live dashboards to refresh
+    this.saveTask(task, { notify: 'always' });   // emits taskUpdated
     return task;
   }
 
@@ -1318,8 +1312,7 @@ export class Store {
     delete task.claimedAt;
     delete task.claimedBy;
     delete task.completedAt;
-    this.saveTask(task);
-    this.eventBus.emitTaskCreated(task);   // nudge live dashboards to refresh
+    this.saveTask(task, { notify: 'always' });   // emits taskUpdated
     return task;
   }
 
@@ -1496,8 +1489,7 @@ export class Store {
       task.status = 'scheduled';
     }
 
-    this.saveTask(task);
-    this.eventBus.emitTaskCreated(task);   // nudge live dashboards to refresh
+    this.saveTask(task, { notify: 'always' });   // emits taskUpdated
     return task;
   }
 
@@ -1816,9 +1808,8 @@ export class Store {
       pendingReasonAt: new Date().toISOString(),
     };
     this.pausedGuard.add(task.id);
-    this.saveTask(task);
+    this.saveTask(task);   // status change → taskUpdated
     this.eventBus.emitTaskPaused?.(task, from);
-    this.eventBus.emitTaskCreated(task);   // nudge live dashboards to refresh
     console.log(`Store: paused task ${task.id} (was ${from})${opts.by ? ` by ${opts.by}` : ''} — ${task.title}`);
     return { task, from };
   }
@@ -1854,15 +1845,20 @@ export class Store {
     task.context = ctx;
     task.status = next;
     this.pausedGuard.delete(task.id);
-    this.saveTask(task);
+    this.saveTask(task);   // status change → taskUpdated
     this.eventBus.emitTaskResumed?.(task);
-    this.eventBus.emitTaskCreated(task);
     console.log(`Store: resumed task ${task.id} → ${next} (was ${from} before the pause) — ${task.title}`);
     return task;
   }
 
-  /** Persist arbitrary task mutations (handover, retries). */
-  public saveTask(task: Task): void {
+  /**
+   * Persist arbitrary task mutations (handover, retries). Every in-place change
+   * of `status` emits `taskUpdated` (from → to), so no caller can forget to tell
+   * sessions, chat and the dashboard (wait-input parks and dispatcher handovers
+   * used to be silent). `notify: 'always'` also emits when only other fields
+   * changed (an edit, a reassign, a re-armed recurrence) — once, never twice.
+   */
+  public saveTask(task: Task, opts: { notify?: 'auto' | 'always' } = {}): void {
     if (this.pausedGuard.has(task.id) && task.status !== 'paused') {
       // A stale in-flight write (the run that was stopped by the pause) — keep it paused.
       // Keep the pause bookkeeping from the paused copy on disk (the stale write
@@ -1876,7 +1872,11 @@ export class Store {
       task.context = { ...(task.context || {}), ...keep, dispatched: false };
     }
     const file = this.resolveTaskFile(task.id) || `${task.id}.json`;
+    const from = this.readTaskFile(file)?.status;
     this.writeTaskFile(file, task);
+    if (from && (opts.notify === 'always' || from !== task.status)) {
+      this.eventBus?.emitTaskUpdated?.(task, from);
+    }
   }
 
   /**
@@ -1987,7 +1987,7 @@ export class Store {
     // (e.g. answers edited mid-flight) keeps its live status untouched.
     if (task.status === 'wait-input') task.status = 'pending';
 
-    this.saveTask(task);
+    this.saveTask(task, { notify: 'always' });   // the answers changed even when the status did not
     return task;
   }
 
@@ -2031,7 +2031,7 @@ export class Store {
       awaitingInput: true,
       inputQuestions: qs
     };
-    this.saveTask(task);
+    this.saveTask(task, { notify: 'always' });   // taskUpdated: sessions/chat/dashboard learn of the question now
     return task;
   }
 
@@ -2066,8 +2066,7 @@ export class Store {
       remoteWaitSince: undefined,
       backgroundWait: { count, note: params.note || prev['note' as keyof typeof prev] || undefined, at: new Date().toISOString() }
     };
-    this.saveTask(task);
-    this.eventBus.emitTaskCreated(task);   // nudge live dashboards to refresh
+    this.saveTask(task, { notify: 'always' });   // emits taskUpdated
     return task;
   }
 

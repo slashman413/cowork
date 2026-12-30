@@ -281,10 +281,12 @@ export class Workspaces {
         }
       }
     };
+    // taskUpdated covers every in-place change (wait-input park, background
+    // defer, release, handover, pause/resume, answers), so a session never shows
+    // a stale status until some unrelated read happens to reconcile it.
     this.eventBus.on('taskClaimed', onTaskEvent);
+    this.eventBus.on('taskUpdated', onTaskEvent);
     this.eventBus.on('taskCompleted', onTaskEvent);
-    this.eventBus.on('taskPaused', onTaskEvent);
-    this.eventBus.on('taskResumed', onTaskEvent);
     this.eventBus.on('taskDeleted', onTaskEvent);
   }
 
@@ -1314,9 +1316,8 @@ export class Workspaces {
       workspaceName: ws.name,
       ...(ws.path ? { workspacePath: ws.path } : {}),
     };
-    this.store.saveTask(task);
+    this.store.saveTask(task, { notify: 'always' });   // emits taskUpdated
     this.eventBus.emitWorkspaceUpdated(ws.id);
-    this.eventBus.emitTaskCreated(task);
     return task;
   }
 
@@ -1331,9 +1332,8 @@ export class Workspaces {
       delete task.context.workspaceName;
       delete task.context.workspacePath;
     }
-    this.store.saveTask(task);
+    this.store.saveTask(task, { notify: 'always' });   // emits taskUpdated
     this.eventBus.emitWorkspaceUpdated(workspaceId);
-    this.eventBus.emitTaskCreated(task);
     return task;
   }
 

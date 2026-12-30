@@ -1208,6 +1208,7 @@ class App {
         if (p.worker?.id) this.workers.set(p.worker.id, { name: p.worker.workerName, platform: p.worker.platform });
         return `${p.worker?.workerName} (${p.worker?.platform}) joined`;
       case 'taskCreated': return p.task?.title;
+      case 'taskUpdated': return p.from && p.from !== p.task?.status ? `${p.from} → ${p.task?.status}: ${p.task?.title}` : `updated: ${p.task?.title}`;
       case 'taskClaimed': return `claimed by ${this.workerLabel(p.task?.claimedBy || p.workerId)}: ${p.task?.title}`;
       case 'taskCompleted': return `done: ${p.task?.title}`;
       case 'reportFiled': return p.report?.title;

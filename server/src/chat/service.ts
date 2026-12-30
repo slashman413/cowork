@@ -424,7 +424,11 @@ export class ChatService {
     this.timers.push(setInterval(() => this.state.prune(), 3600_000));
     for (const t of this.timers) t.unref?.();
     // Events are only wakeups — reconcile reads the task file, so a missed event costs latency, not a message.
-    eventBus?.on('taskCompleted', () => setTimeout(tick, 250).unref?.());
+    // taskUpdated brings wait-input parks (questions) without waiting for the timer.
+    let wake: NodeJS.Timeout | null = null;
+    const soon = () => { if (wake) return; wake = setTimeout(() => { wake = null; tick(); }, 250); wake.unref?.(); };
+    eventBus?.on('taskCompleted', soon);
+    eventBus?.on('taskUpdated', soon);
     tick();
     for (const a of this.adapters.values()) {
       Promise.resolve(a.start?.()).catch(e => console.error(`chat: ${a.id} start failed:`, (e as Error).message));
