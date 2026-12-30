@@ -20,6 +20,11 @@ export class EventBus extends EventEmitter {
     this.emitEvent('taskCreated', { task });
   }
 
+  /** A task changed in place (see CoworkEventPayloads.taskUpdated). */
+  public emitTaskUpdated(task: Task, from: Task['status']): void {
+    this.emitEvent('taskUpdated', { task, from });
+  }
+
   public emitTaskClaimed(task: Task, workerId: string): void {
     this.emitEvent('taskClaimed', { task, workerId });
   }

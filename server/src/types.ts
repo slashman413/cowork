@@ -962,6 +962,11 @@ export interface CoworkEventPayloads {
   taskDeleted: { taskId: string; status?: string };
   taskPaused: { task: Task; from: string };
   taskResumed: { task: Task };
+  /** A task changed IN PLACE (parked on wait-input, deferred for background work,
+   *  released, handed over, reassigned, edited, paused/resumed, answered…).
+   *  `from` is the status before the change (equal to task.status when only other
+   *  fields changed). taskCreated keeps meaning "a new task exists". */
+  taskUpdated: { task: Task; from: Task['status'] };
 }
 
 export type SessionStatus = 'idle' | 'working' | 'wait-input' | 'paused' | 'error' | 'archived';
