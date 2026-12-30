@@ -251,8 +251,11 @@
       // height (read rows dropped below). Hold the tree where it is on screen
       // rather than re-applying an old scrollTop, which would undo the browser's
       // own scroll anchoring and slide the clicked session away.
+      // Only while it is laid out: on narrow screens the rail is display:none in
+      // detail mode, and a hidden→shown switch is not drift to compensate.
+      const shown = (el) => !!el?.isConnected && el.getClientRects().length > 0;
       const anchor = pageEl && soft ? pageEl.querySelector('#ws-tree-root') : null;
-      const anchorTop = anchor?.getBoundingClientRect().top;
+      const anchorTop = shown(anchor) ? anchor.getBoundingClientRect().top : null;
       if (!pageEl || !soft) {
         this.contentEl.innerHTML = `
           <div class="dsh-page ws-page" id="workspaces-page" data-mode="${mobilePane}">
@@ -376,9 +379,11 @@
         this._wsBindTree(treeEl);
       }
       const rail = this.contentEl.querySelector('.ws-nav-scroll');
-      if (rail && anchor?.isConnected) {
-        const drift = anchor.getBoundingClientRect().top - anchorTop;
-        if (Math.abs(drift) >= 1) rail.scrollTop += drift;
+      if (anchor) {
+        if (rail && anchorTop !== null && shown(anchor)) {
+          const drift = anchor.getBoundingClientRect().top - anchorTop;
+          if (Math.abs(drift) >= 1) rail.scrollTop += drift;
+        }
       } else if (rail && railTop && rail.scrollTop !== railTop) {
         rail.scrollTop = railTop;
       }
