@@ -69,6 +69,10 @@ export interface SessionAttentionSummary {
   state: AttentionState;
   line: string;
   unseen: boolean;
+  /** For "mark as read / unread" from the tree (POST /api/attention/seen|unseen). */
+  notable: boolean;
+  subject?: string;
+  revision: string;
 }
 
 /** GET /api/sessions/:id — a session with attention on it and on every turn (never persisted). */
@@ -331,7 +335,7 @@ export class Workspaces {
       agent: s.agent,
       pstackSkills: last?.pstackSkills || [],
       updatedAt: s.updatedAt,
-      attention: { state: a.state, line: a.line, unseen: a.unseen },
+      attention: { state: a.state, line: a.line, unseen: a.unseen, notable: a.notable, revision: a.revision, ...(a.subject ? { subject: a.subject } : {}) },
     };
   }
 

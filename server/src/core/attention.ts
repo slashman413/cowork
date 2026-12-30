@@ -177,7 +177,7 @@ export type AttentionTone = 'attn' | 'error' | 'warn' | 'busy' | 'quiet' | 'ok' 
 
 /** Presentation metadata shared by the server (chat text, MCP) and the UI (via /api/attention/meta). */
 export const ATTENTION_META: Readonly<Record<AttentionState, { label: string; icon: string; tone: AttentionTone }>> = {
-  'needs-you': { label: 'Needs you', icon: 'circle-help', tone: 'attn' },
+  'needs-you': { label: 'Needs you', icon: 'circle-question-mark', tone: 'attn' },
   failed: { label: 'Failed', icon: 'circle-x', tone: 'error' },
   concerns: { label: 'Done with concerns', icon: 'triangle-alert', tone: 'warn' },
   working: { label: 'Working', icon: 'loader', tone: 'busy' },

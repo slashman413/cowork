@@ -30,6 +30,11 @@
   --dsw-warn-soft: #FEF5E7;
   --dsw-error: #DC2626;
   --dsw-error-soft: #FEF2F2;
+  /* Attention Hub: "needs you" has its own hue (not error red, not warn amber,
+     not queued grey); "unread" is a marker, never a state colour. */
+  --dsw-attn: #C026D3;
+  --dsw-attn-soft: #FDF4FF;
+  --dsw-unread: #2563EB;
   --dsw-menu-bg: rgba(248, 249, 250, 0.96);
   --dsw-elevation-panel: 0 0 0 1px var(--dsw-border-l1), 0 3px 8px rgba(0, 0, 0, 0.04), 0 0 16px rgba(0, 0, 0, 0.02);
   --dsw-elevation-prominent: 0 0 0 1px var(--dsw-border-l2), 0 6px 20px rgba(0, 0, 0, 0.08);
@@ -145,6 +150,9 @@
   --dsw-warn-soft: rgba(245, 158, 11, 0.14);
   --dsw-error: #F25A5A;
   --dsw-error-soft: rgba(242, 90, 90, 0.14);
+  --dsw-attn: #E879F9;
+  --dsw-attn-soft: rgba(232, 121, 249, 0.14);
+  --dsw-unread: #7AAAFF;
   --dsw-menu-bg: rgba(44, 44, 46, 0.96);
   --dsw-elevation-panel: 0 0 0 1px var(--dsw-border-l1), 0 4px 12px rgba(0, 0, 0, 0.28);
   --dsw-elevation-prominent: 0 0 0 1px var(--dsw-border-l2), 0 8px 24px rgba(0, 0, 0, 0.44);
@@ -2380,12 +2388,15 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
 }
 .dsh-dot[data-state="failed"],
 .dsh-dot[data-state="rejected"],
-.dsh-dot[data-state="needs-you"],
 .dsh-dot[data-state="stuck"] {
   background: var(--dsw-error);
 }
+/* "Needs me" is one colour everywhere: goals' needs-you and tasks' wait-input. */
+.dsh-dot[data-state="needs-you"],
+.dsh-dot[data-state="wait-input"] {
+  background: var(--dsw-attn);
+}
 .dsh-dot[data-state="pending"],
-.dsh-dot[data-state="wait-input"],
 .dsh-dot[data-state="paused"],
 .dsh-dot[data-state="auditing"],
 .dsh-dot[data-state="retrying"] {
@@ -2682,6 +2693,19 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
 .dsh-callout.is-error {
   background: var(--dsw-error-soft);
   border-color: color-mix(in srgb, var(--dsw-error) 32%, transparent);
+}
+.dsh-callout.is-attn {
+  background: var(--dsw-attn-soft);
+  border-color: color-mix(in srgb, var(--dsw-attn) 32%, transparent);
+}
+.dsh-callout.is-info {
+  background: var(--dsw-bg-layer-2);
+}
+/* A callout led by an attention glyph reads as one row: glyph, then text. */
+.dsh-callout:has(> .attn-glyph:first-child) {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 /* DSH TerminalBlock for Live Progress */
@@ -3096,4 +3120,160 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
   .dsh-page-heading .dsh-heading-actions .dsh-menu > summary,
   .dsh-page-heading .dsh-heading-actions .gv-help > summary { width: 36px; height: 36px; }
   .dsh-page-heading .dsh-heading-actions { gap: 4px; }
+}
+
+/* ── Attention Hub (attention-view.js) ─────────────────────────────────────
+   One glyph per state, always with an aria-label: states never rely on colour. */
+.attn-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--dsw-label-caption);
+}
+.attn-glyph svg { width: 15px; height: 15px; stroke-width: 2.2; }
+.attn-glyph[data-tone="attn"] { color: var(--dsw-attn); }
+.attn-glyph[data-tone="error"] { color: var(--dsw-error); }
+.attn-glyph[data-tone="warn"] { color: var(--dsw-warn); }
+.attn-glyph[data-tone="busy"] { color: var(--dsw-business); }
+.attn-glyph[data-tone="busy"] svg { animation: attnSpin 1.6s linear infinite; }
+.attn-glyph[data-tone="ok"] { color: var(--dsw-success); }
+.attn-glyph[data-tone="sched"] { color: #818CF8; }
+.attn-glyph[data-tone="quiet"] { color: var(--dsw-label-tertiary); }
+@keyframes attnSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .attn-glyph[data-tone="busy"] svg { animation: none; }
+}
+
+.attn-unread-pip {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dsw-unread);
+  margin-right: 6px;
+  vertical-align: 1px;
+  flex: none;
+}
+.attn-new-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--dsw-unread);
+  border: 1px solid color-mix(in srgb, var(--dsw-unread) 40%, transparent);
+  border-radius: 999px;
+  padding: 0 6px;
+  line-height: 16px;
+}
+.attn-unseen-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--dsw-unread);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  flex: none;
+}
+
+/* Nav badge on Projects: needs-you count (attention hue) or unread count (blue). */
+.nav-attn-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  color: #fff;
+  background: var(--dsw-unread);
+}
+.nav-attn-badge[data-tone="attn"] { background: var(--dsw-attn); }
+
+/* Needs-you panel (top of the Projects rail) */
+.attn-panel {
+  margin: 4px 6px 10px;
+  padding: 8px 6px 6px;
+  border: 1px solid var(--dsw-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-bg-layer-2);
+  outline: none;
+}
+.attn-panel:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-business) 45%, transparent); }
+.attn-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-label-primary);
+}
+.attn-panel-title { display: inline-flex; align-items: center; gap: 6px; }
+.attn-panel-title svg { width: 14px; height: 14px; }
+.attn-help-btn { margin-left: auto; }
+.attn-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 2px;
+  font-size: 12px;
+  color: var(--dsw-label-tertiary);
+}
+.attn-empty svg { width: 14px; height: 14px; color: var(--dsw-success); }
+.attn-group + .attn-group { margin-top: 6px; }
+.attn-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--dsw-label-tertiary);
+  text-transform: uppercase;
+}
+.attn-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dsw-business);
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.attn-group-head .attn-link { margin-left: auto; }
+.attn-link:disabled { opacity: 0.5; cursor: default; }
+.attn-more { display: block; margin: 2px 0 0 26px; }
+.attn-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-label-secondary);
+  text-decoration: none;
+  min-width: 0;
+  outline: none;
+}
+.attn-row .attn-glyph { margin-top: 1px; }
+.attn-row:hover { background: var(--dsw-hover-bg); color: var(--dsw-label-primary); }
+.attn-row.is-focused, .attn-row:focus-visible { background: var(--dsw-active-bg); box-shadow: inset 0 0 0 1px var(--dsw-border-l2); }
+.attn-row-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.attn-row-title, .attn-row-line, .attn-row-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-row-title { font-size: 12.5px; font-weight: 500; display: flex; align-items: center; }
+.attn-row.is-unseen .attn-row-title { font-weight: 650; color: var(--dsw-label-primary); }
+.attn-row-line { font-size: 11.5px; color: var(--dsw-label-secondary); }
+.attn-row-meta { font-size: 10.5px; color: var(--dsw-label-caption); }
+.dsh-tag.is-attn {
+  background: var(--dsw-attn-soft);
+  color: var(--dsw-attn);
 }

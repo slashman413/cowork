@@ -18,21 +18,10 @@
   const enc = encodeURIComponent;
   const PREFS_KEY = 'cowork-ws-prefs';
 
-  const SESSION_STATE_MAP = {
-    working: { label: 'Working', dot: 'in-progress' },
-    idle: { label: 'Ready', dot: 'done' },
-    'wait-input': { label: 'Needs input', dot: 'wait-input' },
-    paused: { label: 'Paused', dot: 'paused' },
-    error: { label: 'Needs attention', dot: 'failed' },
-    archived: { label: 'Archived', dot: 'scheduled' },
-  };
-
-  function sessionStateDot(st) {
-    return (SESSION_STATE_MAP[st] || SESSION_STATE_MAP.idle).dot;
-  }
-  function sessionStateLabel(st) {
-    return (SESSION_STATE_MAP[st] || SESSION_STATE_MAP.idle).label;
-  }
+  // Session/turn state comes from the server's attention model (core/attention.ts):
+  // every row renders attention.state + attention.line + attention.unseen, so the
+  // tree, the turn view, the Needs-you panel and chat cannot disagree.
+  const ATTN_SHOW_LINE = new Set(['needs-you', 'failed', 'concerns', 'waiting']);
 
   // URL of one file a session turn produced. The server serves task files ONLY
   // at /api/outputs/:taskId/<path> (deliverables in artifacts/<id>/outputs/) and
@@ -180,6 +169,7 @@
             this._wsBindTurnActions(turnsEl);
             createIcons(turnsEl);
             this._wsPollActiveProgress();
+            this._attnWatchSession?.(sess);
           }
         }
       }
@@ -292,6 +282,7 @@
                 </div>
               </div>
               <div class="ws-nav-scroll">
+                ${this._attnPanelShellHTML ? this._attnPanelShellHTML() : ''}
                 <div class="ws-tree" id="ws-tree-root"></div>
               </div>
             </aside>
@@ -300,6 +291,12 @@
           </div>`;
 
         this._dshAttachSplitHandle(this.contentEl.querySelector('#workspaces-page'), 'cowork-ws-nav-w');
+        const attnPanel = this.contentEl.querySelector('#attn-panel');
+        if (attnPanel && this._attnBindPanel) {
+          this._attnBindPanel(attnPanel);
+          this._attnRenderPanel();
+          this._attnScheduleRefresh();
+        }
 
         this.contentEl.querySelector('#ws-new-btn')?.addEventListener('click', () => {
           this._wsForceDetail = true;
@@ -381,6 +378,8 @@
       }
 
       createIcons(this.contentEl);
+      // Mark the open session's latest result read only once it is actually on screen.
+      this._attnWatchSession?.(activeMode === 'session' ? sessionDetail : null);
 
       // Live progress polling for active session turn
       this.clearViewTimers();
@@ -425,6 +424,8 @@
                 <div class="ws-tree-name-row">
                   <i data-lucide="folder"></i>
                   <span class="ws-tree-name" title="${esc(ws.name)}">${esc(ws.name)}</span>
+                  ${['needs-you', 'failed', 'concerns'].includes(ws.attention) ? attnGlyph(ws.attention, { title: `A session here: ${attnLabel(ws.attention)}` }) : ''}
+                  ${ws.unseenCount ? `<span class="attn-unseen-count" title="${ws.unseenCount} session${ws.unseenCount === 1 ? '' : 's'} with an unread result" aria-label="${ws.unseenCount} unread">${ws.unseenCount}</span>` : ''}
                 </div>
                 ${ws.path ? `<div class="ws-tree-path" title="${esc(ws.path)}">${esc(ws.path)}</div>` : ''}
               </div>
@@ -441,10 +442,13 @@
               <div class="ws-tree-children">
                 ${sessions.map(s => {
                   const sel = this._wsMode === 'session' && this._wsActiveSessionId === s.id;
-                  return `<div class="ws-tree-item${sel ? ' is-selected' : ''}" data-ws-open-session="${esc(ws.id)}:${esc(s.id)}">
-                    <span class="dsh-dot" data-state="${esc(sessionStateDot(s.status))}" title="${esc(sessionStateLabel(s.status))}"></span>
+                  const a = s.attention || { state: s.archived ? 'done' : 'queued', line: '', unseen: false };
+                  const showLine = ATTN_SHOW_LINE.has(a.state) && a.line;
+                  return `<div class="ws-tree-item${sel ? ' is-selected' : ''}${a.unseen ? ' is-unseen' : ''}" data-ws-open-session="${esc(ws.id)}:${esc(s.id)}">
+                    ${attnGlyph(a.state, { unseen: a.unseen })}
                     <div class="ws-tree-item-body">
-                      <div class="ws-tree-item-title" data-ws-rename-title="${esc(s.id)}" title="${esc(s.title)} — double-click to rename">${s.pinned ? '📌 ' : ''}${esc(s.title)}</div>
+                      <div class="ws-tree-item-title" data-ws-rename-title="${esc(s.id)}" title="${esc(s.title)} — double-click to rename">${a.unseen ? '<span class="attn-unread-pip" role="img" aria-label="Unread"></span>' : ''}${s.pinned ? '📌 ' : ''}${esc(s.title)}</div>
+                      ${showLine ? `<div class="ws-tree-item-line" data-attn-tone="${esc(a.state)}" title="${esc(a.line)}">${esc(a.line)}</div>` : ''}
                       <div class="ws-tree-item-meta">
                         <span>${s.turnCount || 0} turn${s.turnCount === 1 ? '' : 's'}</span>
                         <span>·</span>
@@ -452,6 +456,7 @@
                       </div>
                     </div>
                     <div class="ws-tree-item-actions">
+                      ${a.notable && a.subject ? `<button type="button" class="ws-mini-btn" data-ws-toggle-read="${esc(a.subject)}" data-ws-read-rev="${esc(a.revision)}" data-ws-read-unseen="${a.unseen ? 1 : 0}" title="${a.unseen ? 'Mark as read' : 'Mark as unread'}" aria-label="${a.unseen ? 'Mark as read' : 'Mark as unread'}"><i data-lucide="${a.unseen ? 'mail-open' : 'mail'}"></i></button>` : ''}
                       <button type="button" class="ws-mini-btn${s.pinned ? ' is-pinned' : ''}" data-ws-pin-session="${esc(s.id)}:${s.pinned ? '0' : '1'}" title="${s.pinned ? 'Unpin' : 'Pin session'}" aria-label="Pin session"><i data-lucide="pin"></i></button>
                       <button type="button" class="ws-mini-btn" data-ws-rename-session="${esc(s.id)}" title="Rename session" aria-label="Rename session"><i data-lucide="pencil"></i></button>
                       <button type="button" class="ws-mini-btn" data-ws-fork-session="${esc(s.id)}" title="Fork session" aria-label="Fork session"><i data-lucide="git-branch"></i></button>
@@ -535,6 +540,16 @@
 
       treeEl.querySelectorAll('[data-ws-open-tasks]').forEach(el =>
         el.addEventListener('click', () => { this._wsForceDetail = true; }));
+
+      treeEl.querySelectorAll('[data-ws-toggle-read]').forEach(btn =>
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          btn.disabled = true;
+          const subject = btn.dataset.wsToggleRead;
+          if (btn.dataset.wsReadUnseen === '1') await this._attnMarkSeen([{ subject, revision: btn.dataset.wsReadRev }]);
+          else await this._attnMarkUnseen(subject);
+          await this.renderWorkspaces({ soft: true });
+        }));
 
       treeEl.querySelectorAll('[data-ws-pin-session]').forEach(btn =>
         btn.addEventListener('click', async (ev) => {
@@ -924,18 +939,10 @@
         const isActive = turn.status === 'pending' || turn.status === 'running';
         const skills = Array.isArray(turn.pstackSkills) ? turn.pstackSkills : [];
         const reasons = turn.pstackReasons || {};
-        const statusDot = turn.status === 'done' ? 'done'
-          : turn.status === 'failed' ? 'failed'
-          : turn.status === 'wait-input' ? 'wait-input'
-          : turn.status === 'paused' ? 'paused'
-          : 'in-progress';
-        const statusLabel = turn.status === 'done' ? 'Completed'
-          : turn.status === 'failed' ? 'Failed'
-          : turn.status === 'wait-input' ? 'Waiting for your input'
-          : turn.status === 'paused' ? 'Paused'
-          : turn.status === 'running' ? 'Working…'
-          : 'Queued…';
-
+        const a = turn.attention || { state: 'queued', line: '', unseen: false, reason: { kind: 'none' } };
+        const statusLabel = a.state === 'working' ? 'Working…'
+          : a.state === 'done' ? 'Completed'
+          : attnLabel(a.state);
         return `
           <article class="ws-turn" data-turn-id="${esc(turn.id)}">
             <div class="ws-turn-user">
@@ -952,8 +959,9 @@
             <div class="ws-turn-agent">
               <div class="ws-turn-agent-head">
                 <div class="ws-turn-agent-head-left">
-                  <span class="dsh-dot" data-state="${esc(statusDot)}"></span>
+                  ${attnGlyph(a.state, { unseen: a.unseen })}
                   <strong style="color:var(--dsw-label-primary)">${esc(statusLabel)}</strong>
+                  ${a.unseen && isLast ? '<span class="attn-new-tag">New</span>' : ''}
                   ${turn.agent ? `<span class="dsh-tag">${esc(shortAgent(turn.agent))}</span>` : ''}
                   ${turn.completedAt ? `<span>· ${esc(timeAgo(turn.completedAt))}</span>` : ''}
                 </div>
@@ -971,10 +979,7 @@
                   </div>
                   <pre class="dsh-terminal-body" id="ws-live-log">Waiting for agent output…</pre>
                 </div>` : ''}
-              ${turn.status === 'wait-input' ? `
-                <div class="dsh-callout is-warn">
-                  <strong>Agent asked for input.</strong> Reply in the session composer below to answer and resume automatically.
-                </div>` : ''}
+              ${this._wsTurnCalloutHTML(turn, a, isLast)}
               ${turn.response ? `<div class="ws-turn-markdown">${renderMarkdownSafe(turn.response)}</div>` : ''}
               ${(turn.outputs?.length || turn.artifacts?.length) ? `
                 <div class="dsh-chips">
@@ -986,7 +991,60 @@
       }).join('');
     },
 
+    /** The inline callout a turn's attention calls for (inline because the person must act or know why). */
+    _wsTurnCalloutHTML(turn, a, isLast) {
+      const r = a.reason || { kind: 'none' };
+      if (a.state === 'needs-you') {
+        const why = r.autoAnswer === 'escalated' ? ` Auto-answer handed this to you${r.escalateReason ? `: ${esc(r.escalateReason)}` : ''}.`
+          : r.autoAnswer === 'exhausted' ? ' Auto-answer used all its attempts.' : '';
+        return `<div class="dsh-callout is-attn" role="note">
+          ${attnGlyph('needs-you')}<div><strong>The agent asked for input.</strong> Reply in the session composer below to answer and resume automatically.${why}</div>
+        </div>`;
+      }
+      if (a.state === 'concerns') {
+        const gaps = Array.isArray(r.deliveryGaps) && r.deliveryGaps.length ? r.deliveryGaps : null;
+        return `<div class="dsh-callout is-warn" role="note">
+          ${attnGlyph('concerns')}
+          <div class="ws-callout-body">
+            <strong>Done with concerns.</strong>
+            ${gaps ? `<div>Not proven: ${gaps.map(g => `<span class="dsh-tag is-warn">${esc(g)}</span>`).join(' ')}</div>` : ''}
+            ${r.concerns ? `<div class="ws-callout-text">${esc(r.concerns)}</div>` : ''}
+            ${isLast ? `<div class="ws-callout-actions">
+              <button type="button" class="dsh-btn-ghost" data-ws-prove="${esc(turn.id)}">Ask the agent to prove it</button>
+              ${a.unseen && a.subject ? `<button type="button" class="dsh-btn-ghost" data-ws-accept="${esc(a.subject)}" data-ws-accept-rev="${esc(a.revision)}">Accept</button>` : ''}
+            </div>` : ''}
+          </div>
+        </div>`;
+      }
+      if (a.state === 'failed' && a.line) {
+        return `<div class="dsh-callout is-error" role="note">${attnGlyph('failed')}<div>${esc(a.line)}</div></div>`;
+      }
+      if (a.state === 'waiting') {
+        const next = r.nextCheckAt ? ` · next check ${esc(new Date(r.nextCheckAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}` : '';
+        return `<div class="dsh-callout is-info" role="note">${attnGlyph('waiting')}<div>${esc(a.line)}${next}</div></div>`;
+      }
+      return '';
+    },
+
     _wsBindTurnActions(turnsEl) {
+      turnsEl.querySelectorAll('[data-ws-prove]').forEach(btn =>
+        btn.addEventListener('click', () => {
+          const turn = (this._wsCurrentSession?.turns || []).find(t => t.id === btn.dataset.wsProve);
+          const r = turn?.attention?.reason || {};
+          const input = this.contentEl.querySelector('#ws-composer-input');
+          if (!input) return;
+          input.value = Array.isArray(r.deliveryGaps) && r.deliveryGaps.length
+            ? `Prove the unproven delivery stage(s): ${r.deliveryGaps.join(', ')}. For each, run the check and show the command and its observed output; fix anything that fails.`
+            : `Address these concerns and show evidence for each fix (command + observed output): ${r.concerns || ''}`;
+          input.focus();
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }));
+      turnsEl.querySelectorAll('[data-ws-accept]').forEach(btn =>
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          await this._attnMarkSeen([{ subject: btn.dataset.wsAccept, revision: btn.dataset.wsAcceptRev }]);
+          await this.renderWorkspaces({ soft: true });
+        }));
       turnsEl.querySelectorAll('[data-ws-starter]').forEach(btn =>
         btn.addEventListener('click', () => {
           const input = this.contentEl.querySelector('#ws-composer-input');

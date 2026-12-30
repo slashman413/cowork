@@ -27,7 +27,7 @@ const TASK_ID = 'c1ad4135-1152-4f90-a92b-19e94665eb5f';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
 const REPORT = '# Final Report\n\nall good\n';
 
-/** Load workspaces-view.js the way the browser does (classic script after app.js). */
+/** Load workspaces-view.js + attention-view.js the way the browser does (classic scripts after app.js, in index.html order). */
 function loadView() {
   const appSrc = fs.readFileSync(path.join(serverDir, 'public/js/app.js'), 'utf8');
   // Pull the globals workspaces-view.js relies on from app.js itself, so the
@@ -47,8 +47,13 @@ function loadView() {
   ].join('\n');
   const ctx: any = { window: {}, document: {}, localStorage: { getItem: () => null, setItem() {} }, console };
   vm.createContext(ctx);
+  // In the browser `window` IS the global, so window.attnGlyph etc. (set by
+  // attention-view.js) resolve as bare names inside workspaces-view.js.
+  ctx.window = ctx;
   vm.runInContext(`${prelude}\nclass App {}\nfunction shortAgent(a) { return a; }\nthis.App = App;`, ctx);
-  vm.runInContext(fs.readFileSync(path.join(serverDir, 'public/js/workspaces-view.js'), 'utf8'), ctx);
+  for (const f of ['public/js/workspaces-view.js', 'public/js/attention-view.js']) {
+    vm.runInContext(fs.readFileSync(path.join(serverDir, f), 'utf8'), ctx);
+  }
   return ctx.App.prototype;
 }
 
@@ -61,7 +66,7 @@ const attr = (tag: string, name: string) => {
 /** Render one completed turn and return its file chips (<a> tags) keyed by label. */
 function renderChips(outputs: string[], artifacts: string[]) {
   const proto = loadView();
-  const html: string = proto._wsTurnsHTML.call({}, {
+  const html: string = proto._wsTurnsHTML.call(Object.create(proto), {
     turns: [{ id: 't1', index: 1, status: 'done', taskId: TASK_ID, prompt: 'p', createdAt: new Date().toISOString(), outputs, artifacts }],
   }, { name: 'P' });
   return [...html.matchAll(/<a class="dsh-tag[^>]*>[^<]*<\/a>/g)].map(m => m[0]);
