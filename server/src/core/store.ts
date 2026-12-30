@@ -951,7 +951,8 @@ export class Store {
         dup.completedAt = new Date().toISOString();
         dup.result = `SUPERSEDED: duplicate queued run of recurring task ${pid}. Run ${keeper.id} (${keeper.status}) covers this cycle. Closed without running so the backlog doesn't flood the agents.`;
         dup.context = { ...(dup.context || {}), supersededBy: keeper.id };
-        this.saveTask(dup);
+        // Written directly (like completeTask): taskCompleted is the one event for a finish.
+        this.writeTaskFile(this.resolveTaskFile(dup.id) || `${dup.id}.json`, dup);
         this.eventBus.emitTaskCompleted(dup);
         closed.push(dup);
       }
@@ -1294,6 +1295,10 @@ export class Store {
     delete ctx.remoteWaitSince;
     delete ctx.ranPersona; delete ctx.ranDivision; delete ctx.ranAgent; delete ctx.isRoster; delete ctx.liveAgent; delete ctx.liveThinking;
     delete ctx.specVerdict; delete ctx.specFindings;
+    // The previous run's outcome flags must not outlive it: a re-run that later
+    // completes without a STATUS footer would otherwise still read as BLOCKED /
+    // DONE_WITH_CONCERNS (core/attention.ts derives state from these).
+    for (const k of ['resultStatus', 'qualityFlag', 'concerns', 'deliveryGaps', 'unaccountedFailedDeps', 'blockedReason', 'hasEvidence', 'backgroundWait']) delete ctx[k];
 
     task.context = ctx;
     task.status = 'pending';
@@ -1875,7 +1880,11 @@ export class Store {
     const from = this.readTaskFile(file)?.status;
     this.writeTaskFile(file, task);
     if (from && (opts.notify === 'always' || from !== task.status)) {
-      this.eventBus?.emitTaskUpdated?.(task, from);
+      // The write already happened; a failing listener (e.g. a session file that
+      // cannot be saved) must not turn a persisted change into a thrown error in
+      // dispatcher code that never expected saveTask to fail.
+      try { this.eventBus?.emitTaskUpdated?.(task, from); }
+      catch (e) { console.error(`Store: a taskUpdated listener failed for task ${task.id}:`, e); }
     }
   }
 
@@ -2029,7 +2038,11 @@ export class Store {
       attempts: 0,
       remoteWaitSince: undefined,
       awaitingInput: true,
-      inputQuestions: qs
+      inputQuestions: qs,
+      // A new question round: attention keys its seen marks on it, so the same
+      // questions asked again later read as unread on the dashboard. (Chat keeps
+      // keying on the question text plus its own re-arm, see chat/service.ts.)
+      awaitingInputAt: new Date().toISOString()
     };
     this.saveTask(task, { notify: 'always' });   // taskUpdated: sessions/chat/dashboard learn of the question now
     return task;

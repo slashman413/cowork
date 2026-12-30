@@ -34,6 +34,7 @@ import {
   type ResolvedPstackSkill,
 } from './pstack-gates.js';
 import { deliveryContext, parseDeliveryPolicy, parseSessionDelivery, resolveDeliveryPolicy } from './delivery.js';
+import { attentionView, rollupAttention, type AttentionState, type AttentionView, type SeenCheck } from './attention.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_COWORK_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -54,8 +55,27 @@ export interface WorkspaceWithStats extends Workspace {
     agent?: string;
     pstackSkills: string[];
     updatedAt: string;
+    /** Read-model only (computed on read from the last turn's task + seen marks). */
+    attention: SessionAttentionSummary;
   }>;
+  /** Most urgent attention state across the listed, non-archived sessions. */
+  attention: AttentionState;
+  /** Sessions whose latest result has not been seen yet. */
+  unseenCount: number;
 }
+
+/** The compact attention a session row carries in workspace listings. */
+export interface SessionAttentionSummary {
+  state: AttentionState;
+  line: string;
+  unseen: boolean;
+}
+
+/** GET /api/sessions/:id — a session with attention on it and on every turn (never persisted). */
+export type WorkspaceSessionView = WorkspaceSession & {
+  attention: AttentionView;
+  turns: Array<SessionTurn & { attention: AttentionView }>;
+};
 
 export interface CreateWorkspaceInput {
   name?: string;
@@ -208,12 +228,26 @@ const DETACH_CONTEXT_KEYS = ['workspaceId', 'workspaceName', 'workspacePath', 's
 const SESSION_CONTEXT_KEYS = ['sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex'];
 const DELETED_TASK_NOTE = '_The task for this turn was deleted before it finished. Send a new message to continue the session._';
 
+/** A turn whose task is gone keeps its recorded outcome; nothing about it is new. */
+function turnOnlyAttention(turn: SessionTurn): AttentionView {
+  const state: AttentionState = turn.status === 'failed' ? 'failed'
+    : turn.status === 'done' ? 'done'
+    : turn.status === 'running' ? 'working'
+    : turn.status === 'wait-input' ? 'needs-you'
+    : turn.status === 'paused' ? 'paused'
+    : 'queued';
+  return { state, reason: { kind: 'none' }, line: '', revision: `turn:${turn.status}`, notable: false, unseen: false };
+}
+
 export class Workspaces {
   private readonly dir: string;
   private readonly sessionsDir: string;
   private readonly store: Store;
   private readonly eventBus: EventBus;
   private readonly repoRoot: string;
+  /** Read-only view of AttentionLedger (set by index.ts); absent → nothing reads as unseen. */
+  private seen?: SeenCheck;
+  private maxAutoAnswers?: () => number | undefined;
 
   constructor(
     workspacesDir: string,
@@ -243,6 +277,67 @@ export class Workspaces {
 
   public getRepoRoot(): string {
     return this.repoRoot;
+  }
+
+  /** Wire the seen marks in (AttentionLedger stays their only owner; this only reads),
+   *  plus the auto-answer cap so "auto-answer gave up" reads the same as in /api/attention. */
+  public setSeenCheck(check: SeenCheck, opts: { maxAutoAnswers?: () => number | undefined } = {}): void {
+    this.seen = check;
+    this.maxAutoAnswers = opts.maxAutoAnswers;
+  }
+
+  /** Ids of archived sessions (AttentionService leaves their results out of Needs-you). */
+  public archivedSessionIds(): Set<string> {
+    return new Set(this.readAllSessionsRaw().filter(s => s.archived).map(s => s.id));
+  }
+
+  // ── Attention read-model (core/attention.ts; computed on read, never persisted) ──
+
+  private lookupTask = (id: string) => this.store.getTask(id);
+
+  public turnAttention(turn: SessionTurn): AttentionView {
+    const task = turn.taskId ? this.store.getTask(turn.taskId) : null;
+    return task ? attentionView(task, this.lookupTask, this.seen, { maxAutoAnswers: this.maxAutoAnswers?.() }) : turnOnlyAttention(turn);
+  }
+
+  /** A session reads as its LAST turn: earlier turns' results are superseded by the conversation. */
+  public sessionAttention(session: WorkspaceSession): AttentionView {
+    const last = session.turns[session.turns.length - 1];
+    if (session.archived || !last) {
+      return { state: 'done', reason: { kind: 'none' }, line: '', revision: 'session:idle', notable: false, unseen: false };
+    }
+    return this.turnAttention(last);
+  }
+
+  /** A session with attention on it and every turn — for API responses only. */
+  public sessionView(session: WorkspaceSession): WorkspaceSessionView {
+    const turns = session.turns.map(t => ({ ...t, attention: this.turnAttention(t) }));
+    const last = turns[turns.length - 1];
+    return { ...session, turns, attention: session.archived || !last ? this.sessionAttention(session) : last.attention };
+  }
+
+  /** One row of a workspace listing (shared by listWorkspaces and getWorkspaceDetail). */
+  private sessionSummary(s: WorkspaceSession): WorkspaceWithStats['sessions'][number] {
+    const last = s.turns[s.turns.length - 1];
+    const a = this.sessionAttention(s);
+    return {
+      id: s.id,
+      title: s.title,
+      status: s.status,
+      pinned: s.pinned,
+      archived: s.archived,
+      turnCount: s.turns.length,
+      activeTaskId: s.activeTaskId,
+      agent: s.agent,
+      pstackSkills: last?.pstackSkills || [],
+      updatedAt: s.updatedAt,
+      attention: { state: a.state, line: a.line, unseen: a.unseen },
+    };
+  }
+
+  private sessionRollup(rows: WorkspaceWithStats['sessions']): { attention: AttentionState; unseenCount: number } {
+    const live = rows.filter(r => !r.archived);
+    return { attention: rollupAttention(live.map(r => r.attention.state)), unseenCount: live.filter(r => r.attention.unseen).length };
   }
 
   private workspaceFile(id: string): string {
@@ -439,27 +534,15 @@ export class Workspaces {
       const wsTasks = tasksByWs.get(ws.id) || [];
       const openTaskCount = wsTasks.filter(t => OPEN_TASK_STATUSES.has(t.status)).length;
       const activeSessionCount = sessions.filter(s => s.status === 'working' || s.status === 'wait-input').length;
+      const rows = sessions.map(s => this.sessionSummary(s));
       return {
         ...ws,
         sessionCount: sessions.length,
         activeSessionCount,
         taskCount: wsTasks.length,
         openTaskCount,
-        sessions: sessions.map(s => {
-          const last = s.turns[s.turns.length - 1];
-          return {
-            id: s.id,
-            title: s.title,
-            status: s.status,
-            pinned: s.pinned,
-            archived: s.archived,
-            turnCount: s.turns.length,
-            activeTaskId: s.activeTaskId,
-            agent: s.agent,
-            pstackSkills: last?.pstackSkills || [],
-            updatedAt: s.updatedAt,
-          };
-        }),
+        sessions: rows,
+        ...this.sessionRollup(rows),
       };
     });
   }
@@ -485,27 +568,15 @@ export class Workspaces {
     const tasks = this.listWorkspaceTasks(ws.id);
     const openTaskCount = tasks.filter(t => OPEN_TASK_STATUSES.has(t.status)).length;
     const activeSessionCount = sessions.filter(s => s.status === 'working' || s.status === 'wait-input').length;
+    const rows = sessions.map(s => this.sessionSummary(s));
     return {
       ...ws,
       sessionCount: sessions.length,
       activeSessionCount,
       taskCount: tasks.length,
       openTaskCount,
-      sessions: sessions.map(s => {
-        const last = s.turns[s.turns.length - 1];
-        return {
-          id: s.id,
-          title: s.title,
-          status: s.status,
-          pinned: s.pinned,
-          archived: s.archived,
-          turnCount: s.turns.length,
-          activeTaskId: s.activeTaskId,
-          agent: s.agent,
-          pstackSkills: last?.pstackSkills || [],
-          updatedAt: s.updatedAt,
-        };
-      }),
+      sessions: rows,
+      ...this.sessionRollup(rows),
       tasks,
     };
   }

@@ -65,11 +65,16 @@ function writePortalServices(services: unknown): void {
   fs.writeFileSync(file, JSON.stringify(doc, null, 2) + '\n');
 }
 
-export function createApiRouter(store: Store, eventBus: EventBus): Router {
+export function createApiRouter(store: Store, eventBus: EventBus, opts: { attentionCounts?: () => { needsYou: number; unseen: number } | undefined } = {}): Router {
   const router = Router();
 
   router.get('/status', (req, res) => {
-    res.json(store.getDashboard());
+    const data = store.getDashboard();
+    // Attention Hub: "needs you" (questions + goals that need a person) and unseen results.
+    let attn: { needsYou: number; unseen: number } | undefined;
+    try { attn = opts.attentionCounts?.(); } catch (e) { console.error('status: attention counts failed:', e); }
+    if (attn) data.inboxSummary = { ...data.inboxSummary, needsYou: attn.needsYou, unseen: attn.unseen };
+    res.json(data);
   });
 
   /** rerun / reassign / continue take an optional { thinking } for the coming run. */

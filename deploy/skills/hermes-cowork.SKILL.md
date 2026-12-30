@@ -108,7 +108,7 @@ capabilities AND agents (model specs), dispatch cross-platform tasks, heartbeat,
 | GET | `/api/config` | Current configuration |
 | GET | `/api/events` | SSE event stream (real-time) |
 
-SSE event types are camelCase: `agentRegistered`, `taskCreated`, `taskClaimed`,
+SSE event types are camelCase: `agentRegistered`, `taskCreated`, `taskUpdated`, `taskClaimed`,
 `taskCompleted`, `heartbeat`.
 
 ### Web Dashboard
