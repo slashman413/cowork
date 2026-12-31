@@ -19,7 +19,7 @@ import express from 'express';
 // every URL a click on a chip opens (the href, and the URL the in-app viewer
 // builds from the data-* attributes the same way App.openMarkdownModal /
 // openMediaModal do), and fetches it from Express routes registered with the
-// same path patterns index.ts uses (asserted against the index.ts source below).
+// same path patterns the server uses (asserted against the task-file-routes.ts source below).
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(here, '../..');
@@ -98,10 +98,10 @@ before(async () => {
   fs.writeFileSync(path.join(taskDir, 'outputs', 'screenshots', 'roche-limit-approach.png'), PNG);
   fs.writeFileSync(path.join(taskDir, 'notes.md'), '# notes\n');
 
-  // The route patterns must be the ones index.ts registers.
-  const indexSrc = fs.readFileSync(path.join(serverDir, 'src/index.ts'), 'utf8');
+  // The route patterns must be the ones the server registers.
+  const routesSrc = fs.readFileSync(path.join(serverDir, 'src/core/task-file-routes.ts'), 'utf8');
   for (const route of ['/api/outputs/:taskId/*file', '/api/artifacts/:taskId/*file']) {
-    assert.ok(indexSrc.includes(`app.get('${route}'`), `index.ts no longer serves ${route}`);
+    assert.ok(routesSrc.includes(`app.get('${route}'`), `the server no longer serves ${route}`);
   }
   const serve = (sub: string): express.RequestHandler => (req, res) => {
     const dir = path.resolve(tmp, path.basename(String(req.params.taskId)), sub);

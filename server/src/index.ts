@@ -37,8 +37,8 @@ import { controlService } from './core/service-control.js';
 import { getObsidianVault } from './core/obsidian.js';
 import { formatStartupBanner } from './cli/banner.js';
 import { normalizeRecurrence, nextRunAt } from './core/recurrence.js';
-import { OUTPUTS_SUBDIR } from './core/artifact-lint.js';
 import { registerInboxArtifactRoutes } from './core/inbox-artifact-route.js';
+import { registerTaskFileRoutes } from './core/task-file-routes.js';
 import { sharedIntegrations, defaultAuditTargets, defaultWrapAgent } from './core/integrations.js';
 import { IntegrationJobs, DEFAULT_ADVISE_CHAIN } from './core/integration-jobs.js';
 import { preferAvailable, runnableLocalAgents } from './core/agent-availability.js';
@@ -838,142 +838,7 @@ async function main() {
   // The Projects view links turn outputs/artifacts under /api/inbox/:id/artifacts/…
   registerInboxArtifactRoutes(app, artifactsRoot);
 
-  // `skipTop` names top-level entries to leave out (the artifacts listing skips
-  // outputs/, which is served on its own by the /api/outputs routes).
-  function listFilesRecursive(dir: string, base = '', skipTop: string[] = []): string[] {
-    let results: string[] = [];
-    try {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.name.startsWith('.') || entry.name === '__pycache__') continue;
-        if (!base && skipTop.includes(entry.name)) continue;
-        const rel = base ? `${base}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) {
-          results.push(...listFilesRecursive(path.join(dir, entry.name), rel));
-        } else if (entry.isFile()) {
-          results.push(rel);
-        }
-      }
-    } catch {}
-    return results.sort();
-  }
-
-  app.get('/api/artifacts/:taskId', (req, res) => {
-    const dir = path.join(artifactsRoot, path.basename(req.params.taskId));
-    if (!fs.existsSync(dir)) return res.json([]);
-    res.json(listFilesRecursive(dir, '', [OUTPUTS_SUBDIR]));
-  });
-  app.get('/api/artifacts/:taskId/*file', (req, res) => {
-    const taskId = path.basename(req.params.taskId);
-    const rawFile = Array.isArray(req.params.file) ? req.params.file.join('/') : String(req.params.file || '');
-    const taskDir = path.resolve(artifactsRoot, taskId);
-    const file = path.resolve(taskDir, rawFile);
-
-    // Path traversal guard: must be strictly inside taskDir
-    if (!file.startsWith(taskDir + path.sep)) {
-      return res.status(403).json({ error: 'forbidden' });
-    }
-
-    // The dashboard opens a task's RESULT in the markdown viewer via the artifacts
-    // route with the synthetic name "result.md". The local dispatcher writes a real
-    // result.md to the artifacts dir, so prefer that on disk; but for tasks with no
-    // file (remote agents, older runs) fall back to the task record's result text
-    // rather than 404ing the chip.
-    if (rawFile === 'result.md' && !fs.existsSync(file)) {
-      const task = store.getTask(taskId);
-      if (task && task.result) {
-        res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-        res.setHeader('Content-Disposition', 'attachment; filename="result.md"');
-        return res.send(`# ${task.title || task.id}\n\n${task.result}\n`);
-      }
-    }
-    if (!fs.existsSync(file)) return res.status(404).json({ error: 'not found' });
-
-    let st: fs.Stats;
-    try {
-      st = fs.statSync(file);
-    } catch {
-      return res.status(404).json({ error: 'not found' });
-    }
-    if (!st.isFile()) return res.status(400).json({ error: 'not a file' });
-
-    // ?inline=1 serves without Content-Disposition: attachment, so <video>/<img>
-    // on a page play in place (send() handles Range for seeking).
-    if (req.query.inline === '1') return res.sendFile(file);
-    res.download(file, path.basename(file), (err) => {
-      if (err && !res.headersSent) {
-        res.status(500).json({ error: 'download failed' });
-      }
-    });
-  });
-  // Upload — a REMOTE agent client pushes each file it produced into the task's
-  // artifacts dir (the local dispatcher collects them from disk instead). Raw
-  // binary body so any size/type streams; path-guarded; stamps task.artifacts so
-  // the inbox card lists it, and /api/artifacts/:taskId already serves it live.
-  app.post('/api/artifacts/:taskId/*file', express.raw({ type: '*/*', limit: '256mb' }), (req, res) => {
-    try {
-      const taskId = path.basename(req.params.taskId);
-      const rawFile = Array.isArray(req.params.file) ? req.params.file.join('/') : String(req.params.file || '');
-      if (!rawFile || rawFile === '.' || rawFile === '..') throw new Error('invalid filename');
-      const taskDir = path.resolve(artifactsRoot, taskId);
-      const dest = path.resolve(taskDir, rawFile);
-      if (!dest.startsWith(taskDir + path.sep)) throw new Error('path escape');
-      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
-      if (!body.length) throw new Error('empty body');
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, body);
-      const task = store.getTask(taskId);
-      if (task) {
-        task.artifacts = [...new Set([...(task.artifacts || []), rawFile])];
-        store.saveTask(task);
-      }
-      res.json({ ok: true, taskId, file: rawFile, bytes: body.length });
-    } catch (e: any) { res.status(400).json({ error: e.message }); }
-  });
-
-  // ── Task OUTPUTS (final deliverables in artifacts/<id>/outputs/) ───────────
-  // Same layout + guards as the artifacts routes; the dashboard lists these in
-  // their own OUTPUTS section, after RESULT and before the working ARTIFACTS.
-  const outputsDir = (taskId: string) => path.resolve(artifactsRoot, path.basename(taskId), OUTPUTS_SUBDIR);
-  app.get('/api/outputs/:taskId', (req, res) => {
-    const dir = outputsDir(req.params.taskId);
-    if (!fs.existsSync(dir)) return res.json([]);
-    res.json(listFilesRecursive(dir));
-  });
-  app.get('/api/outputs/:taskId/*file', (req, res) => {
-    const dir = outputsDir(req.params.taskId);
-    const rawFile = Array.isArray(req.params.file) ? req.params.file.join('/') : String(req.params.file || '');
-    const file = path.resolve(dir, rawFile);
-    if (!file.startsWith(dir + path.sep)) return res.status(403).json({ error: 'forbidden' });
-    let st: fs.Stats;
-    try { st = fs.statSync(file); } catch { return res.status(404).json({ error: 'not found' }); }
-    if (!st.isFile()) return res.status(400).json({ error: 'not a file' });
-    if (req.query.inline === '1') return res.sendFile(file);
-    res.download(file, path.basename(file), (err) => {
-      if (err && !res.headersSent) res.status(500).json({ error: 'download failed' });
-    });
-  });
-  // Upload — a REMOTE agent client pushes each file from its outputs/ folder.
-  app.post('/api/outputs/:taskId/*file', express.raw({ type: '*/*', limit: '256mb' }), (req, res) => {
-    try {
-      const taskId = path.basename(req.params.taskId);
-      const rawFile = Array.isArray(req.params.file) ? req.params.file.join('/') : String(req.params.file || '');
-      if (!rawFile || rawFile === '.' || rawFile === '..') throw new Error('invalid filename');
-      const dir = outputsDir(taskId);
-      const dest = path.resolve(dir, rawFile);
-      if (!dest.startsWith(dir + path.sep)) throw new Error('path escape');
-      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
-      if (!body.length) throw new Error('empty body');
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, body);
-      const task = store.getTask(taskId);
-      if (task) {
-        task.outputs = [...new Set([...(task.outputs || []), rawFile])];
-        store.saveTask(task);
-      }
-      res.json({ ok: true, taskId, file: rawFile, bytes: body.length });
-    } catch (e: any) { res.status(400).json({ error: e.message }); }
-  });
+  registerTaskFileRoutes(app, artifactsRoot, store);
 
   // ── Task INPUT files (a person attaches files for the agent to read) ───────
   // Staging upload: raw binary body, filename via ?name= (or X-Upload-Filename).
@@ -988,38 +853,6 @@ async function main() {
       res.status(201).json(out);
     } catch (e: any) { res.status(400).json({ error: e.message }); }
   });
-  // List / download a task's attached input files (path-guarded in the store).
-  app.get('/api/inputs/:taskId', (req, res) => res.json(store.listInputs(req.params.taskId)));
-  app.get('/api/inputs/:taskId/*file', (req, res) => {
-    const rawFile = Array.isArray(req.params.file) ? req.params.file.join('/') : String(req.params.file || '');
-    // The dashboard opens a task's own brief in the markdown viewer via the
-    // inputs route with the synthetic name "description.md" — serve it straight
-    // from the task record rather than requiring a real file on disk.
-    if (rawFile === 'description.md') {
-      const task = store.getTask(req.params.taskId);
-      if (task && task.description) {
-        res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-        res.setHeader('Content-Disposition', 'attachment; filename="description.md"');
-        return res.send(task.description);
-      }
-    }
-    const file = store.inputFilePath(req.params.taskId, rawFile);
-    if (!file) return res.status(404).json({ error: 'not found' });
-    // ?inline=1 lets the session transcript show attached images as thumbnails.
-    // Inputs are person-uploaded, so sandbox the response: an uploaded SVG/HTML
-    // opened inline cannot run script against the dashboard origin.
-    if (req.query.inline === '1') {
-      res.setHeader('Content-Security-Policy', 'sandbox');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      return res.sendFile(file);
-    }
-    res.download(file, path.basename(file), (err) => {
-      if (err && !res.headersSent) {
-        res.status(500).json({ error: 'download failed' });
-      }
-    });
-  });
-
   // ── Agents registry (worker profiles with an ordered agent chain) ──────────
   app.get('/api/roles-config', (_req, res) => res.json(config.orchestration.roleChains || {}));
 
