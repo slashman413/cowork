@@ -6,8 +6,11 @@ This document defines the conventions and schemas used by the Cowork MCP Server
 for multi-platform agent coordination.
 
 > **Executing a task?** The binding operating rules are in **[CONVENTIONS.md](CONVENTIONS.md)** —
-> they are injected into every dispatched prompt. Task output goes to
-> `artifacts/<task-id>/`; there is no separate report store.
+> they are injected into every dispatched prompt. Task-scoped output goes to
+> `$COWORK_ARTIFACTS_DIR` (`<paths.artifacts>/<task-id>/`, deleted with the task);
+> long-lived scripts, pipelines, and state go to `$COWORK_PROJECT_DIR`
+> (`<paths.projects>/<project-id>/`, or `<paths.projects>/shared/` without a project),
+> which survives task and session deletion. There is no separate report store.
 
 ---
 
@@ -247,5 +250,6 @@ no `agent_disconnected` event — a client that stops heartbeating is pruned sil
 | GET | `/api/roster` | Personas (query: division, search) |
 | GET | `/api/roster/divisions` | Division metadata |
 
+| GET | `/api/projects` | List projects (alias of `/api/workspaces`; all `/api/projects/*` routes alias `/api/workspaces/*`) |
 | GET | `/api/config` | Current configuration |
 | GET | `/api/events` | SSE event stream |

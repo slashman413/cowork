@@ -27,6 +27,10 @@ workflow-runs/
 # state — same class as inbox/ and workflow-runs/, and they carry private goal
 # context (tokens paths, revenue targets). Never commit them.
 goals/
+# Projects & continuous sessions (projects/<id>.json, sessions/, persistent files)
+# and their pre-2027 workspaces/ folder — per-server runtime state, never commit.
+projects/
+workspaces/
 # Voice-assistant sessions (voice-sessions/<id>.json) — per-server runtime state
 # carrying private idea transcripts. Never commit them.
 voice-sessions/

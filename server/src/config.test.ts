@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -83,6 +83,36 @@ test('loadConfig: legacy integrations.root without paths.integrations is honoure
     assert.equal(c.paths.integrations, '/legacy/int');
     assert.equal(c.integrations?.root, '/legacy/int');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+/** paths.projects names the project store; paths.workspaces is its pre-2027 name. */
+async function projectsPathFor(paths: Record<string, string>): Promise<string> {
+  const dir = withConfig({ paths });
+  try {
+    const { loadConfig } = await import('./config.js');
+    return loadConfig().paths.projects;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('loadConfig: paths.projects is used, and wins over the legacy paths.workspaces', async () => {
+  assert.equal(await projectsPathFor({ projects: '/srv/projects' }), '/srv/projects');
+  assert.equal(await projectsPathFor({ projects: '/srv/projects', workspaces: '/srv/old' }), '/srv/projects');
+});
+
+test('loadConfig: a config that only has paths.workspaces keeps its project store', async () => {
+  assert.equal(await projectsPathFor({ workspaces: '/srv/old' }), '/srv/old');
+});
+
+test('loadConfig: with neither key, projects/ sits beside inbox unless only a legacy workspaces/ exists', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cowork-state-'));
+  try {
+    const inbox = join(root, 'inbox');
+    assert.equal(await projectsPathFor({ inbox }), join(root, 'projects'), 'fresh install');
+    mkdirSync(join(root, 'workspaces'));
+    assert.equal(await projectsPathFor({ inbox }), join(root, 'workspaces'), 'existing records are not orphaned by an upgrade');
+    mkdirSync(join(root, 'projects'));
+    assert.equal(await projectsPathFor({ inbox }), join(root, 'projects'), 'after the move');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('loadConfig: PORT env var overrides default port, and COWORK_PORT takes precedence over PORT', async () => {

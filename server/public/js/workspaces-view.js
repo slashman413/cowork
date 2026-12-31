@@ -1,16 +1,16 @@
 /**
- * Workspaces & Continuous Working Sessions (#workspaces) — DSH Web UX.
+ * Projects & Continuous Working Sessions (#projects) — DSH Web UX.
  *
  * Mirrors dsh-web's workspace tree + continuous working session stream, layered
  * directly on top of Cowork tasks with automatic vendored pstack skill injection.
  *
  * Routes:
- *   #workspaces                                — workspace navigator + active session
- *   #workspaces/new                            — inline New Workspace form
- *   #workspaces/<wsId>                         — active workspace (last/first session or tasks)
- *   #workspaces/<wsId>/tasks                   — workspace-scoped task management
- *   #workspaces/<wsId>/settings                — workspace settings & pstack skill config
- *   #workspaces/<wsId>/sessions/<sessionId>    — continuous working session view
+ *   #projects                                — workspace navigator + active session
+ *   #projects/new                            — inline New Workspace form
+ *   #projects/<wsId>                         — active workspace (last/first session or tasks)
+ *   #projects/<wsId>/tasks                   — workspace-scoped task management
+ *   #projects/<wsId>/settings                — workspace settings & pstack skill config
+ *   #projects/<wsId>/sessions/<sessionId>    — continuous working session view
  *
  * Loaded after app.js; extends App.prototype.
  */
@@ -122,7 +122,7 @@
     _parseWorkspacesHash() {
       const raw = (window.location.hash || '').replace(/^#/, '');
       const parts = raw.split('/').map(p => decodeURIComponent(p));
-      if (parts[0] !== 'workspaces') return { mode: 'root' };
+      if (parts[0] !== 'projects') return { mode: 'root' };
       if (parts[1] === 'new') return { mode: 'new-workspace' };
       if (!parts[1]) return { mode: 'root' };
       const workspaceId = parts[1];
@@ -135,7 +135,7 @@
     _wsScheduleRefresh() {
       clearTimeout(this._wsRefreshTimer);
       this._wsRefreshTimer = setTimeout(() => {
-        if (this.currentPage?.type !== 'workspaces') return;
+        if (this.currentPage?.type !== 'projects') return;
         const el = document.activeElement;
         const typing = !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable);
         if (typing) {
@@ -220,7 +220,7 @@
       this._wsMode = activeMode;
       if (activeWsId) this._saveWsPrefs({ lastWorkspaceId: activeWsId, ...(activeSessionId ? { lastSessionId: activeSessionId } : {}) });
 
-      // Mobile master-detail mode: show navigator list on bare #workspaces when narrow,
+      // Mobile master-detail mode: show navigator list on bare #projects when narrow,
       // and show detail pane when a specific workspace/session/new-workspace route is opened.
       const isNarrow = window.innerWidth <= 960;
       const mobilePane = (route.mode === 'root' && isNarrow && this._wsCache.length > 0 && !this._wsForceDetail)
@@ -243,14 +243,14 @@
       }
 
       const activeWs = this._wsFind(activeWsId);
-      const pageEl = this.contentEl.querySelector('#workspaces-page');
+      const pageEl = this.contentEl.querySelector('#projects-page');
       // A full rebuild replaces the rail; carry its scroll position over so an
       // action in the tree (new session, delete, …) does not jump back to the top.
       // (A soft render keeps the rail, so its scroll position stays as it is.)
       const railTop = pageEl?.querySelector('.ws-nav-scroll')?.scrollTop || 0;
       if (!pageEl || !soft) {
         this.contentEl.innerHTML = `
-          <div class="dsh-page ws-page" id="workspaces-page" data-mode="${mobilePane}">
+          <div class="dsh-page ws-page" id="projects-page" data-mode="${mobilePane}">
             <aside class="ws-nav-pane" aria-label="Projects and sessions">
               <div class="ws-nav-head">
                 <div class="dsh-page-heading">
@@ -293,14 +293,14 @@
             <section class="ws-main-pane" id="ws-main-pane" aria-label="Active project"></section>
           </div>`;
 
-        this._dshAttachSplitHandle(this.contentEl.querySelector('#workspaces-page'), 'cowork-ws-nav-w');
+        this._dshAttachSplitHandle(this.contentEl.querySelector('#projects-page'), 'cowork-ws-nav-w');
 
         this.contentEl.querySelector('#ws-new-btn')?.addEventListener('click', () => {
           this._wsForceDetail = true;
-          location.hash = '#workspaces/new';
+          location.hash = '#projects/new';
         });
 
-        const root = this.contentEl.querySelector('#workspaces-page');
+        const root = this.contentEl.querySelector('#projects-page');
         const searchEl = root.querySelector('#ws-search-input');
         const clearBtn = root.querySelector('#ws-search-clear');
         const searchMenu = root.querySelector('#ws-search-menu');
@@ -466,7 +466,7 @@
                 ${!sessions.length ? `<button type="button" class="ws-tree-tasks-link" data-ws-new-session="${esc(ws.id)}" style="border:0;background:transparent;width:100%;text-align:left">
                   <span class="ws-tree-tasks-link-left"><i data-lucide="message-square"></i><span>Start first session…</span></span>
                 </button>` : ''}
-                <a class="ws-tree-tasks-link${isWsActive && this._wsMode === 'tasks' ? ' is-selected' : ''}" href="#workspaces/${enc(ws.id)}/tasks" data-ws-open-tasks="${esc(ws.id)}">
+                <a class="ws-tree-tasks-link${isWsActive && this._wsMode === 'tasks' ? ' is-selected' : ''}" href="#projects/${enc(ws.id)}/tasks" data-ws-open-tasks="${esc(ws.id)}">
                   <span class="ws-tree-tasks-link-left"><i data-lucide="inbox"></i><span>Tasks</span></span>
                   <span class="ws-count-pill">${ws.taskCount || 0}</span>
                 </a>
@@ -479,7 +479,7 @@
 
     _wsBindTree(treeEl) {
       treeEl.querySelectorAll('[data-ws-open-new]').forEach(btn =>
-        btn.addEventListener('click', () => { this._wsForceDetail = true; location.hash = '#workspaces/new'; }));
+        btn.addEventListener('click', () => { this._wsForceDetail = true; location.hash = '#projects/new'; }));
 
       treeEl.querySelectorAll('[data-ws-collapse]').forEach(btn =>
         btn.addEventListener('click', (ev) => {
@@ -500,9 +500,9 @@
           const ws = this._wsFind(id);
           this._wsForceDetail = true;
           if (ws?.sessions?.length) {
-            location.hash = `#workspaces/${enc(id)}/sessions/${enc(ws.sessions[0].id)}`;
+            location.hash = `#projects/${enc(id)}/sessions/${enc(ws.sessions[0].id)}`;
           } else {
-            location.hash = `#workspaces/${enc(id)}/tasks`;
+            location.hash = `#projects/${enc(id)}/tasks`;
           }
         }));
 
@@ -514,7 +514,7 @@
           try {
             const out = await this.api.post(`/workspaces/${enc(wsId)}/sessions`, { title: 'New session' });
             this._wsForceDetail = true;
-            location.hash = `#workspaces/${enc(wsId)}/sessions/${enc(out.session.id)}`;
+            location.hash = `#projects/${enc(wsId)}/sessions/${enc(out.session.id)}`;
             await this.renderWorkspaces();
           } catch (err) {
             btn.disabled = false;
@@ -526,7 +526,7 @@
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           this._wsForceDetail = true;
-          location.hash = `#workspaces/${enc(btn.dataset.wsSettings)}/settings`;
+          location.hash = `#projects/${enc(btn.dataset.wsSettings)}/settings`;
         }));
 
       treeEl.querySelectorAll('[data-ws-open-session]').forEach(el =>
@@ -534,7 +534,7 @@
           if (ev.target.closest('button')) return;
           const [wsId, sessId] = el.dataset.wsOpenSession.split(':');
           this._wsForceDetail = true;
-          location.hash = `#workspaces/${enc(wsId)}/sessions/${enc(sessId)}`;
+          location.hash = `#projects/${enc(wsId)}/sessions/${enc(sessId)}`;
         }));
 
       treeEl.querySelectorAll('[data-ws-open-tasks]').forEach(el =>
@@ -591,7 +591,7 @@
             const forked = await this.api.post(`/sessions/${enc(sessId)}/fork`, {});
             this.toast('session forked', forked.title);
             this._wsForceDetail = true;
-            location.hash = `#workspaces/${enc(forked.workspaceId)}/sessions/${enc(forked.id)}`;
+            location.hash = `#projects/${enc(forked.workspaceId)}/sessions/${enc(forked.id)}`;
             await this.renderWorkspaces();
           } catch (err) { this.toast('error', err.message); }
         }));
@@ -609,7 +609,7 @@
               ? `${out?.deletedTasks ?? 0} child task(s) deleted`
               : `${out?.detachedTasks ?? 0} child task(s) kept in the project`);
             if (this._wsActiveSessionId === sessId) {
-              location.hash = `#workspaces/${enc(this._wsActiveId || '')}/tasks`;
+              location.hash = `#projects/${enc(this._wsActiveId || '')}/tasks`;
             } else {
               await this.renderWorkspaces({ soft: true });
             }
@@ -757,9 +757,9 @@
 
     _wsBindHeader(container, ws) {
       container.querySelector('#ws-mobile-back')?.addEventListener('click', () => {
-        const page = this.contentEl.querySelector('#workspaces-page');
+        const page = this.contentEl.querySelector('#projects-page');
         if (page) page.dataset.mode = 'list';
-        history.replaceState(null, '', '#workspaces');
+        history.replaceState(null, '', '#projects');
       });
 
       container.querySelector('#ws-header-switch')?.addEventListener('change', (ev) => {
@@ -767,9 +767,9 @@
         const nextWs = this._wsFind(nextWsId);
         this._wsForceDetail = true;
         if (nextWs?.sessions?.length) {
-          location.hash = `#workspaces/${enc(nextWsId)}/sessions/${enc(nextWs.sessions[0].id)}`;
+          location.hash = `#projects/${enc(nextWsId)}/sessions/${enc(nextWs.sessions[0].id)}`;
         } else {
-          location.hash = `#workspaces/${enc(nextWsId)}/tasks`;
+          location.hash = `#projects/${enc(nextWsId)}/tasks`;
         }
       });
 
@@ -778,18 +778,18 @@
           const m = btn.dataset.wsMode;
           this._wsForceDetail = true;
           if (m === 'tasks') {
-            location.hash = `#workspaces/${enc(ws.id)}/tasks`;
+            location.hash = `#projects/${enc(ws.id)}/tasks`;
           } else if (m === 'settings') {
-            location.hash = `#workspaces/${enc(ws.id)}/settings`;
+            location.hash = `#projects/${enc(ws.id)}/settings`;
           } else if (m === 'session') {
             if (ws.sessions?.length) {
               const sid = this._wsActiveSessionId && ws.sessions.some(s => s.id === this._wsActiveSessionId)
                 ? this._wsActiveSessionId : ws.sessions[0].id;
-              location.hash = `#workspaces/${enc(ws.id)}/sessions/${enc(sid)}`;
+              location.hash = `#projects/${enc(ws.id)}/sessions/${enc(sid)}`;
             } else {
               try {
                 const out = await this.api.post(`/workspaces/${enc(ws.id)}/sessions`, { title: 'New session' });
-                location.hash = `#workspaces/${enc(ws.id)}/sessions/${enc(out.session.id)}`;
+                location.hash = `#projects/${enc(ws.id)}/sessions/${enc(out.session.id)}`;
                 await this.renderWorkspaces();
               } catch (err) { this.toast('error', err.message); }
             }
@@ -807,7 +807,7 @@
         </div>`;
       mainEl.querySelector('#ws-empty-create')?.addEventListener('click', () => {
         this._wsForceDetail = true;
-        location.hash = '#workspaces/new';
+        location.hash = '#projects/new';
       });
     },
 
@@ -865,8 +865,8 @@
         </div>`;
 
       const goBack = () => {
-        if (this._wsActiveId) location.hash = `#workspaces/${enc(this._wsActiveId)}`;
-        else location.hash = '#workspaces';
+        if (this._wsActiveId) location.hash = `#projects/${enc(this._wsActiveId)}`;
+        else location.hash = '#projects';
       };
       mainEl.querySelector('#ws-new-back')?.addEventListener('click', goBack);
       mainEl.querySelector('#ws-new-cancel')?.addEventListener('click', goBack);
@@ -897,10 +897,10 @@
           if (mainEl.querySelector('#ws-f-start-session').checked) {
             const out = await this.api.post(`/workspaces/${enc(ws.id)}/sessions`, { title: 'New session' });
             this.toast('project created', ws.name);
-            location.hash = `#workspaces/${enc(ws.id)}/sessions/${enc(out.session.id)}`;
+            location.hash = `#projects/${enc(ws.id)}/sessions/${enc(out.session.id)}`;
           } else {
             this.toast('project created', ws.name);
-            location.hash = `#workspaces/${enc(ws.id)}/tasks`;
+            location.hash = `#projects/${enc(ws.id)}/tasks`;
           }
           await this.renderWorkspaces();
         } catch (err) {
@@ -1133,7 +1133,7 @@
           const forked = await this.api.post(`/sessions/${enc(session.id)}/fork`, {});
           this.toast('session forked', forked.title);
           this._wsForceDetail = true;
-          location.hash = `#workspaces/${enc(ws.id)}/sessions/${enc(forked.id)}`;
+          location.hash = `#projects/${enc(ws.id)}/sessions/${enc(forked.id)}`;
           await this.renderWorkspaces();
         } catch (err) { this.toast('error', err.message); }
       });
@@ -1142,7 +1142,7 @@
         try {
           const out = await this.api.post(`/workspaces/${enc(ws.id)}/sessions`, { title: 'New session' });
           this._wsForceDetail = true;
-          location.hash = `#workspaces/${enc(ws.id)}/sessions/${enc(out.session.id)}`;
+          location.hash = `#projects/${enc(ws.id)}/sessions/${enc(out.session.id)}`;
           await this.renderWorkspaces();
         } catch (err) { this.toast('error', err.message); }
       });
@@ -1584,7 +1584,7 @@
             : `${ws.name} · ${out?.detachedTasks ?? 0} task(s) kept in Inbox`);
           this._wsActiveId = null;
           this._wsActiveSessionId = null;
-          location.hash = '#workspaces';
+          location.hash = '#projects';
           await this.renderWorkspaces();
         } catch (err) { this.toast('error', err.message); }
       });

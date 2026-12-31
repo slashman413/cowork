@@ -591,7 +591,7 @@ export class Workspaces {
       || (typeof input.title === 'string' && input.title.trim())
       || (normPath ? (path.basename(normPath) || normPath) : '');
     if (!rawName) {
-      throw new Error('Workspace name (or title/path) is required');
+      throw new Error('Project name (or title/path) is required');
     }
     const name = rawName.slice(0, 120);
     const now = new Date().toISOString();
@@ -757,7 +757,7 @@ export class Workspaces {
 
   public createSession(workspaceId: string, input: CreateSessionInput = {}): { session: WorkspaceSession; task?: Task; turn?: SessionTurn } {
     const ws = this.getWorkspace(workspaceId);
-    if (!ws) throw new Error(`Workspace ${workspaceId} not found`);
+    if (!ws) throw new Error(`Project ${workspaceId} not found`);
 
     const now = new Date().toISOString();
     const initialTitle = (typeof input.title === 'string' && input.title.trim())
@@ -1035,7 +1035,7 @@ export class Workspaces {
     const session = this.getSession(sessionId);
     if (!session) throw new Error(`Session ${sessionId} not found`);
     const ws = this.getWorkspace(session.workspaceId);
-    if (!ws) throw new Error(`Workspace ${session.workspaceId} not found`);
+    if (!ws) throw new Error(`Project ${session.workspaceId} not found`);
 
     // If the active turn is waiting on human input and has an interaction packet,
     // submit the user's message directly so the task immediately resumes.
@@ -1110,10 +1110,10 @@ export class Workspaces {
     // Build continuous session brief carrying workspace context + recent turns
     const transcriptTurns = session.turns.slice(-6);
     const descLines: string[] = [];
-    descLines.push(`## Workspace Session Context`);
-    descLines.push(`- Workspace: ${ws.name} (\`${ws.id}\`)`);
-    if (ws.path) descLines.push(`- Workspace path: \`${ws.path}\``);
-    if (ws.description) descLines.push(`- Workspace brief: ${ws.description}`);
+    descLines.push(`## Project Session Context`);
+    descLines.push(`- Project: ${ws.name} (\`${ws.id}\`)`);
+    if (ws.path) descLines.push(`- Project path: \`${ws.path}\``);
+    if (ws.description) descLines.push(`- Project brief: ${ws.description}`);
     descLines.push(`- Session: ${session.title} (\`${session.id}\`, turn #${turnIndex})`);
     if (pstackSkills.length) {
       descLines.push(`- Auto-applied pstack skills: ${pstackSkills.map(s => `\`${s}\``).join(', ')}`);
@@ -1222,7 +1222,7 @@ export class Workspaces {
     if (!session) return null;
     let pausedTask: Task | undefined;
     if (session.activeTaskId) {
-      const res = this.store.pauseTask(session.activeTaskId, { by: 'workspace-session', reason: 'Paused from workspace session' });
+      const res = this.store.pauseTask(session.activeTaskId, { by: 'workspace-session', reason: 'Paused from project session' });
       if (res?.task) pausedTask = res.task;
     }
     const last = session.turns[session.turns.length - 1];
@@ -1281,7 +1281,7 @@ export class Workspaces {
     }
 
     const sent = this.sendMessage(session.id, {
-      prompt: opts?.prompt?.trim() || 'Resume this workspace session from where we left off, recall prior progress, and continue.',
+      prompt: opts?.prompt?.trim() || 'Resume this project session from where we left off, recall prior progress, and continue.',
       agent: opts?.agent,
       thinking: opts?.thinking,
       isResume: true,
@@ -1320,7 +1320,7 @@ export class Workspaces {
     opts?: { inputs?: Array<{ token?: string; name?: string }> },
   ): Task {
     const ws = this.getWorkspace(workspaceId);
-    if (!ws) throw new Error(`Workspace ${workspaceId} not found`);
+    if (!ws) throw new Error(`Project ${workspaceId} not found`);
 
     const ctx: Record<string, any> = {
       ...(params.context || {}),
@@ -1381,7 +1381,7 @@ export class Workspaces {
 
   public attachTaskToWorkspace(workspaceId: string, taskId: string): Task | null {
     const ws = this.getWorkspace(workspaceId);
-    if (!ws) throw new Error(`Workspace ${workspaceId} not found`);
+    if (!ws) throw new Error(`Project ${workspaceId} not found`);
     const task = this.store.getTask(taskId);
     if (!task) return null;
     task.workspaceId = ws.id;

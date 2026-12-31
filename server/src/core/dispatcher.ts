@@ -21,6 +21,7 @@ import { BRIEF_KEYS, parseBrief, renderBriefSections } from './brief.js';
 import { renderMethodPrompt } from './methods.js';
 import { sharpenPending, renderSkillPrompt, resolveWorkspaceSessionPstackSkills, renderWorkspaceSessionSkillsPrompt, reviewMode, panelFallbackAcceptance, parseArena, pickArenaAgents, arenaPlan } from './pstack-gates.js';
 import { DEFAULT_COWORK_REPO_ROOT } from './workspaces.js';
+import { projectFilesDir } from './project-files.js';
 import { extractPrUrls, openedPrUrls, prInScope, prWatchTaskSpec } from './pr-automation.js';
 import { readDeliveryPolicy, renderDeliveryPrompt, deliveryContext, parseDeliveryReport, deliveryGaps, describeDeliveryGaps } from './delivery.js';
 import { shouldSharpenTask, sharpenTask, mergeSharpenedContext } from './sharpener.js';
@@ -2377,7 +2378,7 @@ export class Dispatcher {
     // PS-4: Method injection from context.playbook behind orchestration.methods
     const repoRoot = resolve(this.config.paths?.artifacts || 'artifacts', '..');
     const skillRepoRoot = existsSync(join(repoRoot, 'vendor', 'pstack', 'skills')) ? repoRoot : DEFAULT_COWORK_REPO_ROOT;
-    const methodsDir = join(repoRoot, 'methods');
+    const methodsDir = existsSync(join(repoRoot, 'methods')) ? join(repoRoot, 'methods') : join(DEFAULT_COWORK_REPO_ROOT, 'methods');
     const isLocal = !plan.agentId || (this.config.orchestration?.agents?.[plan.agentId]?.location !== 'remote' && !plan.agentId.startsWith('remote-'));
     const methodLines = renderMethodPrompt({
       repoRoot,
@@ -2392,13 +2393,13 @@ export class Dispatcher {
     const workspaceId = task.workspaceId || (typeof task.context?.workspaceId === 'string' ? task.context.workspaceId : '');
     const sessionId = task.sessionId || (typeof task.context?.sessionId === 'string' ? task.context.sessionId : '');
     if (workspaceId || sessionId) {
-      lines.push(`# Workspace Context`);
+      lines.push(`# Project Context`);
       if (workspaceId) {
         const wsName = typeof task.context?.workspaceName === 'string' ? task.context.workspaceName : workspaceId;
-        lines.push(`- Workspace: ${wsName} (\`${workspaceId}\`)`);
+        lines.push(`- Project: ${wsName} (\`${workspaceId}\`)`);
       }
       if (typeof task.context?.workspacePath === 'string' && task.context.workspacePath) {
-        lines.push(`- Workspace directory: \`${task.context.workspacePath}\``);
+        lines.push(`- Project directory: \`${task.context.workspacePath}\``);
       }
       if (sessionId) {
         const sTitle = typeof task.context?.sessionTitle === 'string' ? task.context.sessionTitle : sessionId;
@@ -2420,7 +2421,7 @@ export class Dispatcher {
               name,
               filePath: join(skillRepoRoot, 'vendor', 'pstack', 'skills', name, 'SKILL.md'),
               source: (name === task.context?.skill ? 'explicit' : 'auto') as 'explicit' | 'pinned' | 'auto',
-              reason: preReasons[name] || 'auto-resolved for workspace session',
+              reason: preReasons[name] || 'auto-resolved for project session',
             }))
             .filter(s => existsSync(s.filePath))
           : resolveWorkspaceSessionPstackSkills({
@@ -2556,10 +2557,14 @@ export class Dispatcher {
       );
       return this.capPrompt(lines.join('\n'));
     }
+    const projectDir = isLocal && this.config.paths?.projects
+      ? projectFilesDir(this.config, workspaceId || undefined)
+      : '';
     lines.push(
       ``,
       `If you generate any files (documents, media, data), save them to the directory: ${artifactsDir} — they become downloadable from the dashboard when the task completes.`,
       `Put the FINAL deliverable files the user asked for (the report, deck, video, build, …) in its outputs/ subfolder: ${join(artifactsDir, OUTPUTS_SUBDIR)} (also $COWORK_OUTPUTS_DIR). The dashboard lists them as OUTPUTS, apart from the working files (notes, logs, scripts, scratch data) that stay in the artifacts folder.`,
+      ...(projectDir ? [`Put files that must outlive this task (long-lived scripts, pipelines, state, cron/systemd targets) in the project-persistent folder: ${projectDir} (also $COWORK_PROJECT_DIR) — task/session deletion never touches it.`] : []),
       `When done, your final output (stdout) becomes the task result visible to the CEO on the dashboard.`,
       `If you CANNOT finish without more information or a decision from the user, do NOT guess or invent an answer. End your output with a line beginning "NEEDS_INPUT:" followed by your question(s), one per line. The task will then pause and wait for the user to answer instead of being marked done.`,
       `If you launched LONG-RUNNING BACKGROUND WORK (a background shell/command, a spawned sub-agent, a CI/deploy/render job) that has NOT finished yet, do NOT report a partial result as if the task were done. End your output with a line beginning "WAITING_ON_BACKGROUND:" describing what you are waiting on. The task will be re-run shortly to check whether that work finished, instead of being marked done and closed while it is still in flight.`
@@ -3551,6 +3556,8 @@ export class Dispatcher {
     const artDir = this.artifactsDir(task.id);
     const outDir = join(artDir, OUTPUTS_SUBDIR);
     try { mkdirSync(outDir, { recursive: true }); } catch { /* ignore */ }
+    const taskProjectId = task.workspaceId || (typeof task.context?.workspaceId === 'string' ? task.context.workspaceId : undefined);
+    const projectDir = this.config.paths?.projects ? projectFilesDir(this.config, taskProjectId) : '';
     // Attempt start (minus a little clock slack): the artifact gate only lints files
     // written during THIS attempt, so an earlier agent's leftovers can't fail it.
     const attemptStartedMs = Date.now() - 2000;
@@ -3634,6 +3641,7 @@ export class Dispatcher {
             COWORK_API: `http://localhost:${this.config.server.port}/api`,
             COWORK_ARTIFACTS_DIR: artDir,
             COWORK_OUTPUTS_DIR: outDir,
+            ...(projectDir ? { COWORK_PROJECT_DIR: projectDir } : {}),
             ...(plan.agentId ? { AGENT_NAME: plan.agentId, COWORK_AGENT_ID: plan.agentId } : {}),
             ...(task.workspaceId || task.context?.workspaceId ? { COWORK_WORKSPACE_ID: String(task.workspaceId || task.context?.workspaceId) } : {}),
             ...(task.sessionId || task.context?.sessionId ? { COWORK_SESSION_ID: String(task.sessionId || task.context?.sessionId) } : {}),

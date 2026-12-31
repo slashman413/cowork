@@ -332,17 +332,23 @@ Edit `~/.cowork/config.json` to match your environment:
     "apiKey": null          // ← Set a string to require API key auth (see below for null)
   },
   "paths": {
-    "inbox": "./inbox",
-    "status": "./.status",
-    "decisions": "./decisions",
-    "artifacts": "./artifacts",
-    "inputs": "./inputs"
+    "inbox": "~/.cowork/inbox",
+    "status": "~/.cowork/.status",
+    "decisions": "~/.cowork/decisions",
+    "artifacts": "~/.cowork/artifacts",
+    "inputs": "~/.cowork/inputs",
+    "goals": "~/.cowork/goals",
+    "projects": "~/.cowork/projects",
+    "integrations": "~/.cowork/integrations"
   }
 }
 ```
 
-> **All paths are relative to `cowork/`** (the parent of `server/`).
-> Use `~` for home directory paths (e.g., `~/.claude/agents`).
+> **Relative paths resolve from `cowork/`** (the parent of `server/`).
+> Use `~` or absolute paths (e.g., `~/.cowork/*`) to keep all live runtime state
+> outside the git checkout. `paths.projects` replaces the legacy `paths.workspaces`
+> key (if `paths.projects` is omitted, `paths.workspaces` is still honored for
+> backward compatibility, else `<stateRoot>/projects` or existing `workspaces`).
 
 #### Key Settings
 
@@ -353,6 +359,7 @@ Edit `~/.cowork/config.json` to match your environment:
 | `server.apiKey` | `null` | API key for /api and /mcp. When null and `host` is not loopback, a key is generated into `api-key` beside the config and printed once |
 | `server.allowUnauthenticated` | `false` | Serve a non-loopback host with no key (also `COWORK_ALLOW_NO_AUTH=1`). Only for a trusted, firewalled network |
 | `server.blockedClients` | — | Client denylist enforced regardless of the API key: `{ips: [...], names: [...]}`. A matching source IP gets 403 on every path; a `names` substring (case-insensitive) in the User-Agent / `X-Cowork-Client` header, MCP `clientInfo.name`, or tool-call identity args (`agent_name`, `agent_id`, `capabilities`, `agents[].id`) gets 403 on `/api`/`/mcp`. Matching agents are disabled so tasks stop routing to them. See `server/src/core/client-guard.ts` |
+| `paths.projects` | `<stateRoot>/projects` | Project & continuous-session store (`<id>.json`, `sessions/`) plus project-persistent folders (`<id>/` and `shared/`). Legacy `paths.workspaces` is accepted as a fallback when `paths.projects` is absent |
 | `paths.agencyAgents` | unset | Optional. Pins the roster to one local persona checkout; when unset, personas come from every installed persona-pack integration |
 | `integrations.defaults` | built-in list | Repos provisioned once on first start (persona pack + skill packs) |
 
@@ -753,10 +760,16 @@ agent in the chain, so a clientless remote rung never stalls a task.
 **Artifacts** work for both: local agents save files to `$COWORK_ARTIFACTS_DIR`
 (the dispatcher collects them from disk); remote agents save to the same env dir
 and the client **uploads** each file via `POST /api/artifacts/:taskId/:file`.
-Either way they land in `artifacts/<task-id>/` and become downloadable from the
+Either way they land in `<paths.artifacts>/<task-id>/` and become downloadable from the
 Inbox. **Outputs** (the task's final deliverables) go in the `outputs/` subfolder
 (`$COWORK_OUTPUTS_DIR`; remote clients upload via `POST /api/outputs/:taskId/:file`)
 and get their own OUTPUTS section on the card, after RESULT and before ARTIFACTS.
+Task-scoped artifacts and outputs are removed when a task or session is deleted or purged.
+
+**Project-persistent files** live outside task deletion scope in `$COWORK_PROJECT_DIR`
+(`<paths.projects>/<project-id>/`, or `<paths.projects>/shared/` for tasks without a
+project). Long-lived scripts, pipelines, cron/systemd targets, and durable state belong
+there; deleting or purging tasks, sessions, or projects never deletes these folders.
 
 **Input files** flow the other way — a person attaches files for the agent to
 **read**. Attach them on any Inbox card ("＋ Attach
@@ -1081,11 +1094,11 @@ The Web UI uses these endpoints (also available for scripts/integrations):
 ## Directory Structure
 
 ```
-cowork/
+cowork/                      # Source repository (runtime state lives in ~/.cowork/)
 ├── config.json              # TEMPLATE only — real config at ~/.cowork/config.json
 ├── README.md                # This file
 ├── PROTOCOL.md              # Protocol specification
-├── JOIN-AS-AN-AGENT.md       # Onboarding for a remote agent client
+├── JOIN-AS-AN-AGENT.md      # Onboarding for a remote agent client
 ├── CONVENTIONS.md           # Operating rules injected into every dispatched task
 ├── layout.json / portal.json # Dashboard nav + widgets / Portal cards (live copies in ~/.cowork/)
 ├── methods/                 # Playbook cards the sharpener attaches to a task
@@ -1093,16 +1106,19 @@ cowork/
 ├── server/                  # MCP Server + Web UI
 │   ├── src/                 # TypeScript source
 │   └── public/              # Web UI (HTML/CSS/JS)
-├── deploy/                  # systemd units, remote-agent client, presets, skills
-├── inbox/                   # Task queue (JSON files, auto-managed)
-├── artifacts/               # Per-task OUTPUT files (audio/video/md), downloadable
-├── inputs/                  # Per-task INPUT files a person attached for the agent (gitignored)
-├── goals/                   # Goal aggregates (runtime, gitignored)
-├── decisions/               # Decision log
-└── .status/                 # Runtime state (auto-managed)
+└── deploy/                  # systemd units, remote-agent client, presets, skills
 
-~/.cowork/
+~/.cowork/                   # Per-host runtime state (configured via paths.* in config.json)
 ├── config.json              # Real per-server config
+├── inbox/                   # Task queue (JSON files, auto-managed)
+├── artifacts/               # Per-task artifacts & outputs/ (deleted with task/session)
+├── inputs/                  # Per-task INPUT files a person attached for the agent
+├── projects/                # Project & session records (<id>.json, sessions/) +
+│                            #   project-persistent storage (<id>/, shared/)
+├── goals/                   # Goal aggregates (runtime)
+├── recipes/                 # Reusable task recipes (runtime)
+├── decisions/               # Decision log & lessons
+├── .status/                 # Runtime state (auto-managed)
 ├── integrations.json        # Integration registry
 └── integrations/            # Cloned integrations, incl. the persona pack(s)
 ```

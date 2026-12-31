@@ -188,15 +188,15 @@ test('Automatic vendored pstack skill injection into Dispatcher prompts works wi
     const localPrompt = (dispatcher as any).buildPrompt(task, {
       persona: 'generalist', isRoster: false, exec: 'claude', agentId: 'local-cc-opus-5-5',
     }) as string;
-    assert.match(localPrompt, /# Workspace Context/);
-    assert.match(localPrompt, /# Pstack Skills \(Workspace Session Auto-Workflow\)/);
+    assert.match(localPrompt, /# Project Context/);
+    assert.match(localPrompt, /# Pstack Skills \(Project Session Auto-Workflow\)/);
     assert.match(localPrompt, /vendor\/pstack\/skills\/[a-z0-9-]+\/SKILL\.md/);
 
     // 3. Remote agent receives bounded inline skill excerpts instead of local filesystem paths
     const remotePrompt = (dispatcher as any).buildPrompt(task, {
       persona: 'generalist', isRoster: false, exec: 'claude', agentId: 'remote-worker-cc',
     }) as string;
-    assert.match(remotePrompt, /# Pstack Skills \(Workspace Session Auto-Workflow\)/);
+    assert.match(remotePrompt, /# Pstack Skills \(Project Session Auto-Workflow\)/);
     assert.match(remotePrompt, /Apply these vendored pstack skills \(excerpts\):/);
     assert.match(remotePrompt, /## Skill:/);
 
@@ -208,7 +208,7 @@ test('Automatic vendored pstack skill injection into Dispatcher prompts works wi
     const manualPrompt = (dispatcher as any).buildPrompt(manualTask, {
       persona: 'generalist', isRoster: false, exec: 'claude', agentId: 'local-cc-opus-5-5',
     }) as string;
-    assert.doesNotMatch(manualPrompt, /# Pstack Skills \(Workspace Session Auto-Workflow\)/);
+    assert.doesNotMatch(manualPrompt, /# Pstack Skills \(Project Session Auto-Workflow\)/);
 
     // 5. renderWorkspaceSessionSkillsPrompt renders cleanly for remote excerpts
     const remoteLines = renderWorkspaceSessionSkillsPrompt({

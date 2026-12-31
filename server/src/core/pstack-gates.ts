@@ -179,7 +179,7 @@ export function resolveWorkspaceSessionPstackSkills(opts: ResolveWorkspacePstack
 
   if (Array.isArray(opts.pinnedSkills)) {
     for (const s of opts.pinnedSkills) {
-      if (typeof s === 'string') add(s, 'pinned', 'pinned on workspace/session');
+      if (typeof s === 'string') add(s, 'pinned', 'pinned on project/session');
     }
   }
 
@@ -199,7 +199,7 @@ export function resolveWorkspaceSessionPstackSkills(opts: ResolveWorkspacePstack
   const haystack = `${opts.title || ''}\n${opts.prompt || ''}`.trim();
 
   if (opts.isResume) {
-    addAuto('recall', 'resuming an active workspace session');
+    addAuto('recall', 'resuming an active project session');
   }
 
   const slashMentions = haystack.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9-]*)\b/gi);
@@ -223,7 +223,7 @@ export function resolveWorkspaceSessionPstackSkills(opts: ResolveWorkspacePstack
     if ((opts.turnIndex ?? 1) > 1) {
       addAuto('recall', 'multi-turn session continuity');
     }
-    addAuto('principle-prove-it-works', 'default workspace session verification discipline');
+    addAuto('principle-prove-it-works', 'default project session verification discipline');
     if (autoAdded === 0 && catalog[0]) {
       addAuto(catalog[0].name, 'vendored pstack workflow default');
     }
@@ -248,8 +248,8 @@ export function renderWorkspaceSessionSkillsPrompt(opts: {
 
   if (opts.isLocal) {
     const lines = [
-      `# Pstack Skills (Workspace Session Auto-Workflow)`,
-      `Apply these vendored pstack skills to this workspace session turn before acting:`,
+      `# Pstack Skills (Project Session Auto-Workflow)`,
+      `Apply these vendored pstack skills to this project session turn before acting:`,
     ];
     for (const s of valid) {
       lines.push(`- \`${s.name}\` (${s.source}: ${s.reason}) — read and follow \`${s.filePath}\``);
@@ -260,7 +260,7 @@ export function renderWorkspaceSessionSkillsPrompt(opts: {
 
   const perSkillBudget = Math.max(400, Math.floor((REMOTE_SKILL_INLINE_BYTES * 2) / valid.length));
   const lines = [
-    `# Pstack Skills (Workspace Session Auto-Workflow)`,
+    `# Pstack Skills (Project Session Auto-Workflow)`,
     `Apply these vendored pstack skills (excerpts):`,
   ];
   for (const s of valid) {
