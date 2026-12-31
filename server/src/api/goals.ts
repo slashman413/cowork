@@ -41,6 +41,7 @@ export function createGoalRouter(goals: Goals): Router {
         phases: Array.isArray(b.phases) ? b.phases : [],
         achieverAgentChain: b.achieverAgentChain,
         judgerAgentChain: b.judgerAgentChain,
+        workerAgentChain: b.workerAgentChain,
         stepBudget: b.stepBudget,
         tokenBudget: b.tokenBudget
       });

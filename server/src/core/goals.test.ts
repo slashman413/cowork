@@ -472,6 +472,32 @@ test('v2.0 (autoRoute off): legacy judger pin unchanged', () => {
   assert.equal(judger.context!.requirements, undefined);
 });
 
+test('workerAgentChain pins every emitted task over the tier and the Achiever\'s own pin; clearing it restores tier routing', () => {
+  const { goals } = makeGoals({ agents: {}, autoRoute: { mode: 'off' } } as any);
+  const g = goals.create({ ...seed, phases: [{ key: 'build', title: 'Build' }], achieverAgentChain: ['local-cc-opus-5-5'], workerAgentChain: ['local-cc-opus-5-5'] });
+  goals.activate(g.goalId);
+  goals.applyAchieverDecision(g.goalId, { kind: 'emit', tasks: [
+    { title: 'Tiered', tier: 'standard' } as any,
+    { title: 'Achiever-pinned', agent: 'local-dsh-qwen4' } as any,
+    { title: 'Plain' }
+  ] });
+  const work = goals.generatedTasks(g.goalId).filter(t => t.context!.role === 'goal-achiever');
+  assert.equal(work.length, 3);
+  for (const t of work) {
+    assert.equal(t.context!.agent, 'local-cc-opus-5-5', `${t.title} runs on the goal's worker agent`);
+    assert.equal(t.context!.agentAuto, false, 'a user pin, not a chain rung');
+    assert.equal(t.context!.requirements, undefined);
+  }
+  assert.equal(work[0].context!.tier, 'standard', 'tier is still recorded');
+
+  // Clearing the setting (empty list) goes back to tier routing for new tasks.
+  goals.update(g.goalId, { workerAgentChain: [] });
+  assert.equal(goals.get(g.goalId)!.workerAgentChain, undefined);
+  goals.applyAchieverDecision(g.goalId, { kind: 'emit', tasks: [{ title: 'Tiered again', tier: 'standard' } as any] });
+  const again = goals.generatedTasks(g.goalId).find(t => t.title === 'Tiered again')!;
+  assert.equal(again.context!.agent, undefined, 'tiered task routes by class without a worker agent');
+});
+
 // ── persistence integrity & cleanup ──────────────────────────────────────────
 
 test('list and summaries ignore stray or misnamed json files so every listed goal is loadable', () => {

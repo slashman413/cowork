@@ -351,6 +351,7 @@ export class Goals {
     phases?: { key: string; title: string }[];
     achieverAgentChain?: string[];
     judgerAgentChain?: string[];
+    workerAgentChain?: string[];
     stepBudget?: number;
     tokenBudget?: number;
   }): GoalRecord {
@@ -373,6 +374,7 @@ export class Goals {
       phases,
       achieverAgentChain: input.achieverAgentChain,
       judgerAgentChain: input.judgerAgentChain,
+      ...(input.workerAgentChain?.length ? { workerAgentChain: input.workerAgentChain } : {}),
       history: [],
       historyInJsonl: true,
       minutes: [],
@@ -389,7 +391,7 @@ export class Goals {
   /** Patch an editable goal (draft or active): criteria, description, agents,
    *  budget, and appended phases. Never mutates history or terminal goals. */
   update(goalId: string, patch: Partial<Pick<GoalRecord,
-    'title' | 'description' | 'successCriteria' | 'reportBrief' | 'achieverAgentChain' | 'judgerAgentChain' | 'stepBudget' | 'tokenBudget'>>
+    'title' | 'description' | 'successCriteria' | 'reportBrief' | 'achieverAgentChain' | 'judgerAgentChain' | 'workerAgentChain' | 'stepBudget' | 'tokenBudget'>>
     & { phases?: { key: string; title: string }[] }): GoalRecord {
     const rec = this.load(goalId);
     if (!rec) throw new Error('goal not found');
@@ -403,6 +405,9 @@ export class Goals {
     if (patch.reportBrief !== undefined) rec.reportBrief = String(patch.reportBrief).trim() || undefined;
     if (patch.achieverAgentChain !== undefined) rec.achieverAgentChain = patch.achieverAgentChain;
     if (patch.judgerAgentChain !== undefined) rec.judgerAgentChain = patch.judgerAgentChain;
+    if (patch.workerAgentChain !== undefined) {
+      if (patch.workerAgentChain?.length) rec.workerAgentChain = patch.workerAgentChain; else delete rec.workerAgentChain;
+    }
     if (patch.stepBudget !== undefined && patch.stepBudget > 0) rec.stepBudget = Math.floor(patch.stepBudget);
     if (patch.tokenBudget !== undefined) {
       // 0 clears the cap.
@@ -901,12 +906,15 @@ export class Goals {
           goalId, phaseKey: phase.key, goalGenerated: true, role: 'goal-achiever'
         };
         // A tiered task routes by class; pinning it to the Achiever's agent would defeat that.
-        // An explicit pin on spec.agent (or spec.context.agent) always wins and sets agentAuto=false.
+        // The goal's Worker agents setting (a human choice) pins every task first; then an
+        // explicit pin on spec.agent (or spec.context.agent). Either sets agentAuto=false.
         const tier = taskTier({ tier: spec.tier });
         if (tier) context.tier = tier;
         const specCtxAgent = typeof (spec as any).context?.agent === 'string' && (spec as any).context.agent.trim()
           ? (spec as any).context.agent.trim() : undefined;
-        const explicitAgent = (typeof spec.agent === 'string' && spec.agent.trim() ? spec.agent.trim() : undefined) || specCtxAgent;
+        const workerAgent = rec.workerAgentChain?.find(a => typeof a === 'string' && a.trim())?.trim();
+        const explicitAgent = workerAgent
+          || (typeof spec.agent === 'string' && spec.agent.trim() ? spec.agent.trim() : undefined) || specCtxAgent;
         // v2.0: unpinned emits carry capability requirements, never the Achiever chain head.
         const emitReq = explicitAgent ? undefined : internalRequirements(this.config, (tier && TIER_ROLE[tier]) || 'feature');
         if (emitReq) context.requirements = emitReq;
