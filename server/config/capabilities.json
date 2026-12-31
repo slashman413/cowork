@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "2026-12-19.1",
-  "updatedAt": "2026-12-19T00:00:00Z",
+  "version": "2026-12-27.1",
+  "updatedAt": "2026-12-27T00:00:00Z",
   "staleAfterDays": 30,
   "observed": { "priorWeight": 8, "halfLifeDays": 14, "minSamples": 5 },
   "exploration": { "maxPct": 5, "neverFor": ["review-primary roles", "hardest"], "_decided": "CEO 2026-12-11: 5% cap" },
@@ -10,6 +10,24 @@
   "_doc": "Cowork capability registry (design artifact of task b7671475). Priors are 0..1 per capability, keyed by MODEL id (AgentConfig.model), adjusted per HARNESS (AgentConfig.exec) and per AGENT. Observed outcomes (Beta posterior per agent x capability) are blended over these priors at route time, so the file only needs editing when a model is added, retired, or re-benchmarked. See AUTO-ORCHESTRATION-PLAN.md section 4.",
 
   "models": {
+    "claude-opus-5-6": {
+      "family": "claude", "status": "active", "costClass": "high", "latencyClass": "normal", "reviewedAt": "2026-12-27",
+      "scores": { "code": 0.92, "plan": 0.97, "orchestrate": 0.90, "review": 0.94, "research": 0.90, "writing": 0.94, "mechanical": 0.62, "route": 0.57, "long-horizon": 0.92, "computer-use": 0.82 },
+      "sources": [
+        { "kind": "vendor", "url": "https://claude.com/changelog/claude-opus-5-6-and-sonnet-5-6", "note": "launched 2026-12-21; API id claude-opus-5-6; same price as Opus 5.5; claude CLI alias `opus` resolves to it (2.1.358, smoke-tested 2026-12-27)" },
+        { "kind": "press", "url": "https://www.constellationr.com/insights/news/anthropic-launches-claude-opus-56-claude-sonnet-56", "note": "coding/analysis upgrade; requests about AI-pretraining research are routed to Opus 5.5" }
+      ],
+      "notes": "Successor to claude-opus-5-5: scores = 5.5 + 0.02 until observed data accrues. Shares the claude subscription 5h/7d windows."
+    },
+    "claude-sonnet-5-6": {
+      "family": "claude", "status": "active", "costClass": "mid", "latencyClass": "normal", "reviewedAt": "2026-12-27",
+      "scores": { "code": 0.93, "plan": 0.85, "orchestrate": 0.83, "review": 0.85, "research": 0.85, "writing": 0.88, "mechanical": 0.83, "route": 0.73, "long-horizon": 0.85, "computer-use": 0.81 },
+      "sources": [
+        { "kind": "vendor", "url": "https://claude.com/changelog/claude-opus-5-6-and-sonnet-5-6", "note": "launched 2026-12-21; API id claude-sonnet-5-6; same price as Sonnet 5.5; claude CLI alias `sonnet` resolves to it" },
+        { "kind": "press", "url": "https://letsdatascience.com/news/anthropic-launches-claude-opus-56-and-sonnet-56-3bdb59ac", "note": "FrontierCode 2.0 47% at medium effort vs 15% for Sonnet 5.5 (vendor-reported)" }
+      ],
+      "notes": "Successor to claude-sonnet-5-5: scores = 5.5 + 0.03. local-cc-sonnet-5-6 registered disabled, mirroring local-cc-sonnet-5-5."
+    },
     "claude-opus-5-5": {
       "family": "claude", "status": "active", "costClass": "high", "latencyClass": "normal", "reviewedAt": "2026-12-10",
       "scores": { "code": 0.90, "plan": 0.95, "orchestrate": 0.88, "review": 0.92, "research": 0.88, "writing": 0.92, "mechanical": 0.60, "route": 0.55, "long-horizon": 0.90, "computer-use": 0.80 },
@@ -153,8 +171,8 @@
   },
 
   "familyRules": [
-    { "match": "opus|fable",         "family": "claude", "seed": "claude-opus-5-5" },
-    { "match": "sonnet",             "family": "claude", "seed": "claude-sonnet-5-5" },
+    { "match": "opus|fable",         "family": "claude", "seed": "claude-opus-5-6" },
+    { "match": "sonnet",             "family": "claude", "seed": "claude-sonnet-5-6" },
     { "match": "haiku",              "family": "claude", "seed": "claude-haiku-5-5" },
     { "match": "orchestrator",       "family": "gemini", "seed": "gemini-pro-orchestrator" },
     { "match": "carbon",             "family": "gemini", "seed": "gemini-4-carbon" },

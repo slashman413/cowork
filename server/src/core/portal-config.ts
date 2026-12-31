@@ -122,6 +122,11 @@ export function normalizePortal(raw: unknown, file: string): PortalView {
     if (!url) { errors.push(`${key}: missing "url"`); continue; }
     if (!isLaunchable(url)) { errors.push(`${key}: url "${url}" must be http(s)://… or a /path on this dashboard`); continue; }
     const svc: ServiceConfig = { url, enabled: v.enabled !== false };
+    if (v.localUrl !== undefined) {
+      const localUrl = str(v.localUrl, 2000);
+      if (localUrl && isLaunchable(localUrl)) svc.localUrl = localUrl;
+      else errors.push(`${key}: localUrl "${String(v.localUrl)}" must be http(s)://… or a /path on this dashboard`);
+    }
     for (const f of ['label', 'description', 'category'] as const) {
       const s = str(v[f], f === 'description' ? 500 : 80);
       if (s) svc[f] = s;

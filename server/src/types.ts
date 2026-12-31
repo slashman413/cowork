@@ -7,6 +7,8 @@ export interface PlatformConfig {
 
 export interface ServiceConfig {
   url: string;
+  /** Optional loopback URL used when the dashboard itself is opened via localhost/127.0.0.1. */
+  localUrl?: string;
   /** Monitor this service — when false it is listed but never probed. */
   enabled: boolean;
   /** systemd --user unit backing this service (e.g. "filebrowser.service").

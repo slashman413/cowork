@@ -97,3 +97,23 @@ test('plugin backend: proxy or module, validated; bad backends are dropped with 
   }
   assert.equal(view.errors.filter((e) => e.includes('backend')).length, 7);
 });
+
+test('localUrl is validated like url and invalid values are dropped with an error', () => {
+  const view = normalizePortal({
+    services: {
+      dsh: {
+        url: 'https://cowork-host.example.ts.net:7788',
+        localUrl: 'http://localhost:7788',
+      },
+      badLocal: {
+        url: 'https://cowork-host.example.ts.net:8082',
+        localUrl: 'javascript:alert(1)',
+      },
+    },
+  }, 'mem');
+  assert.equal(view.services.dsh.localUrl, 'http://localhost:7788');
+  assert.equal(view.services.badLocal.url, 'https://cowork-host.example.ts.net:8082');
+  assert.equal(view.services.badLocal.localUrl, undefined);
+  assert.equal(view.errors.length, 1);
+  assert.match(view.errors[0], /localUrl/);
+});

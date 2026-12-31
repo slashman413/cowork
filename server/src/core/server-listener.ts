@@ -7,6 +7,7 @@ import path from 'path';
 import crypto from 'crypto';
 import express from 'express';
 import { Config } from '../types.js';
+import { isLoopbackAddress } from './auth.js';
 
 export interface ServerListenerOptions {
   port: number;
@@ -169,17 +170,26 @@ export function createMultiplexedServer(
   const httpApp = express();
   httpApp.use((req, res) => {
     const rawHost = req.headers.host || '';
-    const hostname = rawHost.split(':')[0].toLowerCase();
+    const hostname = rawHost.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+    const fromLoopback = isLoopbackAddress(req.socket.remoteAddress);
+    const isLoopbackHeader = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '';
 
-    // Loopback / localhost: serve app directly!
+    // Loopback / localhost: serve app directly ONLY when the TCP peer is actually
+    // loopback — never serve cleartext to a remote client forging Host: localhost.
     // Browsers natively consider http://localhost a secure context (microphone, clipboard, STT all work).
-    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '') {
+    if (fromLoopback && isLoopbackHeader) {
       return app(req, res);
     }
 
-    // External host / IP: redirect to trusted HTTPS domain if available
-    const targetDomain = primaryTrustedDomain || hostname;
-    const targetPort = serverCfg.port === 443 ? '' : `:${serverCfg.port}`;
+    // External host / IP (or remote peer spoofing Host: localhost): redirect to
+    // trusted HTTPS domain if available, otherwise refuse cleartext.
+    const targetDomain = primaryTrustedDomain || (isLoopbackHeader ? null : hostname);
+    if (!targetDomain) {
+      res.status(403).json({ error: 'TLS required for non-loopback connections', code: 'tls-required' });
+      return;
+    }
+    const effectivePort = serverCfg.port || req.socket.localPort || 443;
+    const targetPort = effectivePort === 443 ? '' : `:${effectivePort}`;
     const redirectUrl = `https://${targetDomain}${targetPort}${req.url}`;
     res.redirect(302, redirectUrl);
   });

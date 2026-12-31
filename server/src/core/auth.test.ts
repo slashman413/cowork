@@ -3,7 +3,22 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { AUTH_COOKIE, KeylessLog, isLoopbackHost, keyMatches, readCookie, resolveApiKey, requireExplicitKey } from './auth.js';
+import {
+  AUTH_COOKIE,
+  KeylessLog,
+  canonicalizeUrlPath,
+  createStaticAuthGate,
+  extractApiKey,
+  isHtmlPagePath,
+  isLoopbackAddress,
+  isLoopbackHost,
+  isSecureTransport,
+  keyMatches,
+  readCookie,
+  requireExplicitKey,
+  requireSecureTransport,
+  resolveApiKey,
+} from './auth.js';
 
 const tmpKeyFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cowork-auth-')), 'api-key');
 
@@ -128,4 +143,98 @@ test('login throttle blocks an IP after max failures until the window passes', a
   th.fail('a'); th.fail('a'); th.reset('a');
   th.fail('a');
   assert.equal(th.blocked('a'), false, 'reset clears the count');
+});
+
+test('isLoopbackAddress and isSecureTransport judge the actual socket, not hostnames or config', () => {
+  for (const a of ['127.0.0.1', '127.0.1.5', '127.255.255.254', '::1', '::ffff:127.0.0.1', '::FFFF:127.1.2.3']) {
+    assert.equal(isLoopbackAddress(a), true, a);
+    assert.equal(isSecureTransport({ encrypted: false, remoteAddress: a }), true, a);
+  }
+  for (const a of ['100.64.0.10', '::ffff:100.64.0.10', '192.168.1.10', '127.999.0.1', 'localhost', '', undefined]) {
+    assert.equal(isLoopbackAddress(a), false, String(a));
+    assert.equal(isSecureTransport({ encrypted: false, remoteAddress: a }), false, String(a));
+  }
+  assert.equal(isSecureTransport({ encrypted: true, remoteAddress: '100.64.0.10' }), true);
+  assert.equal(isSecureTransport(undefined), false);
+
+  const gate = requireSecureTransport();
+  const runTls = (socket?: { encrypted?: boolean; remoteAddress?: string }) => {
+    let status = 200; let body: any; let passed = false;
+    const res = { status(c: number) { status = c; return { json(b: unknown) { body = b; return b; } }; } };
+    gate({ socket }, res, () => { passed = true; });
+    return { status, body, passed };
+  };
+  assert.equal(runTls({ encrypted: true, remoteAddress: '100.64.0.10' }).passed, true);
+  assert.equal(runTls({ encrypted: false, remoteAddress: '127.0.0.1' }).passed, true);
+  const bad = runTls({ encrypted: false, remoteAddress: '100.64.0.10' });
+  assert.equal(bad.passed, false);
+  assert.equal(bad.status, 403);
+  assert.equal(bad.body.code, 'tls-required');
+  assert.equal(runTls(undefined).status, 403);
+});
+
+test('canonicalizeUrlPath decodes percent-encoding, normalizes dot segments, and fails closed on invalid input', () => {
+  assert.equal(canonicalizeUrlPath('/index.htm%6c'), '/index.html');
+  assert.equal(canonicalizeUrlPath('/%69ndex.html'), '/index.html');
+  assert.equal(canonicalizeUrlPath('/css/../index.html'), '/index.html');
+  assert.equal(canonicalizeUrlPath('/css/%2e%2e/line-login/qr.png'), '/line-login/qr.png');
+  assert.equal(canonicalizeUrlPath('//index.html'), '/index.html');
+  assert.equal(canonicalizeUrlPath('/sub/'), '/sub/');
+  assert.equal(canonicalizeUrlPath('/'), '/');
+  assert.equal(canonicalizeUrlPath('/%ZZ'), null);
+  assert.equal(canonicalizeUrlPath('/index.html%00.css'), null);
+  assert.equal(canonicalizeUrlPath('/css%5c..%5cindex.html'), null);
+
+  assert.equal(isHtmlPagePath('/'), true);
+  assert.equal(isHtmlPagePath('/sub/'), true);
+  assert.equal(isHtmlPagePath('/index.html'), true);
+  assert.equal(isHtmlPagePath('/INDEX.HTM'), true);
+  assert.equal(isHtmlPagePath('/line-login/qr.png'), false);
+  assert.equal(isHtmlPagePath('/line-login/log.txt'), false);
+});
+
+test('extractApiKey preserves credential precedence (Bearer > X-API-Key > optional query > cookie)', () => {
+  assert.equal(extractApiKey({ headers: { authorization: 'Bearer b', 'x-api-key': 'x', cookie: `${AUTH_COOKIE}=c` }, query: { apiKey: 'q' } }, { allowQuery: true }), 'b');
+  assert.equal(extractApiKey({ headers: { 'x-api-key': 'x', cookie: `${AUTH_COOKIE}=c` }, query: { apiKey: 'q' } }, { allowQuery: true }), 'x');
+  assert.equal(extractApiKey({ headers: { cookie: `${AUTH_COOKIE}=c` }, query: { apiKey: 'q' } }, { allowQuery: true }), 'q');
+  assert.equal(extractApiKey({ headers: { cookie: `${AUTH_COOKIE}=c` }, query: { apiKey: 'q' } }), 'c');
+});
+
+test('createStaticAuthGate fails closed on encoded/traversal paths and is a no-op when getKey returns null', () => {
+  const run = (gate: ReturnType<typeof createStaticAuthGate>, method: string, reqPath: string, headers: Record<string, string> = {}) => {
+    let status = 200; let body: any; let redirectTo: string | null = null; let passed = false;
+    const resHeaders: Record<string, string> = {};
+    const res = {
+      setHeader(k: string, v: string) { resHeaders[k.toLowerCase()] = v; },
+      redirect(u: string) { status = 302; redirectTo = u; },
+      status(c: number) { status = c; return { json(b: unknown) { body = b; return b; } }; },
+    };
+    gate({ method, path: reqPath, headers }, res, () => { passed = true; });
+    return { status, body, redirectTo, passed, resHeaders };
+  };
+
+  const open = createStaticAuthGate({ getKey: () => null });
+  assert.equal(run(open, 'GET', '/line-login/qr.png').passed, true);
+
+  const gate = createStaticAuthGate({
+    getKey: () => 'secret',
+    publicExact: ['/login', '/login.html'],
+    publicPrefixes: ['/css/', '/js/'],
+    passthroughPrefixes: ['/api', '/plugins'],
+  });
+  assert.equal(run(gate, 'GET', '/login').passed, true);
+  assert.equal(run(gate, 'GET', '/css/style.css').passed, true);
+  assert.equal(run(gate, 'GET', '/api/portal').passed, true);
+  assert.equal(run(gate, 'GET', '/plugins/a/index.html').passed, true);
+
+  // Encoded passthrough prefix must NOT bypass auth
+  assert.equal(run(gate, 'GET', '/%61pi/portal').status, 401);
+  assert.equal(run(gate, 'GET', '/plugins/%2e%2e/line-login/qr.png').status, 401);
+  assert.equal(run(gate, 'GET', '/css/../index.html').redirectTo, '/login');
+  assert.equal(run(gate, 'HEAD', '/index.htm%6c').redirectTo, '/login');
+  assert.equal(run(gate, 'GET', '/line-login/qr.png').status, 401);
+  assert.equal(run(gate, 'GET', '/line-login/qr.png').resHeaders['cache-control'], 'no-store');
+  assert.equal(run(gate, 'GET', '/line-login/qr.png', { 'x-api-key': 'secret' }).passed, true);
+  assert.equal(run(gate, 'GET', '/line-login/qr.png', { authorization: 'Bearer secret' }).passed, true);
+  assert.equal(run(gate, 'GET', '/line-login/qr.png', { cookie: `${AUTH_COOKIE}=secret` }).passed, true);
 });

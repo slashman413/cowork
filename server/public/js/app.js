@@ -4947,10 +4947,12 @@ class App {
 
     // Normalize each entry into a card model; unset presentation fields fall
     // back to neutral defaults so a bare { "url": … } still renders sensibly.
+    const isLocalViewer = LOOPBACK.has(window.location.hostname);
     const services = Object.entries(configured).map(([key, v]) => {
+      const chosenUrl = isLocalViewer && v.localUrl ? v.localUrl : (v.url || '');
       return {
         key,
-        url: safeUrl(rehost(v.url || '')),
+        url: safeUrl(rehost(chosenUrl)),
         label: v.label || humanizeKey(key),
         description: v.description || '',
         icon: v.icon || 'globe',

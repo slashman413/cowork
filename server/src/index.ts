@@ -43,7 +43,7 @@ import { sharedIntegrations, defaultAuditTargets, defaultWrapAgent } from './cor
 import { IntegrationJobs, DEFAULT_ADVISE_CHAIN } from './core/integration-jobs.js';
 import { preferAvailable, runnableLocalAgents } from './core/agent-availability.js';
 import { auditPath, mergeReports } from './core/skill-auditor.js';
-import { AUTH_COOKIE, KeylessLog, LoginThrottle, isLoopbackHost, keyMatches, readCookie, requireExplicitKey, resolveApiKey } from './core/auth.js';
+import { AUTH_COOKIE, KeylessLog, LoginThrottle, createStaticAuthGate, extractApiKey, isLoopbackHost, keyMatches, readCookie, requireExplicitKey, requireSecureTransport, resolveApiKey } from './core/auth.js';
 import { ClientGuard } from './core/client-guard.js';
 import { portalBackendsMiddleware } from './core/portal-backends.js';
 import { createChat } from './chat/index.js';
@@ -223,10 +223,7 @@ async function main() {
       ? new KeylessLog((c) => console.warn(`auth(soft): keyless request from ${c.ip} "${c.userAgent}" ${c.lastPath}`))
       : null;
     const requireKey = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-      const header = req.headers.authorization;
-      const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
-      const provided = bearer || (req.headers['x-api-key'] as string) || (req.query.apiKey as string)
-        || readCookie(req.headers.cookie, AUTH_COOKIE);
+      const provided = extractApiKey(req, { allowQuery: true });
       if (keyless && !provided) {
         keyless.record(req.ip || req.socket.remoteAddress || '?', String(req.headers['user-agent'] || ''),
           req.originalUrl.split('?')[0]);
@@ -244,9 +241,7 @@ async function main() {
     if (keyless) {
       // Key required to read the list itself (a keyless caller just gets recorded).
       app.get('/api/auth/keyless', (req, res) => {
-        const header = req.headers.authorization;
-        const provided = (header?.startsWith('Bearer ') ? header.slice(7) : undefined)
-          || (req.headers['x-api-key'] as string) || readCookie(req.headers.cookie, AUTH_COOKIE);
+        const provided = extractApiKey(req);
         if (!keyMatches(provided, apiKey)) { res.status(401).json({ error: 'unauthorized' }); return; }
         res.json({ mode: 'soft', since: authSince, callers: keyless.list() });
       });
@@ -298,15 +293,18 @@ async function main() {
       });
       res.redirect(303, '/');
     });
-    // Send a browser that isn't logged in to the login page rather than an
-    // empty dashboard. Only page loads (GET of / or *.html); soft mode keeps
-    // keyless access, so it is left alone there.
+    // Default-deny gate for pages and static files when auth is enforced (not
+    // soft mode): canonicalizes percent-encoding and dot segments, covers GET
+    // and HEAD, keeps /login and built-in /css + /js public, redirects browser
+    // HTML page loads to /login, and rejects all other unauthenticated requests
+    // (including portal-page relay assets) with 401.
     if (!auth.soft) {
-      app.use((req, res, next) => {
-        if (req.method !== 'GET' || !(req.path === '/' || req.path.endsWith('.html'))) return next();
-        if (hasValidCookie(req)) return next();
-        res.redirect('/login');
-      });
+      app.use(createStaticAuthGate({
+        getKey: () => apiKey,
+        publicExact: ['/login', '/login.html'],
+        publicPrefixes: ['/css/', '/js/'],
+        passthroughPrefixes: ['/api', '/mcp', '/hooks/chat', '/plugins'],
+      }));
     }
     if (auth.source === 'generated') {
       console.log('='.repeat(72));
@@ -441,8 +439,14 @@ async function main() {
   // Host-specific portal pages (login relays etc.) are plugins under
   // ~/.cowork/portal-pages/<id>/, served after the built-ins — never hard-coded
   // here or in server/public. See core/portal-pages.ts.
+  // Defense in depth: portalPagesMiddleware enforces its own auth gate with no
+  // public prefix exemptions so plugin assets (even under /js or /css) can never
+  // bypass authentication when auth is active.
   const portalPagesDir = activePortalPagesDir();
-  app.use(portalPagesMiddleware(portalPagesDir));
+  const portalPagesAuth = (auth.key && !auth.soft)
+    ? createStaticAuthGate({ getKey: () => auth.key })
+    : undefined;
+  app.use(portalPagesMiddleware(portalPagesDir, portalPagesAuth ? { auth: portalPagesAuth } : undefined));
 
   // Multiplexed listener: supports both HTTPS (with signed TLS certificate & SNI)
   // and plain HTTP (for localhost secure context & automatic redirect from IP to trusted domain).
@@ -957,14 +961,9 @@ async function main() {
         // Follow the keyless opt-out (soft mode or open opt-out) like the global /api check does.
         allowKeyless: () => !!auth.soft || !!auth.openOptOut }) as express.RequestHandler,
     // Plugins that take a secret in the body (a sudo password) refuse cleartext
-    // transport on a network bind; loopback (or a TLS proxy in front) is fine.
-    requireTls: (_req, res, next) => {
-      if (!config.server.tls && !isLoopbackHost(config.server.host)) {
-        res.status(403).json({ error: 'this action needs TLS (server.tls) when the server listens on a network address', code: 'tls-required' });
-        return;
-      }
-      next();
-    },
+    // transport on a non-loopback connection; checked on the actual socket,
+    // never on config.server.tls or the client's Host header.
+    requireTls: requireSecureTransport() as express.RequestHandler,
   }));
 
   // Graceful shutdown for systemd (SIGTERM) and Ctrl-C (SIGINT)

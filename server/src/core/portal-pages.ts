@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import express from 'express';
+import { canonicalizeUrlPath } from './auth.js';
 
 /**
  * Portal page plugins: host-specific web pages (login relays, operator tools)
@@ -53,9 +54,19 @@ export function listPortalPages(dir: string): PortalPage[] {
 }
 
 /** URL prefixes owned by the server itself; a page plugin must never answer them. */
-const RESERVED = /^\/(?:api|mcp|plugins)(?:\/|$)/;
+const RESERVED = /^\/(?:api|mcp|plugins|login|access|hooks)(?:\/|$)/i;
 
-export function portalPagesMiddleware(dir: string): express.RequestHandler {
+export interface PortalPagesOptions {
+  /**
+   * Optional auth gate applied before touching any plugin directory.
+   * When set, every non-reserved GET/HEAD request reaching portal-pages
+   * (HTML pages, screenshots, QR codes, logs, status files, scripts, and
+   * percent-encoded paths) must satisfy it before any bytes are served.
+   */
+  auth?: express.RequestHandler;
+}
+
+export function portalPagesMiddleware(dir: string, opts: PortalPagesOptions = {}): express.RequestHandler {
   let cache: { mtimeMs: number; pages: PortalPage[] } | null = null;
   const handlers = new Map<string, express.RequestHandler>();
 
@@ -76,14 +87,25 @@ export function portalPagesMiddleware(dir: string): express.RequestHandler {
 
   return (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
-    if (RESERVED.test(req.path)) return next();
-    const list = pages();
-    let i = 0;
-    const step = (err?: unknown): void => {
-      if (err) return next(err);
-      if (i >= list.length) return next();
-      handlerFor(list[i++].root)(req, res, step);
+    const canonical = canonicalizeUrlPath(req.path);
+    if (canonical !== null && RESERVED.test(canonical)) return next();
+
+    const serve = () => {
+      if (canonical === null) return next();
+      const list = pages();
+      let i = 0;
+      const step = (err?: unknown): void => {
+        if (err) return next(err);
+        if (i >= list.length) return next();
+        handlerFor(list[i++].root)(req, res, step);
+      };
+      step();
     };
-    step();
+
+    if (opts.auth) {
+      opts.auth(req, res, serve);
+      return;
+    }
+    serve();
   };
 }

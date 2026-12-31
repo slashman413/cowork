@@ -83,6 +83,18 @@ function readToken(file: string | undefined): string | undefined {
   try { return fs.readFileSync(expandHome(file), 'utf8').trim() || undefined; } catch { return undefined; }
 }
 
+/** Strip Cowork's ?apiKey= query credential before forwarding a request upstream. */
+function stripAuthQuery(search: string): string {
+  if (!search) return '';
+  const raw = search.startsWith('?') ? search.slice(1) : search;
+  if (!raw) return '';
+  const params = new URLSearchParams(raw);
+  if (!params.has('apiKey')) return search;
+  params.delete('apiKey');
+  const cleaned = params.toString();
+  return cleaned ? `?${cleaned}` : '';
+}
+
 async function proxy(key: string, cfg: PortalBackendConfig, rest: string, req: express.Request, res: express.Response): Promise<void> {
   const target = cfg.proxy + rest;
   const headers: Record<string, string> = {};
@@ -208,7 +220,7 @@ export function portalBackendsMiddleware(opts: PortalBackendsOptions): express.R
 
     if (cfg.proxy) {
       const q = req.url.indexOf('?');
-      const rest = (m[2] || '') + (q >= 0 ? req.url.slice(q) : '');
+      const rest = (m[2] || '') + (q >= 0 ? stripAuthQuery(req.url.slice(q)) : '');
       const run = () => proxy(key, cfg, rest, req, res).catch(fail);
       if (SAFE_METHODS.has(req.method)) { void run(); return; }
       opts.requireKey(req, res, () => { void run(); });

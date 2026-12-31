@@ -471,3 +471,49 @@ test('v2.0 (autoRoute off): legacy judger pin unchanged', () => {
   assert.equal(judger.context!.agent, 'local-judge');
   assert.equal(judger.context!.requirements, undefined);
 });
+
+// ── persistence integrity & cleanup ──────────────────────────────────────────
+
+test('list and summaries ignore stray or misnamed json files so every listed goal is loadable', () => {
+  const { goals, dir } = makeGoals();
+  const real = goals.create(seed);
+
+  // Reproduce the ghost-goal bug: a stray file (e.g. goals.json) holds a record
+  // whose goalId does not match the filename, while goal-0000dead.json is absent.
+  const ghost = { ...real, goalId: 'goal-0000dead', title: 'Ghost goal in goals.json', status: 'active' };
+  fs.writeFileSync(path.join(dir, 'goals.json'), JSON.stringify(ghost, null, 2));
+  // Also drop a non-goal json file and a mismatched-id json file.
+  fs.writeFileSync(path.join(dir, 'not-a-goal.json'), JSON.stringify({ hello: 'world' }));
+  fs.writeFileSync(path.join(dir, 'goal-wrongname.json'), JSON.stringify({ ...real, goalId: 'goal-other' }));
+
+  const listed = goals.list();
+  assert.deepEqual(listed.map(g => g.goalId), [real.goalId]);
+  assert.deepEqual(goals.summaries().map(s => s.goalId), [real.goalId]);
+  for (const g of listed) {
+    assert.ok(goals.get(g.goalId), `listed goal ${g.goalId} must be loadable via get()`);
+    assert.ok(goals.detail(g.goalId), `listed goal ${g.goalId} must be loadable via detail()`);
+  }
+  assert.equal(goals.get('goal-0000dead'), null);
+  assert.equal(goals.get('../etc/passwd'), null);
+  assert.equal(goals.get('goal-wrongname'), null);
+});
+
+test('delete removes both the goal json record and its per-goal log directory', () => {
+  const { goals, dir } = makeGoals();
+  const g = goals.create(seed);
+  goals.activate(g.goalId);
+  goals.block(g.goalId, 'temporary block', 'clear block');
+  goals.logAchieverTurn(g.goalId, { at: new Date().toISOString(), agent: 'a', exec: 'test', outcome: 'applied' });
+
+  const jsonPath = path.join(dir, `${g.goalId}.json`);
+  const subDir = path.join(dir, g.goalId);
+  assert.ok(fs.existsSync(jsonPath), 'goal json exists before delete');
+  assert.ok(fs.existsSync(subDir), 'goal subdirectory exists before delete');
+
+  goals.delete(g.goalId, { withTasks: true });
+
+  assert.equal(fs.existsSync(jsonPath), false, 'goal json removed on delete');
+  assert.equal(fs.existsSync(subDir), false, 'goal subdirectory removed on delete');
+  assert.equal(goals.get(g.goalId), null);
+  assert.deepEqual(goals.list(), []);
+});

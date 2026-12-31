@@ -226,3 +226,58 @@ test('createMultiplexedServer: SNI routes between ECDSA primary and localhost ce
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('createMultiplexedServer: plain HTTP from a non-loopback interface with forged Host: localhost redirects to HTTPS instead of serving cleartext', async (t) => {
+  const nonLoopbackIpv4 = Object.values(os.networkInterfaces())
+    .flatMap((list) => list || [])
+    .find((a) => (String(a.family) === 'IPv4' || String(a.family) === '4') && !a.internal)?.address;
+  if (!nonLoopbackIpv4) {
+    t.skip('no non-loopback IPv4 interface available in test environment');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mux-nonloopback-test-'));
+  const certPath = path.join(tmpDir, 'cert.pem');
+  const keyPath = path.join(tmpDir, 'key.pem');
+  try {
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', keyPath, '-out', certPath, '-days', '1',
+      '-subj', '/CN=test-box.tailnet.ts.net',
+      '-addext', 'subjectAltName=DNS:test-box.tailnet.ts.net',
+    ], { stdio: 'pipe' });
+
+    const app = express();
+    app.get('/secret', (_req, res) => res.status(200).send('SHOULD_NOT_BE_CLEARTEXT'));
+
+    const { server } = createMultiplexedServer(app, {
+      port: 0,
+      host: '0.0.0.0',
+      tls: { certFile: certPath, keyFile: keyPath },
+    });
+    await new Promise<void>((resolve) => {
+      if ((server as any).listening) resolve();
+      else server.once('listening', () => resolve());
+    });
+    const port = (server.address() as { port: number }).port;
+    try {
+      const res = await new Promise<{ status: number; location: string; body: string }>((resolve, reject) => {
+        http.get(
+          { host: nonLoopbackIpv4, port, path: '/secret', headers: { host: `localhost:${port}`, connection: 'close' } },
+          (r) => {
+            let body = '';
+            r.on('data', (c) => { body += c; });
+            r.on('end', () => resolve({ status: r.statusCode || 0, location: String(r.headers.location || ''), body }));
+          },
+        ).on('error', reject);
+      });
+      assert.equal(res.status, 302, 'non-loopback cleartext with forged Host: localhost must redirect to HTTPS, never 200');
+      assert.equal(res.location, `https://test-box.tailnet.ts.net:${port}/secret`);
+      assert.doesNotMatch(res.body, /SHOULD_NOT_BE_CLEARTEXT/);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
