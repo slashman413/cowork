@@ -54,6 +54,19 @@ function compactBlockRow(row: GoalDecision): GoalDecision {
 
 const cleanList = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => String(x ?? '').trim()).filter(Boolean).slice(0, 8) : []);
 
+/** Canonical goal identifier check — prevents path traversal and mismatched files. */
+export function isValidGoalId(id: unknown): id is string {
+  return typeof id === 'string' && /^[\w-]+$/.test(id);
+}
+
+/** Validate a parsed JSON value at the disk boundary before treating it as a GoalRecord. */
+function parseGoalRecord(raw: unknown, expectedId?: string): GoalRecord | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!('goalId' in raw) || !isValidGoalId(raw.goalId)) return null;
+  if (expectedId !== undefined && raw.goalId !== expectedId) return null;
+  return raw as GoalRecord;
+}
+
 /** Stable 50/50 split for the A/B arms. */
 export function hashArm(id: string): boolean {
   return createHash('sha1').update(id).digest()[0] % 2 === 0;
@@ -127,6 +140,8 @@ export class Goals {
   private store: GoalStore;
   /** Goals with an Achiever turn in flight, for the `thinking` display state. */
   private deciding = new Set<string>();
+  /** Stray/non-canonical JSON filenames in goals/ already warned about once. */
+  private warnedStrayFiles = new Set<string>();
   /** Called after every write, so the page can patch one row. */
   onChange?: (goalId: string) => void;
 
@@ -256,19 +271,31 @@ export class Goals {
   }
 
   load(goalId: string): GoalRecord | null {
+    if (!isValidGoalId(goalId)) return null;
     const p = path.join(this.dir(), `${goalId}.json`);
     if (!fs.existsSync(p)) return null;
-    try { return JSON.parse(fs.readFileSync(p, 'utf-8')) as GoalRecord; } catch { return null; }
+    try { return parseGoalRecord(JSON.parse(fs.readFileSync(p, 'utf-8')), goalId); } catch { return null; }
   }
 
-  /** Every goal on disk, newest first. Unreadable files are skipped so one bad
-   *  file can't take down the list (same tolerance as Workflows.listRecords). */
+  /** Every goal on disk, newest first. Unreadable, invalid, or non-canonical files
+   *  (e.g. a stray `goals.json` whose filename does not match `<goalId>.json`) are
+   *  skipped so `list()` never exposes a ghost goal that `load()` cannot find. */
   list(): GoalRecord[] {
     const dir = this.dir();
     if (!fs.existsSync(dir)) return [];
     const out: GoalRecord[] = [];
     for (const file of globSync('*.json', { cwd: dir })) {
-      try { out.push(JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8')) as GoalRecord); } catch { /* skip */ }
+      try {
+        const rec = parseGoalRecord(JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8')));
+        if (!rec || file !== `${rec.goalId}.json`) {
+          if (!this.warnedStrayFiles.has(file)) {
+            this.warnedStrayFiles.add(file);
+            console.warn(`Goals: skipping non-canonical goal file "${file}" (expected "<goalId>.json")`);
+          }
+          continue;
+        }
+        out.push(rec);
+      } catch { /* skip */ }
     }
     return out.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
@@ -560,11 +587,14 @@ export class Goals {
     });
   }
 
-  /** Remove a goal, optionally deleting the tasks it generated too (mirrors
-   *  Workflows.deleteRun). */
+  /** Remove a goal (its canonical JSON record and per-goal log directory),
+   *  optionally deleting the tasks it generated too (mirrors Workflows.deleteRun). */
   delete(goalId: string, opts: { withTasks?: boolean } = {}): void {
+    if (!isValidGoalId(goalId)) return;
     const p = path.join(this.dir(), `${goalId}.json`);
     if (fs.existsSync(p)) fs.unlinkSync(p);
+    const subDir = path.join(this.dir(), goalId);
+    if (fs.existsSync(subDir)) fs.rmSync(subDir, { recursive: true, force: true });
     try { this.onChange?.(goalId); } catch { /* a listener must not break a delete */ }
     if (opts.withTasks && this.store.deleteTask) {
       for (const t of this.generatedTasks(goalId)) this.store.deleteTask(t.id);
