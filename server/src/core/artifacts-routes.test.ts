@@ -5,83 +5,18 @@ import os from 'os';
 import path from 'path';
 import express from 'express';
 import http from 'http';
+import { registerTaskFileRoutes } from './task-file-routes.js';
+import type { Task } from '../types.js';
 
 function makeApp(artifactsRoot: string) {
   const app = express();
-
-  function listFilesRecursive(dir: string, base = ''): string[] {
-    let results: string[] = [];
-    try {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.name.startsWith('.') || entry.name === '__pycache__') continue;
-        const rel = base ? `${base}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) {
-          results.push(...listFilesRecursive(path.join(dir, entry.name), rel));
-        } else if (entry.isFile()) {
-          results.push(rel);
-        }
-      }
-    } catch {}
-    return results.sort();
-  }
-
-  app.get('/api/artifacts/:taskId', (req, res) => {
-    const dir = path.join(artifactsRoot, path.basename(req.params.taskId));
-    if (!fs.existsSync(dir)) return res.json([]);
-    res.json(listFilesRecursive(dir));
+  registerTaskFileRoutes(app, artifactsRoot, {
+    getTask: (id) => ({ id, title: 'synthetic result', result: 'done' }) as Task,
+    saveTask: () => {},
+    listInputs: () => [],
+    inputsPath: () => null,
+    inputFilePath: () => null,
   });
-
-  app.get('/api/artifacts/:taskId/*file', (req, res) => {
-    const taskId = path.basename(req.params.taskId);
-    const rawFile = Array.isArray(req.params.file) ? req.params.file.join('/') : String(req.params.file || '');
-    const taskDir = path.resolve(artifactsRoot, taskId);
-    const file = path.resolve(taskDir, rawFile);
-
-    if (!file.startsWith(taskDir + path.sep)) {
-      return res.status(403).json({ error: 'forbidden' });
-    }
-
-    if (rawFile === 'result.md' && !fs.existsSync(file)) {
-      res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="result.md"');
-      return res.send('# synthetic result\n');
-    }
-
-    if (!fs.existsSync(file)) return res.status(404).json({ error: 'not found' });
-
-    let st: fs.Stats;
-    try {
-      st = fs.statSync(file);
-    } catch {
-      return res.status(404).json({ error: 'not found' });
-    }
-    if (!st.isFile()) return res.status(400).json({ error: 'not a file' });
-
-    if (req.query.inline === '1') return res.sendFile(file);
-    res.download(file, path.basename(file), (err) => {
-      if (err && !res.headersSent) {
-        res.status(500).json({ error: 'download failed' });
-      }
-    });
-  });
-
-  app.post('/api/artifacts/:taskId/*file', express.raw({ type: '*/*', limit: '256mb' }), (req, res) => {
-    try {
-      const taskId = path.basename(req.params.taskId);
-      const rawFile = Array.isArray(req.params.file) ? req.params.file.join('/') : String(req.params.file || '');
-      if (!rawFile || rawFile === '.' || rawFile === '..') throw new Error('invalid filename');
-      const taskDir = path.resolve(artifactsRoot, taskId);
-      const dest = path.resolve(taskDir, rawFile);
-      if (!dest.startsWith(taskDir + path.sep)) throw new Error('path escape');
-      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
-      if (!body.length) throw new Error('empty body');
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, body);
-      res.json({ ok: true, taskId, file: rawFile, bytes: body.length });
-    } catch (e: any) { res.status(400).json({ error: e.message }); }
-  });
-
   return app;
 }
 
