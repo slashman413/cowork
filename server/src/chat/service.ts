@@ -67,7 +67,7 @@ export function shortId(id: string): string { return id.slice(0, 8); }
 
 /**
  * The state a notification is owed for, or null when nothing is worth posting.
- * Built on core/attention.ts so chat, the session tree and the Needs-you panel
+ * Built on core/attention.ts so chat, the session tree and the Tasks Inbox panel
  * agree on what "done", "failed" and "needs you" mean. Key formats are stable
  * (ask:/done:/failed:/rejected: + new concerns:) so existing links are not
  * re-announced after an upgrade.

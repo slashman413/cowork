@@ -895,7 +895,8 @@ class App {
           this.openInlineNewTask();
           return;
         }
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'j' || e.key === 'k') {
+        // Inside the Inbox, j/k/arrows move through the Inbox (attention-view.js), not the list.
+        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'j' || e.key === 'k') && !e.target?.closest?.('#attn-panel')) {
           const cards = [...this.contentEl.querySelectorAll('#inbox-list .task-card')].filter(c => c.style.display !== 'none' && c.offsetParent !== null);
           if (!cards.length) return;
           e.preventDefault();
@@ -1133,7 +1134,7 @@ class App {
     this.updateConnectionStatus('connected');
     if (data.type === 'connected') { this._attnScheduleRefresh?.(); return; }   // (re)connected: catch up on missed changes
     if (!data.type || data.type === 'ping') return;
-    // Derived attention change: refresh the badge + Needs-you panel (one debounced fetch).
+    // Derived attention change: refresh the badge + Inbox panel (one debounced fetch).
     if (data.type === 'attentionChanged') {
       this._attnScheduleRefresh?.();
       if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) this._wsScheduleRefresh();
@@ -3217,6 +3218,16 @@ class App {
     const parentLink = c.scheduledParentId
       ? `<a class="dsh-tag is-business" href="#tasks/${encodeURIComponent(c.scheduledParentId)}" style="text-decoration:none">↻ Parent scheduled task</a>`
       : '';
+    // A session turn opens here from the Inbox; the conversation (and its reply box) is one click away.
+    const wsId = t.workspaceId || c.workspaceId;
+    const sessId = t.sessionId || c.sessionId;
+    const sessionHref = wsId && sessId ? `#workspaces/${encodeURIComponent(wsId)}/sessions/${encodeURIComponent(sessId)}` : '';
+    const sessionCrumb = sessionHref
+      ? `<a class="dsh-crumb-btn" href="${esc(sessionHref)}" title="Open this session in Projects"><i data-lucide="messages-square"></i><span>Open session</span></a>`
+      : '';
+    if (sessionHref && t.status === 'wait-input' && !t.interaction) {
+      primaryBtns.unshift(`<a class="dsh-btn-primary" href="${esc(sessionHref)}" title="Answer in the session composer">↩ Reply in session</a>`);
+    }
     const goalCrumb = (c.goalId || this._fromGoalId)
       ? `<a class="dsh-crumb-btn" href="#goals/${encodeURIComponent(c.goalId || this._fromGoalId)}"><i data-lucide="target"></i><span>Back to goal</span></a>`
       : '';
@@ -3297,6 +3308,7 @@ class App {
           <button type="button" class="dsh-back-btn" id="task-detail-back"><i data-lucide="arrow-left"></i><span>Tasks</span></button>
           <span class="dsh-dot" data-state="${esc(stateKey)}"></span>
           <span style="font-size:13px;font-weight:500;color:var(--dsw-label-secondary);white-space:nowrap">${esc(stateLabel)}</span>
+          ${sessionCrumb}
           ${goalCrumb}
         </div>
         <div class="dsh-detail-bar-actions">
@@ -3906,6 +3918,7 @@ class App {
         el.setAttribute('aria-current', 'false');
       });
       createIcons(detailPane);
+      this._attnWatchTask?.(null);
       return;
     }
     this.selectedTaskId = id;
@@ -4001,6 +4014,8 @@ class App {
     this.bindTaskCards(detailPane);
     createIcons(detailPane);
     this.ensureInboxProgressPoll();
+    // Its Inbox result is marked read once it is on screen (attention-view.js).
+    this._attnWatchTask?.(id);
   }
 
   // Wire one task card's buttons (or every card, with root = the list). Called
@@ -4258,7 +4273,9 @@ class App {
 
     this._inboxTasksList = tasks;
     this._inboxTasksById = new Map(tasks.map(t => [t.id, t]));
-    if (this.selectedTaskId && !this._inboxTasksById.has(this.selectedTaskId) && !this.pendingTask) {
+    // A task opened from the Inbox stays open even when it is outside the loaded list.
+    if (this.selectedTaskId && !this._inboxTasksById.has(this.selectedTaskId) && !this.pendingTask
+      && this.selectedTaskId !== this._attnOpenedTask) {
       this.selectedTaskId = null;
     }
     // Auto-select first visible task on desktop when returning to workspace with no selection
@@ -4330,6 +4347,7 @@ class App {
                     </div>
                   </div>
                 </div>
+                ${this._attnPanelShellHTML ? this._attnPanelShellHTML() : ''}
                 <div id="inbox-nomatch" style="display:none;color:var(--dsw-label-tertiary);font-size:13px;padding:16px 4px">No task titles match your search.</div>
                 <div class="dsh-rows" id="inbox-list"></div>
                 <div id="inbox-load-more-slot"></div>
@@ -4341,6 +4359,13 @@ class App {
         </div>`;
 
       this._dshAttachSplitHandle(this.contentEl.querySelector('#tasks-page'));
+      // The Inbox (attention-view.js): its rows open here, in the detail pane.
+      const attnPanel = this.contentEl.querySelector('#attn-panel');
+      if (attnPanel && this._attnBindPanel) {
+        this._attnBindPanel(attnPanel);
+        this._attnRenderPanel();
+        this._attnScheduleRefresh();
+      }
 
       const searchEl = this.contentEl.querySelector('#inbox-search');
       const clearBtn = this.contentEl.querySelector('#inbox-search-clear');
@@ -4500,7 +4525,11 @@ class App {
         this._inboxTasksById?.delete(id);
         const idx = listArr.findIndex(x => x.id === id);
         if (idx !== -1) listArr.splice(idx, 1);
-        if (this.selectedTaskId === id) this.selectInboxTask(null);
+        // A task opened from the Inbox stays open when it no longer matches the list filter.
+        if (this.selectedTaskId === id) {
+          if (t && id === this._attnOpenedTask) await this.selectInboxTask(id, { quiet: true });
+          else this.selectInboxTask(null);
+        }
         continue;
       }
       (this._inboxTasksById ||= new Map()).set(id, t);

@@ -3198,7 +3198,7 @@ button.sysbar-tile:focus-visible .sysbar-more { opacity: 1; transform: translate
 }
 .nav-attn-badge[data-tone="attn"] { background: var(--dsw-attn); }
 
-/* Needs-you panel (top of the Projects rail) */
+/* Inbox panel (top of the Tasks list; attention-view.js) */
 .attn-panel {
   margin: 4px 6px 10px;
   padding: 8px 6px 6px;

@@ -338,3 +338,102 @@ test('rows read from the panel stay (shown read) so u can undo; they come back u
   assert.equal((html.match(/data-attn-subject="task:failed-1"/g) || []).length, 1, 'listed once');
   assert.match(html, /data-attn-subject="task:failed-1"[^>]*data-attn-unseen="1"/);
 });
+
+// ── Inbox on the Tasks page: rows open in place ─────────────────────────────
+
+test('Inbox rows: a task (session turn too) links to its task in Tasks; a goal keeps its Goals link', () => {
+  const { proto } = load();
+  const self = Object.create(proto);
+  const session = self._attnRowHTML(item('done', 1, { taskId: 't 1', href: '#workspaces/w/sessions/s' }), 0);
+  assert.match(session, /href="#tasks\/t%201"/, 'session turn opens as a task on the Tasks page');
+  assert.match(session, /data-attn-task="t 1"/);
+  const plainTask = self._attnRowHTML(item('failed', 2, { taskId: 'x' }), 1);
+  assert.match(plainTask, /href="#tasks\/x"/);
+  const goal = self._attnRowHTML(item('needs-you', 3, { kind: 'goal', subject: 'goal:g', goalId: 'g', taskId: 'gt', href: '#goals/g' }), 2);
+  assert.match(goal, /href="#goals\/g"/, 'a goal is not a task: it opens on Goals');
+  assert.doesNotMatch(goal, /data-attn-task/);
+});
+
+function openHarness(page: string) {
+  const { ctx, proto } = load();
+  ctx.location = { hash: '' };
+  const self = Object.create(proto);
+  const opened: any[] = [];
+  self.currentPage = { type: page };
+  self.contentEl = { querySelector: (sel: string) => (sel === '#tasks-page' && page === 'tasks' ? {} : null) };
+  self.selectInboxTask = (id: string, opts: any) => { opened.push([id, plain(opts)]); };
+  return { ctx, self, opened };
+}
+
+test('Inbox open: on Tasks a task row opens in the detail pane (no page switch); elsewhere it follows the link', () => {
+  const on = openHarness('tasks');
+  const row = { dataset: { attnTask: 't1', attnSubject: 'task:t1' } };
+  assert.equal(on.self._attnOpenRow(row), true);
+  assert.deepEqual(on.opened, [['t1', { reveal: true }]]);
+  assert.equal(on.self._attnOpenedTask, 't1', 'remembered so a list refresh does not close it');
+  assert.equal(on.ctx.location.hash, '', 'the hash is not changed (selectInboxTask replaces it in place)');
+  assert.equal(on.self._attnOpenRow({ dataset: { attnSubject: 'goal:g' } }), false, 'goal rows follow their link');
+  const off = openHarness('workspaces');
+  assert.equal(off.self._attnOpenRow(row), false, 'not on Tasks: the caller follows the link');
+  assert.equal(off.opened.length, 0);
+});
+
+test('Inbox click: a plain click opens in place and cancels the link; ctrl/⌘/middle-click keeps "open in new tab"', () => {
+  const h = openHarness('tasks');
+  let onClick: any;
+  const panel: any = { dataset: {}, addEventListener: (type: string, fn: any) => { if (type === 'click') onClick = fn; } };
+  h.self._attnBindPanel(panel);
+  const row = { dataset: { attnTask: 't1', attnSubject: 'task:t1' } };
+  const click = (extra: Record<string, unknown> = {}) => {
+    let prevented = false;
+    const target = { closest: (sel: string) => (sel === '.attn-row' ? row : null) };
+    onClick({ target, button: 0, preventDefault: () => { prevented = true; }, ...extra });
+    return prevented;
+  };
+  assert.equal(click(), true);
+  assert.equal(h.opened.length, 1);
+  assert.equal(click({ ctrlKey: true }), false);
+  assert.equal(click({ metaKey: true }), false);
+  assert.equal(click({ button: 1 }), false);
+  assert.equal(h.opened.length, 1, 'modified clicks are left to the browser');
+});
+
+test('Inbox seen gate in Tasks: the open task is watched only while its Inbox item is unread; same revision keeps the watch', () => {
+  const { ctx, proto } = load();
+  ctx.requestAnimationFrame = () => 1; ctx.cancelAnimationFrame = () => {};
+  const self = Object.create(proto);
+  const scroll = { addEventListener() {}, removeEventListener() {} };
+  const result = { isConnected: true, closest: (sel: string) => (sel === '.dsh-detail-scroll' ? scroll : null) };
+  const preview = { closest: (sel: string) => (sel === '.dsh-section' ? result : null) };
+  const pane = { querySelector: (sel: string) => (sel === '[data-detail-task]' ? { dataset: { detailTask: 't1' } } : sel === '.dsh-result-preview' ? preview : null) };
+  self.contentEl = { querySelector: (sel: string) => (sel === '#task-detail-pane' ? pane : null) };
+  self._attnCheckOnScreen = () => {};
+  self._attnSnap = { items: [item('done', 1, { subject: 'task:t1', taskId: 't1', revision: 'done:r1' })] };
+  self._attnWatchTask('t1');
+  assert.equal(self._attnWatched?.el, result, 'watches the Result section');
+  assert.equal(self._attnWatched?.pane, scroll, 'measured against the detail pane\'s scroller');
+  const first = self._attnWatched;
+  self._attnWatchTask('t1');
+  assert.equal(self._attnWatched, first, 'a snapshot refresh with the same revision leaves the watch alone');
+  self._attnWatchTask('other');
+  assert.equal(self._attnWatched, null, 'a task not in the Inbox marks nothing');
+  self._attnSnap = { items: [item('done', 1, { subject: 'task:t1', taskId: 't1', unseen: false })] };
+  self._attnWatchTask('t1');
+  assert.equal(self._attnWatched, null, 'already read: nothing to watch');
+});
+
+test('nav badge sits on Tasks, where the Inbox now is', () => {
+  const { ctx, proto } = load();
+  const created: any[] = [];
+  const tasksItem: any = { querySelector: () => null, appendChild: (b: any) => created.push(b) };
+  const asked: string[] = [];
+  ctx.document.title = 'Cowork';
+  ctx.document.querySelector = (sel: string) => { asked.push(sel); return sel === '.nav-item[data-view="tasks"]' ? tasksItem : null; };
+  ctx.document.createElement = () => ({ setAttribute(this: any, k: string, v: string) { this[k] = v; }, getAttribute(this: any, k: string) { return this[k]; }, dataset: {} });
+  const self = Object.create(proto);
+  self._attnUpdateBadge({ counts: { needsYou: 2, unseen: 5 } });
+  assert.deepEqual(asked, ['.nav-item[data-view="tasks"]']);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].textContent, '2');
+  assert.equal(ctx.document.title, '(2) Cowork');
+});
