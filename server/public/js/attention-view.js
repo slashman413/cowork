@@ -434,10 +434,9 @@
       const pane = { top: Math.max(p.top, 0), bottom: Math.min(p.bottom, window.innerHeight) };
       if (!attnVisibleEnough(r, pane)) return;
       w.sent = true;
-      this._attnMarkSeen([{ subject: w.subject, revision: w.revision }]).then(() => {
-        // The Projects tree's bold title + pip clear on the next refresh.
-        if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) this._wsScheduleRefresh();
-      });
+      // The mark is server-side (AttentionLedger); the panel re-renders on the
+      // next attention snapshot, so no page-specific refresh is needed here.
+      this._attnMarkSeen([{ subject: w.subject, revision: w.revision }]);
     },
   });
 })();
