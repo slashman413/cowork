@@ -38,8 +38,8 @@ export class EventBus extends EventEmitter {
   }
 
   /** A task was deleted — the dispatcher kills its running agent process tree. */
-  public emitTaskDeleted(taskId: string, status?: string): void {
-    this.emitEvent('taskDeleted', { taskId, status });
+  public emitTaskDeleted(taskId: string, status?: string, reason?: 'purged' | 'deleted'): void {
+    this.emitEvent('taskDeleted', { taskId, status, reason });
   }
 
   /** A person paused a task: the dispatcher stops its running agent (if any). */

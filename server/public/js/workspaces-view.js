@@ -939,6 +939,17 @@
         const skills = Array.isArray(turn.pstackSkills) ? turn.pstackSkills : [];
         const reasons = turn.pstackReasons || {};
         const a = turn.attention || { state: 'queued', line: '', unseen: false, reason: { kind: 'none' } };
+        // The turn's task left the store (purged/deleted): keep the recorded response,
+        // but say so instead of linking to a task and files that no longer exist.
+        const removed = turn.taskId && turn.taskRemoved ? turn.taskRemoved : null;
+        const removedDate = removed?.at ? new Date(removed.at).toLocaleString() : '';
+        const removedLabel = !removed ? ''
+          : removed.reason === 'purged' ? `purged${removed.at ? ' ' + timeAgo(removed.at) : ''}`
+          : removed.reason === 'deleted' ? `deleted${removed.at ? ' ' + timeAgo(removed.at) : ''}`
+          : 'purged or deleted';
+        const removedTitle = !removed ? ''
+          : `This turn's task was ${removed.reason === 'unknown' ? 'purged or deleted' : removed.reason}${removedDate ? ' on ' + removedDate : ''}. `
+            + 'Its response is kept here; the task record and its files were removed.';
         const statusLabel = a.state === 'working' ? 'Working…'
           : a.state === 'done' ? 'Completed'
           : attnLabel(a.state);
@@ -950,7 +961,7 @@
                 <span>${esc(timeAgo(turn.createdAt))}</span>
               </div>
               <div class="ws-turn-user-text">${esc(turn.prompt)}</div>
-              ${(turn.inputs?.length && turn.taskId) ? `
+              ${(turn.inputs?.length && turn.taskId && !removed) ? `
                 <div class="ws-turn-attachments" aria-label="Attached files">
                   ${turn.inputs.map(f => turnInputChip(turn.taskId, f)).join('')}
                 </div>` : ''}
@@ -964,7 +975,9 @@
                   ${turn.agent ? `<span class="dsh-tag">${esc(shortAgent(turn.agent))}</span>` : ''}
                   ${turn.completedAt ? `<span>· ${esc(timeAgo(turn.completedAt))}</span>` : ''}
                 </div>
-                ${turn.taskId ? `<a class="dsh-btn-ghost" href="#tasks/${enc(turn.taskId)}" style="height:24px;padding:0 8px;font-size:11.5px">Task ${esc(turn.taskId.slice(0, 8))}</a>` : ''}
+                ${turn.taskId ? (removed
+                  ? `<span class="dsh-tag is-warn" data-task-removed="${esc(removed.reason)}" title="${esc(removedTitle)}">Task ${esc(turn.taskId.slice(0, 8))} · ${esc(removedLabel)}</span>`
+                  : `<a class="dsh-btn-ghost" href="#tasks/${enc(turn.taskId)}" style="height:24px;padding:0 8px;font-size:11.5px">Task ${esc(turn.taskId.slice(0, 8))}</a>`) : ''}
               </div>
               ${skills.length ? `
                 <div class="ws-pstack-strip" aria-label="Auto-injected pstack skills">
@@ -980,7 +993,12 @@
                 </div>` : ''}
               ${this._wsTurnCalloutHTML(turn, a, isLast)}
               ${turn.response ? `<div class="ws-turn-markdown">${renderMarkdownSafe(turn.response)}</div>` : ''}
-              ${(turn.outputs?.length || turn.artifacts?.length) ? `
+              ${removed ? `
+                <div class="dsh-callout" role="note" data-ws-task-removed="${esc(turn.taskId)}">
+                  <div><strong>Task ${esc(turn.taskId.slice(0, 8))} was ${esc(removed.reason === 'unknown' ? 'purged or deleted' : removed.reason)}${removedDate ? ' on ' + esc(removedDate) : ''}.</strong>
+                  The response below is kept${(turn.outputs?.length || turn.artifacts?.length || turn.inputs?.length) ? `; its ${(turn.outputs?.length || 0) + (turn.artifacts?.length || 0) + (turn.inputs?.length || 0)} file(s) were removed with it` : ''}.</div>
+                </div>` : ''}
+              ${(!removed && (turn.outputs?.length || turn.artifacts?.length)) ? `
                 <div class="dsh-chips">
                   ${(turn.outputs || []).map(f => turnFileChip(turn.taskId, f, 'outputs')).join('')}
                   ${(turn.artifacts || []).slice(0, 6).map(f => turnFileChip(turn.taskId, f, 'artifacts')).join('')}
