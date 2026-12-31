@@ -496,6 +496,11 @@ test('workerAgentChain pins every emitted task over the tier and the Achiever\'s
   goals.applyAchieverDecision(g.goalId, { kind: 'emit', tasks: [{ title: 'Tiered again', tier: 'standard' } as any] });
   const again = goals.generatedTasks(g.goalId).find(t => t.title === 'Tiered again')!;
   assert.equal(again.context!.agent, undefined, 'tiered task routes by class without a worker agent');
+  // A lone string from a REST caller is normalised, never stored raw (it would break every emit).
+  goals.update(g.goalId, { workerAgentChain: ' local-cc-opus-5-5 ' as any });
+  assert.deepEqual(goals.get(g.goalId)!.workerAgentChain, ['local-cc-opus-5-5']);
+  goals.applyAchieverDecision(g.goalId, { kind: 'emit', tasks: [{ title: 'After string patch' }] });
+  assert.equal(goals.generatedTasks(g.goalId).find(t => t.title === 'After string patch')!.context!.agent, 'local-cc-opus-5-5');
 });
 
 // ── persistence integrity & cleanup ──────────────────────────────────────────

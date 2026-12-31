@@ -53,6 +53,9 @@ function compactBlockRow(row: GoalDecision): GoalDecision {
 }
 
 const cleanList = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => String(x ?? '').trim()).filter(Boolean).slice(0, 8) : []);
+/** An agent-id list from an untrusted body: a lone string becomes one id; non-strings and blanks drop. */
+const agentList = (v: unknown): string[] =>
+  (typeof v === 'string' ? [v] : Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string').map(x => x.trim()).filter(Boolean);
 
 /** Canonical goal identifier check — prevents path traversal and mismatched files. */
 export function isValidGoalId(id: unknown): id is string {
@@ -374,7 +377,7 @@ export class Goals {
       phases,
       achieverAgentChain: input.achieverAgentChain,
       judgerAgentChain: input.judgerAgentChain,
-      ...(input.workerAgentChain?.length ? { workerAgentChain: input.workerAgentChain } : {}),
+      ...(agentList(input.workerAgentChain).length ? { workerAgentChain: agentList(input.workerAgentChain) } : {}),
       history: [],
       historyInJsonl: true,
       minutes: [],
@@ -406,7 +409,8 @@ export class Goals {
     if (patch.achieverAgentChain !== undefined) rec.achieverAgentChain = patch.achieverAgentChain;
     if (patch.judgerAgentChain !== undefined) rec.judgerAgentChain = patch.judgerAgentChain;
     if (patch.workerAgentChain !== undefined) {
-      if (patch.workerAgentChain?.length) rec.workerAgentChain = patch.workerAgentChain; else delete rec.workerAgentChain;
+      const workers = agentList(patch.workerAgentChain);
+      if (workers.length) rec.workerAgentChain = workers; else delete rec.workerAgentChain;
     }
     if (patch.stepBudget !== undefined && patch.stepBudget > 0) rec.stepBudget = Math.floor(patch.stepBudget);
     if (patch.tokenBudget !== undefined) {
@@ -912,7 +916,7 @@ export class Goals {
         if (tier) context.tier = tier;
         const specCtxAgent = typeof (spec as any).context?.agent === 'string' && (spec as any).context.agent.trim()
           ? (spec as any).context.agent.trim() : undefined;
-        const workerAgent = rec.workerAgentChain?.find(a => typeof a === 'string' && a.trim())?.trim();
+        const workerAgent = agentList(rec.workerAgentChain)[0];
         const explicitAgent = workerAgent
           || (typeof spec.agent === 'string' && spec.agent.trim() ? spec.agent.trim() : undefined) || specCtxAgent;
         // v2.0: unpinned emits carry capability requirements, never the Achiever chain head.
