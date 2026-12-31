@@ -9,25 +9,35 @@ the wrong place is at best noise and at worst someone else's data loss.
 
 ## 1. Where output goes
 
-There is exactly **one** place for the files you produce:
+Task files and long-lived project files live in two separate places (both configured
+via `paths.*` in `~/.cowork/config.json`, typically under `~/.cowork/`):
 
 ```
-$COWORK_ARTIFACTS_DIR      →  cowork/artifacts/<task-id>/
-$COWORK_OUTPUTS_DIR        →  cowork/artifacts/<task-id>/outputs/
+$COWORK_ARTIFACTS_DIR      →  <paths.artifacts>/<task-id>/          (task-scoped; deleted with task/session)
+$COWORK_OUTPUTS_DIR        →  <paths.artifacts>/<task-id>/outputs/  (task-scoped final deliverables)
+$COWORK_PROJECT_DIR        →  <paths.projects>/<project-id>/        (project-persistent; survives task/session deletion)
+                              (or <paths.projects>/shared/ when a task has no project)
 ```
 
-That variable is set for you on every run, and your working directory is already
-that folder. So:
+Your working directory is `$COWORK_ARTIFACTS_DIR` (unless running in a code worktree):
 
-- **Write with relative paths.** `report.md`, `chart.png`, `data.csv` all land in the
-  right place automatically.
-- **Never write outside it** unless the task explicitly names a destination. Do not
-  write into the repo root, `server/`, or anyone's home directory.
-- Everything you leave there becomes a **downloadable artifact** on the task card.
+- **Write task deliverables and working files with relative paths.** `report.md`,
+  `chart.png`, `data.csv` all land in `$COWORK_ARTIFACTS_DIR` automatically.
 - **Final deliverables go in `outputs/`** (`$COWORK_OUTPUTS_DIR`): the report, deck,
   video, or build the brief asked for. The task card lists them as **OUTPUTS**, right
   after RESULT. Working files (notes, logs, scripts, patches, scratch data) stay in
   the artifacts folder and show up as **ARTIFACTS**.
+- **Long-lived pipelines, scripts, state, and cron/systemd targets go in
+  `$COWORK_PROJECT_DIR`** (or a dedicated code repo) — **never** inside
+  `artifacts/<task-id>/`. Task-scoped artifact folders are removed when a task or
+  session is deleted or purged; project-persistent folders (`<paths.projects>/<project-id>/`
+  and `<paths.projects>/shared/`) are never deleted by task, session, or project
+  deletion.
+- **Never write stray files outside these directories** unless the task explicitly
+  names a destination (such as a target repo). Do not drop logs, scripts, or runtime
+  data into the cowork repo root or `server/`.
+- Everything you leave in `$COWORK_ARTIFACTS_DIR` becomes a **downloadable artifact**
+  on the task card.
 - Your stdout becomes the task **result** (summary). Long output is truncated in the
   result — the full text is saved for you as `result.md`, so put the deliverable in
   the artifacts dir, not only in stdout.
@@ -50,14 +60,19 @@ prohibited from anything.
 
 ## 3. Runtime directories are owned by the server
 
+Live runtime state lives outside the git repo under `~/.cowork/` (each store is
+configurable under `paths.*` in `~/.cowork/config.json`; `paths.projects` replaces the
+legacy `paths.workspaces` key, which remains supported as a fallback).
+
 | Path | Owner | You may |
 |------|-------|---------|
-| `artifacts/<task-id>/` | you, for your task | read + write |
-| `inputs/<task-id>/` | the person who attached files | read only |
-| `inbox/`, `.status/`, `workflow-runs/` | the server | never touch |
+| `<paths.artifacts>/<task-id>/` (`$COWORK_ARTIFACTS_DIR`) | you, for your task | read + write (ephemeral: removed on task/session delete or purge) |
+| `<paths.projects>/<project-id>/` or `shared/` (`$COWORK_PROJECT_DIR`) | persistent project storage | read + write (durable: never removed by task/session/project delete) |
+| `<paths.inputs>/<task-id>/` | the person who attached files | read only |
+| `inbox/`, `goals/`, `recipes/`, `decisions/`, `.status/`, `projects/*.json`, `projects/sessions/` | the server | never edit directly (use the REST/MCP API) |
 
 Files a person attached to your task are listed in your prompt and live in
-`inputs/<task-id>/` — read them there; do not copy them around.
+`<paths.inputs>/<task-id>/` — read them there; do not copy them around.
 
 ## 4. Finish honestly
 

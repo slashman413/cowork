@@ -1,5 +1,7 @@
 /**
- * REST API for Workspaces & Continuous Working Sessions (`api/workspaces.ts`).
+ * REST API for Projects & Continuous Working Sessions (`api/workspaces.ts`).
+ * A project was called a workspace first: `/projects…` is an alias of every
+ * `/workspaces…` route below, and JSON fields keep the `workspaceId` name.
  *
  *   GET    /workspaces                        — list workspaces with live stats + session summaries
  *   POST   /workspaces                        — create workspace ({ name|title, path?, description?, ... })
@@ -31,6 +33,12 @@ import type { Workspaces } from '../core/workspaces.js';
 export function createWorkspaceRouter(workspaces: Workspaces): Router {
   const router = Router();
 
+  // `/projects…` is the current name of `/workspaces…`; both stay valid.
+  router.use((req, _res, next) => {
+    req.url = req.url.replace(/^\/projects(?=[/?]|$)/, '/workspaces');
+    next();
+  });
+
   router.get('/workspaces', (req, res) => {
     const includeArchived = req.query.archived === '1' || req.query.archived === 'true';
     res.json(workspaces.listWorkspaces({ includeArchived }));
@@ -47,7 +55,7 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
 
   router.get('/workspaces/:id', (req, res) => {
     const detail = workspaces.getWorkspaceDetail(req.params.id);
-    if (!detail) return res.status(404).json({ error: 'Workspace not found' });
+    if (!detail) return res.status(404).json({ error: 'Project not found' });
     res.json({
       ...detail,
       tasks: detail.tasks.map(t => boundTaskArtifacts(t)),
@@ -57,7 +65,7 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
   const updateWorkspaceHandler = (req: any, res: any) => {
     try {
       const ws = workspaces.updateWorkspace(req.params.id, req.body || {});
-      if (!ws) return res.status(404).json({ error: 'Workspace not found' });
+      if (!ws) return res.status(404).json({ error: 'Project not found' });
       res.json(ws);
     } catch (e: any) {
       res.status(400).json({ error: e.message });
@@ -72,13 +80,13 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
     const raw = req.query.deleteTasks ?? req.body?.deleteTasks;
     const deleteTasks = !(raw === false || (typeof raw === 'string' && /^(0|false|no|off)$/i.test(raw.trim())));
     const out = workspaces.deleteWorkspace(req.params.id, { deleteTasks });
-    if (!out.deleted) return res.status(404).json({ error: 'Workspace not found' });
+    if (!out.deleted) return res.status(404).json({ error: 'Project not found' });
     res.json({ ok: true, ...out });
   });
 
   router.get('/workspaces/:id/tasks', (req, res) => {
     const ws = workspaces.getWorkspace(req.params.id);
-    if (!ws) return res.status(404).json({ error: 'Workspace not found' });
+    if (!ws) return res.status(404).json({ error: 'Project not found' });
     const tasks = workspaces.listWorkspaceTasks(ws.id, {
       status: req.query.status as string,
       platform: req.query.platform as string,
@@ -139,7 +147,7 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
 
   router.get('/workspaces/:id/sessions', (req, res) => {
     const ws = workspaces.getWorkspace(req.params.id);
-    if (!ws) return res.status(404).json({ error: 'Workspace not found' });
+    if (!ws) return res.status(404).json({ error: 'Project not found' });
     const includeArchived = req.query.archived === '1' || req.query.archived === 'true';
     res.json({ workspaceId: ws.id, sessions: workspaces.listSessions(ws.id, { includeArchived }).map(s => workspaces.sessionView(s)) });
   });

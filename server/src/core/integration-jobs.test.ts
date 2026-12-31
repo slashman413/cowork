@@ -215,3 +215,17 @@ test('advisor: another server instance sharing the registry does not fail advice
     assert.equal(adv.agent, 'opus');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('install advice survives its hub moving the inbox behind a symlink', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'int-adv-moved-'));
+  try {
+    const before = path.join(tmp, 'repo', 'inbox');
+    const after = path.join(tmp, 'state', 'inbox');
+    fs.mkdirSync(after, { recursive: true });
+    fs.mkdirSync(path.dirname(before));
+    fs.symlinkSync(after, before);
+    const jobs = new IntegrationJobs({ list: () => [] } as any, {} as any, { owner: () => after } as any);
+    assert.equal((jobs as any).ownsAdvice({ owner: before }), true);
+    assert.equal((jobs as any).ownsAdvice({ owner: path.join(tmp, 'other', 'inbox') }), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

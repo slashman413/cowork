@@ -55,6 +55,10 @@ test('PATCH /sessions/:id renames a project session (normalized, persisted, vali
     assert.equal(list.data[0].sessions.find((s: any) => s.id === sid).title, 'Release planning v2');
     const scoped = await req('GET', `/workspaces/${ws.data.id}/sessions`);
     assert.equal(scoped.data.sessions.find((s: any) => s.id === sid).title, 'Release planning v2');
+    // /projects is the same resource under its current name.
+    assert.deepEqual((await req('GET', '/projects')).data, list.data);
+    assert.equal((await req('GET', `/projects/${ws.data.id}`)).data.id, ws.data.id);
+    assert.equal((await req('GET', '/projects/nope')).data.error, 'Project not found');
     // Survives a fresh Workspaces instance (on-disk).
     const reloaded = new Workspaces(paths.workspaces, store, eventBus);
     assert.equal(reloaded.getSession(sid)?.title, 'Release planning v2');

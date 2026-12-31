@@ -49,6 +49,10 @@ export interface Job {
 const MAX_LOG = 6000;
 const MAX_JOBS = 40;
 
+function realPath(p: string): string {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
+
 export class IntegrationJobs {
   private jobs = new Map<string, Job>();
   private active = new Map<string, string>();   // integrationId → running jobId
@@ -127,7 +131,8 @@ export class IntegrationJobs {
   /** True when this instance's store holds the advice task (legacy entries without an owner count as ours). */
   private ownsAdvice(a: AdviceState): boolean {
     const me = this.opts.owner?.();
-    return !a.owner || !me || a.owner === me;
+    // By real path: a hub that moved its inbox and left a symlink is still the same hub.
+    return !a.owner || !me || realPath(a.owner) === realPath(me);
   }
 
   private step(e: Integration, a: AdviceState): void {

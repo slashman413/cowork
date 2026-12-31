@@ -12,6 +12,7 @@ Nav sections, page order, labels and the Overview's widgets come from **`layout.
 |------|-------|--------------------------|
 | [Overview](#overview) | Overview | `GET /api/status`, `GET /api/system`, `GET /api/system/details/:kind` |
 | [Portal](#portal) | Portal | `GET /api/portal` (portal.json) + `GET /api/services` |
+| Projects | Projects | `GET/POST/PATCH/DELETE /api/projects*` (alias of `/api/workspaces*`; stored under `paths.projects`) |
 | [Inbox](#inbox) | Tasks | `GET/POST /api/inbox`, `PATCH /api/inbox/:id`, `POST /api/inbox/:id/pause\|resume` |
 | [Recipes](#recipes) | Recipes | `GET/POST/PUT/DELETE /api/recipes*`, `POST /api/recipes/:id/run`, `POST /api/inbox/:id/rating` |
 | [Calendar](#calendar) | Calendar | `GET /api/calendar`, `POST /api/inbox/:id/edit`, `POST /api/inbox/:id/run-now` |

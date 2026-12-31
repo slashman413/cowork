@@ -19,6 +19,7 @@ import http from 'http';
 import https from 'https';
 import { spawn, execFileSync } from 'child_process';
 import { loadConfig } from './config.js';
+import { DEFAULT_COWORK_REPO_ROOT } from './core/workspaces.js';
 import { Roster } from './core/roster.js';
 import { agentFamily } from './core/tiers.js';
 import { selectSpecJudges } from './core/result-verifier.js';
@@ -50,7 +51,6 @@ function config(): Config {
   try { return loadConfig(); } finally { console.log = orig; }
 }
 
-const repoRoot = (cfg: Config) => path.resolve(cfg.paths.artifacts, '..');
 const resolveIn = (root: string, p: string) => (path.isAbsolute(p) ? p : path.resolve(root, p));
 
 // ── hub API (read-only) ──────────────────────────────────────────────────────
@@ -142,7 +142,7 @@ async function pool<T, R>(items: T[], k: number, fn: (t: T, i: number) => Promis
 
 function repoRoots(cfg: Config): string[] {
   if (process.env.EVAL_REPO_ROOTS) return process.env.EVAL_REPO_ROOTS.split(':').filter(Boolean);
-  const root = repoRoot(cfg);
+  const root = DEFAULT_COWORK_REPO_ROOT;
   const parent = path.dirname(root);
   const out = new Set<string>([root]);
   for (const d of fs.readdirSync(parent)) {
@@ -217,7 +217,7 @@ async function cmdReplay(cfg: Config, a: Args): Promise<string> {
   const label = (a.label || '').toUpperCase() as 'A' | 'B';
   if (!a.selection || !a.variant || !a.out || (label !== 'A' && label !== 'B')) throw new Error('replay needs --selection --variant --label A|B --out');
   const sel: Selection = JSON.parse(fs.readFileSync(a.selection, 'utf-8'));
-  const root = repoRoot(cfg);
+  const root = DEFAULT_COWORK_REPO_ROOT;
   const variantPath = resolveIn(root, a.variant);
   const rules = fs.readFileSync(variantPath, 'utf-8');
   const executor = resolveExecutor(cfg, sel.family, a.executor);

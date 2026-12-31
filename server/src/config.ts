@@ -56,6 +56,7 @@ const defaultConfig: Config = {
     status: './.status',
     decisions: './decisions',
     goals: './goals',
+    projects: './projects',
     integrations: DEFAULT_INTEGRATIONS_ROOT
   },
   platforms: {},
@@ -304,6 +305,7 @@ export function loadConfig(): Config {
     if (v) (config.paths as Record<string, string | undefined>)[key] = resolvePath(v);
   }
   applyIntegrationsPath(config, loadedConfig);
+  applyProjectsPath(config, loadedConfig);
 
   // Resolve TLS cert/key like the other paths so `~` and repo-relative forms work.
   if (config.server.tls?.certFile && config.server.tls?.keyFile) {
@@ -331,6 +333,21 @@ export function applyIntegrationsPath(config: Config, loaded: Partial<Config>): 
     : config.paths.integrations || DEFAULT_INTEGRATIONS_ROOT;
   config.paths.integrations = dir;
   config.integrations = { ...(config.integrations || {}), root: dir };
+}
+
+/**
+ * `paths.projects` is the project store. A config that predates the name either has
+ * `paths.workspaces` or neither key, in which case the store sits beside the inbox:
+ * under its old folder name when only that one exists, so an upgrade never starts
+ * with an empty project list.
+ */
+export function applyProjectsPath(config: Config, loaded: Partial<Config>): void {
+  if (loaded.paths?.projects) return;
+  if (config.paths.workspaces) { config.paths.projects = config.paths.workspaces; return; }
+  const stateRoot = path.dirname(config.paths.inbox);
+  const projects = path.join(stateRoot, 'projects');
+  const legacy = path.join(stateRoot, 'workspaces');
+  config.paths.projects = !fs.existsSync(projects) && fs.existsSync(legacy) ? legacy : projects;
 }
 
 /**

@@ -14,6 +14,8 @@
     "decisions": "./decisions",
     "artifacts": "./artifacts",
     "inputs": "./inputs",
+    "goals": "./goals",
+    "projects": "./projects",
     "integrations": "/data/cowork/integrations"
   },
   "platforms": {

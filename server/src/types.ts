@@ -672,8 +672,11 @@ export interface Config {
     /** Dir of Goal aggregates (goals/*.json) — long-lived, phase-tracked
      *  objectives. See core/goals.ts. */
     goals: string;
-    /** Dir of Workspace & Session records (workspaces/*.json). Optional —
-     *  derived beside inbox when omitted. See core/workspaces.ts. */
+    /** The project store: project records (`<id>.json`), `sessions/`, and each project's
+     *  persistent files (`<id>/`, or `shared/` for tasks without a project), which no
+     *  task, session or project deletion touches. See core/project-files.ts. */
+    projects: string;
+    /** @deprecated Old name of `projects`; read only when `projects` is absent. */
     workspaces?: string;
     /** Dir the Integrations page fetches (clones) repos into. Mirrored into
      *  integrations.root at load. Default /data/cowork/integrations. */

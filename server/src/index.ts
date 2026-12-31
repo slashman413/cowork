@@ -357,10 +357,9 @@ async function main() {
   const recipes = new Recipes(path.join(path.dirname(path.resolve(config.paths.goals)), 'recipes'), config.paths.inputs);
   app.use('/api', createRecipeRouter(recipes, store));
 
-  // Workspaces & continuous working sessions (core/workspaces.ts). Layered on top of
-  // tasks with dsh-web-style workspace scoping and automatic vendored pstack skills.
-  const workspacesDir = config.paths.workspaces || path.join(path.dirname(path.resolve(config.paths.inbox)), 'workspaces');
-  const workspaces = new Workspaces(workspacesDir, store, eventBus);
+  // Projects & continuous working sessions (core/workspaces.ts). Layered on top of
+  // tasks with dsh-web-style project scoping and automatic vendored pstack skills.
+  const workspaces = new Workspaces(config.paths.projects, store, eventBus);
   workspaces.attachToEventBus();
   app.use('/api', createWorkspaceRouter(workspaces));
 
