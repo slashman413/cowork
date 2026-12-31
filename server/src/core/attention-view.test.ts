@@ -344,7 +344,7 @@ test('rows read from the panel stay (shown read) so u can undo; they come back u
 test('Inbox rows: a task (session turn too) links to its task in Tasks; a goal keeps its Goals link', () => {
   const { proto } = load();
   const self = Object.create(proto);
-  const session = self._attnRowHTML(item('done', 1, { taskId: 't 1', href: '#workspaces/w/sessions/s' }), 0);
+  const session = self._attnRowHTML(item('done', 1, { taskId: 't 1', href: '#projects/w/sessions/s' }), 0);
   assert.match(session, /href="#tasks\/t%201"/, 'session turn opens as a task on the Tasks page');
   assert.match(session, /data-attn-task="t 1"/);
   const plainTask = self._attnRowHTML(item('failed', 2, { taskId: 'x' }), 1);
@@ -373,7 +373,7 @@ test('Inbox open: on Tasks a task row opens in the detail pane (no page switch);
   assert.equal(on.self._attnOpenedTask, 't1', 'remembered so a list refresh does not close it');
   assert.equal(on.ctx.location.hash, '', 'the hash is not changed (selectInboxTask replaces it in place)');
   assert.equal(on.self._attnOpenRow({ dataset: { attnSubject: 'goal:g' } }), false, 'goal rows follow their link');
-  const off = openHarness('workspaces');
+  const off = openHarness('projects');
   assert.equal(off.self._attnOpenRow(row), false, 'not on Tasks: the caller follows the link');
   assert.equal(off.opened.length, 0);
 });

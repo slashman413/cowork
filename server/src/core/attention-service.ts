@@ -34,7 +34,7 @@ export interface AttentionItem {
   revision: string;
   unseen: boolean;
   updatedAt: string;
-  /** Dashboard deep link: #workspaces/<ws>/sessions/<s> | #tasks/<id> | #goals/<id>. */
+  /** Dashboard deep link: #projects/<ws>/sessions/<s> | #tasks/<id> | #goals/<id>. */
   href: string;
 }
 
@@ -162,7 +162,7 @@ export class AttentionService {
       revision: a.revision,
       unseen: a.unseen,
       updatedAt: taskTime(t),
-      href: ws && sid ? `#workspaces/${encodeURIComponent(ws)}/sessions/${encodeURIComponent(sid)}` : `#tasks/${encodeURIComponent(t.id)}`,
+      href: ws && sid ? `#projects/${encodeURIComponent(ws)}/sessions/${encodeURIComponent(sid)}` : `#tasks/${encodeURIComponent(t.id)}`,
     };
   }
 

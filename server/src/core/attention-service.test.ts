@@ -133,7 +133,7 @@ test('snapshot: needs-you first, unseen results listed, seen ones drop off, supe
     assert.equal(snap.counts.needsYou, 1);
     assert.equal(snap.counts.unseen, 3);
     assert.equal(snap.items[0].line, 'Which env?');
-    assert.match(snap.items[0].href, /^#workspaces\/.+\/sessions\/.+/);
+    assert.match(snap.items[0].href, /^#projects\/.+\/sessions\/.+/);
 
     const done = snap.items.find(i => i.state === 'done')!;
     env.attention.markSeen([{ subject: done.subject, revision: done.revision }]);

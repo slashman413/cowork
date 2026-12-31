@@ -1026,7 +1026,7 @@ class App {
     } catch (e) {
       // Mirrors the repo layout.json, so an older server without /api/layout
       // (or a failed fetch) still gets the familiar nav.
-      const app = { workspaces: ['Projects', 'folder-kanban'], tasks: ['Tasks', 'inbox'], recipes: ['Recipes', 'chef-hat'], calendar: ['Calendar', 'calendar-days'],
+      const app = { projects: ['Projects', 'folder-kanban'], tasks: ['Tasks', 'inbox'], recipes: ['Recipes', 'chef-hat'], calendar: ['Calendar', 'calendar-days'],
         goals: ['Goals', 'target'], routing: ['Routing', 'bot'], agents: ['Agents', 'cpu'],
         workers: ['Workers', 'plug'], config: ['Configuration', 'settings'] };
       const pages = {
@@ -1037,7 +1037,7 @@ class App {
       };
       for (const [id, [label, icon]] of Object.entries(app)) pages[id] = { id, type: id, label, icon };
       this.layout = { brand: { title: 'Cowork', icon: 'zap', footer: 'Cowork Server' }, defaultPage: 'overview', pages,
-        sections: [{ label: 'Operations', pages: ['overview', 'portal', 'workspaces', 'tasks', 'recipes', 'calendar', 'goals'] },
+        sections: [{ label: 'Operations', pages: ['overview', 'portal', 'projects', 'tasks', 'recipes', 'calendar', 'goals'] },
                    { label: 'AI Fleet', pages: ['routing', 'agents'] },
                    { label: 'System', pages: ['workers', 'config'] }],
         errors: [], fallback: e.message };
@@ -1097,7 +1097,7 @@ class App {
   resyncAfterReconnect() {
     this.refreshWorkers();
     if (this.currentPage?.type === 'goals') { this._goalsSchedule(); return; }
-    if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) { this._wsScheduleRefresh(); return; }
+    if (this.currentPage?.type === 'projects' && this._wsScheduleRefresh) { this._wsScheduleRefresh(); return; }
     clearTimeout(this._rerenderTimer);
     this._rerenderTimer = setTimeout(() => {
       const el = document.activeElement;
@@ -1137,7 +1137,7 @@ class App {
     // Derived attention change: refresh the badge + Inbox panel (one debounced fetch).
     if (data.type === 'attentionChanged') {
       this._attnScheduleRefresh?.();
-      if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) this._wsScheduleRefresh();
+      if (this.currentPage?.type === 'projects' && this._wsScheduleRefresh) this._wsScheduleRefresh();
       return;
     }
     // goalUpdated / workspaceUpdated / sessionUpdated are targeted refresh hints.
@@ -1146,7 +1146,7 @@ class App {
       return;
     }
     if (data.type === 'workspaceUpdated' || data.type === 'sessionUpdated') {
-      if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) this._wsScheduleRefresh();
+      if (this.currentPage?.type === 'projects' && this._wsScheduleRefresh) this._wsScheduleRefresh();
       return;
     }
     this.activity.unshift(data);
@@ -1155,7 +1155,7 @@ class App {
       // Only toast events the operator actually acts on; claim/handover chatter
       // still lands in the Live Activity feed without stealing attention.
       const suppressWsSessionToast = data.type === 'taskCreated'
-        && this.currentPage?.type === 'workspaces'
+        && this.currentPage?.type === 'projects'
         && !!data.payload?.task?.sessionId;
       if (!suppressWsSessionToast && ['taskCreated', 'taskCompleted', 'reportFiled', 'workerRegistered'].includes(data.type)) {
         this.toast(data.type, this.describeEvent(data));
@@ -1169,9 +1169,9 @@ class App {
       const taskId = data.payload?.task?.id || data.payload?.taskId;
       if (taskId) (this._inboxDirty ||= new Set()).add(taskId);
       clearTimeout(this._rerenderTimer);
-      // The Goals and Workspaces pages patch themselves without rebuilding active composers.
+      // The Goals and Projects pages patch themselves without rebuilding active composers.
       if (this.currentPage?.type === 'goals') { this._goalsSchedule(); return; }
-      if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) { this._wsScheduleRefresh(); return; }
+      if (this.currentPage?.type === 'projects' && this._wsScheduleRefresh) { this._wsScheduleRefresh(); return; }
       this._rerenderTimer = setTimeout(() => {
         if (this.currentPage?.type === 'tasks' && this.contentEl.querySelector('#inbox-sticky')) {
           const ids = [...(this._inboxDirty || [])];
@@ -2018,7 +2018,7 @@ class App {
     // deep links working unless a layout defines a page with that id, and
     // rewrite the address bar to the canonical URL. Unknown ids land on the
     // default page rather than a blank view.
-    const legacy = { dashboard: 'overview', inbox: 'tasks', team: 'routing', connections: 'workers' };
+    const legacy = { dashboard: 'overview', inbox: 'tasks', team: 'routing', connections: 'workers', workspaces: 'projects' };
     // Retired Personas page: personas live on the Integrations page now.
     if ((view === 'personas' || view === 'roster') && !pages[view]) { location.href = '/integrations.html'; return; }
     if (Object.hasOwn(legacy, view) && !pages[view]) {
@@ -2068,7 +2068,7 @@ class App {
         case 'portal': await this.renderPortal(this.currentPage); break;
         // Soft: moving between sessions keeps the mounted Projects rail (and its
         // scroll position). It falls back to a full build when the page is not mounted.
-        case 'workspaces': await this.renderWorkspaces({ soft: true }); break;
+        case 'projects': await this.renderWorkspaces({ soft: true }); break;
         case 'workers': await this.renderConnections(); break;
         case 'tasks': await this.renderInbox(); break;
         case 'recipes': await this.renderRecipes(); break;
@@ -2918,7 +2918,7 @@ class App {
 
   _dshWorkspaceSwitcherHTML(active) {
     return `<div class="dsh-ws-switch" role="tablist" aria-label="Section switcher">
-      <a class="dsh-ws-tab${active === 'workspaces' ? ' is-active' : ''}" role="tab" aria-selected="${active === 'workspaces'}" href="#workspaces"><i data-lucide="folder-kanban"></i><span>Projects</span></a>
+      <a class="dsh-ws-tab${active === 'projects' ? ' is-active' : ''}" role="tab" aria-selected="${active === 'projects'}" href="#projects"><i data-lucide="folder-kanban"></i><span>Projects</span></a>
       <a class="dsh-ws-tab${active === 'tasks' ? ' is-active' : ''}" role="tab" aria-selected="${active === 'tasks'}" href="#tasks"><i data-lucide="inbox"></i><span>Tasks</span></a>
       <a class="dsh-ws-tab${active === 'goals' ? ' is-active' : ''}" role="tab" aria-selected="${active === 'goals'}" href="#goals"><i data-lucide="target"></i><span>Goals</span></a>
     </div>`;
@@ -3221,7 +3221,7 @@ class App {
     // A session turn opens here from the Inbox; the conversation (and its reply box) is one click away.
     const wsId = t.workspaceId || c.workspaceId;
     const sessId = t.sessionId || c.sessionId;
-    const sessionHref = wsId && sessId ? `#workspaces/${encodeURIComponent(wsId)}/sessions/${encodeURIComponent(sessId)}` : '';
+    const sessionHref = wsId && sessId ? `#projects/${encodeURIComponent(wsId)}/sessions/${encodeURIComponent(sessId)}` : '';
     const sessionCrumb = sessionHref
       ? `<a class="dsh-crumb-btn" href="${esc(sessionHref)}" title="Open this session in Projects"><i data-lucide="messages-square"></i><span>Open session</span></a>`
       : '';

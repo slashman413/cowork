@@ -12,7 +12,7 @@ Nav sections, page order, labels and the Overview's widgets come from **`layout.
 |------|-------|--------------------------|
 | [Overview](#overview) | Overview | `GET /api/status`, `GET /api/system`, `GET /api/system/details/:kind` |
 | [Portal](#portal) | Portal | `GET /api/portal` (portal.json) + `GET /api/services` |
-| Projects | Projects | `GET/POST/PATCH/DELETE /api/projects*` (alias of `/api/workspaces*`; stored under `paths.projects`) |
+| Projects | Projects | `GET/POST/PATCH/DELETE /api/projects*` (alias of `/api/workspaces*`; stored under `paths.projects`). URL `#projects`, `#projects/<id>`, `…/tasks`, `…/settings`, `…/sessions/<sid>`; old `#workspaces…` links redirect |
 | [Inbox](#inbox) | Tasks | `GET/POST /api/inbox`, `PATCH /api/inbox/:id`, `POST /api/inbox/:id/pause\|resume` |
 | [Recipes](#recipes) | Recipes | `GET/POST/PUT/DELETE /api/recipes*`, `POST /api/recipes/:id/run`, `POST /api/inbox/:id/rating` |
 | [Calendar](#calendar) | Calendar | `GET /api/calendar`, `POST /api/inbox/:id/edit`, `POST /api/inbox/:id/run-now` |
@@ -79,10 +79,10 @@ keeps serving the last good layout.
   `{ "minWidth": px, "widgets": [...] }` (auto-fit grid, wraps below `minWidth`).
 - `portal` — any id, any number. Shows `portal.json` cards, optionally narrowed by
   `categories` and/or `keys`; `intro` (markdown) replaces the default blurb.
-- App pages — `tasks`, `recipes`, `calendar`, `goals`, `routing`, `agents`,
+- App pages — `projects`, `tasks`, `recipes`, `calendar`, `goals`, `routing`, `agents`,
   `workers`, `config`. Fixed ids, each matching its nav label (other code
-  deep-links to `#tasks/<id>`). The pre-2026-10-16 ids `inbox`, `team`, `roster` and
-  `connections` are still accepted in a layout file and as URLs (old bookmarks
+  deep-links to `#tasks/<id>`). The old ids `workspaces`, `inbox`, `team`
+  and `connections` are still accepted in a layout file and as URLs (old bookmarks
   redirect to the new hash). The removed pages `chat`, `personas` and `roster`
   (Personas moved into Integrations on 2026-11-13) are dropped from a layout; a
   section can name them without an entry under `pages`, an entry only overrides

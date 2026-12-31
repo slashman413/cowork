@@ -36,14 +36,14 @@ export function activeLayoutPath(): string {
 }
 
 /** Singleton app pages: id === type, at most one each, rendered by app.js. */
-export const APP_PAGES = ['workspaces', 'tasks', 'recipes', 'calendar', 'goals', 'routing', 'agents', 'workers', 'config'] as const;
+export const APP_PAGES = ['projects', 'tasks', 'recipes', 'calendar', 'goals', 'routing', 'agents', 'workers', 'config'] as const;
 /**
- * Pre-2026-10-16 app-page ids, renamed so each URL matches its nav label
- * (#inbox showed "Tasks", …). Old ids in a user's layout.json are rewritten
+ * Old app-page ids, renamed so each URL matches its nav label (#inbox showed
+ * "Tasks", #workspaces showed "Projects", …). Old ids in a user's layout.json are rewritten
  * to the new ones; app.js redirects old bookmarks the same way.
  */
 export const LEGACY_PAGE_IDS: Record<string, string> = {
-  inbox: 'tasks', team: 'routing', connections: 'workers',
+  inbox: 'tasks', team: 'routing', connections: 'workers', workspaces: 'projects',
 };
 /**
  * Retired app pages (Chat + voice assistant, removed 2026-10-30): a user's
@@ -57,7 +57,7 @@ const PAGE_TYPES = new Set<string>([...APP_PAGES, ...COMPOSABLE_PAGES]);
 
 /** Fallback label/icon for an app page the layout doesn't describe. */
 const APP_PAGE_DEFAULTS: Record<string, { label: string; icon: string }> = {
-  workspaces: { label: 'Projects', icon: 'folder-kanban' },
+  projects: { label: 'Projects', icon: 'folder-kanban' },
   tasks: { label: 'Tasks', icon: 'inbox' },
   recipes: { label: 'Recipes', icon: 'chef-hat' },
   calendar: { label: 'Calendar', icon: 'calendar-days' },

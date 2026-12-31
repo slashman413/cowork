@@ -20,7 +20,7 @@ test('repo default layout.json is valid and reproduces the built-in nav', () => 
   assert.equal(v.defaultPage, 'overview');
   assert.deepEqual(v.sections.map((s) => s.label), ['Operations', 'AI Fleet', 'System']);
   assert.deepEqual(v.sections.flatMap((s) => s.pages),
-    ['overview', 'portal', 'workspaces', 'tasks', 'recipes', 'calendar', 'goals', 'routing', 'agents', 'workers', 'config']);
+    ['overview', 'portal', 'projects', 'tasks', 'recipes', 'calendar', 'goals', 'routing', 'agents', 'workers', 'config']);
   assert.equal(v.pages.overview.type, 'dashboard');
   assert.deepEqual(v.pages.overview.rows!.map((r) => r.widgets.map((w) => w.type)),
     [['sysbar'], ['stats'], ['quality'], ['routing'], ['rulings'], ['dispatcher', 'activity'], ['platforms']]);
@@ -154,4 +154,18 @@ test('repo layout.json footer version matches server/package.json version', () =
   const m = v.brand.footer.match(/v(\d+\.\d+\.\d+)/);
   assert.ok(m, `footer "${v.brand.footer}" should carry a vX.Y.Z version`);
   assert.equal(m![1], pkg.version);
+});
+
+test('a layout that still says "workspaces" gets the Projects page, with its own label and no error', () => {
+  const v = normalizeLayout({
+    defaultPage: 'workspaces',
+    sections: [{ label: 'Work', pages: ['workspaces', 'tasks'] }],
+    pages: { workspaces: { label: 'My projects', icon: 'folder' } },
+  }, 'mem');
+  assert.deepEqual(v.errors, []);
+  assert.equal(v.defaultPage, 'projects');
+  assert.deepEqual(v.sections[0], { label: 'Work', pages: ['projects', 'tasks'] });
+  assert.deepEqual(v.pages.projects, { id: 'projects', type: 'projects', label: 'My projects', icon: 'folder' });
+  assert.equal(v.pages.workspaces, undefined);
+  assert.equal(normalizeLayout({ pages: { workspaces: { hidden: true } } }, 'mem').pages.projects.hidden, true);
 });
