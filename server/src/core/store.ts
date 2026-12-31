@@ -5,7 +5,7 @@ import path from 'path';
 import matter from 'gray-matter';
 import { v4 as uuidv4 } from 'uuid';
 import { globSync } from 'glob';
-import type { Config, ActiveWorker, Task, DashboardData, PersonaCard, InteractionField, AgentUsage, RateLimitReassignmentRecord } from '../types.js';
+import type { Config, ActiveWorker, Task, DashboardData, PersonaCard, InteractionField, AgentUsage, RateLimitReassignmentRecord, TaskTombstone, TaskRemovalReason } from '../types.js';
 import type { EventBus } from './events.js';
 import { Roster } from './roster.js';
 import { sharedIntegrations } from './integrations.js';
@@ -1689,9 +1689,10 @@ export class Store {
    * Delete a task and everything filed under it: its inbox JSON, its artifacts
    * dir, and its input files. Emits `taskDeleted` so a running agent is killed.
    */
-  public deleteTask(id: string): { deleted: boolean; artifacts: boolean } {
+  public deleteTask(id: string, opts: { reason?: TaskRemovalReason } = {}): { deleted: boolean; artifacts: boolean } {
     const task = this.getTask(id);
     if (!task) return { deleted: false, artifacts: false };
+    const reason: TaskRemovalReason = opts.reason || 'deleted';
     // getTask resolves short ids by prefix, so `id` may be an 8-char short id.
     // Everything below keys off the canonical full UUID so a short-id delete
     // can't orphan the task file / artifacts / inputs.
@@ -1711,10 +1712,67 @@ export class Store {
     const taskFile = this.resolveTaskFile(fullId) || `${fullId}.json`;
     fs.rmSync(path.join(this.config.paths.inbox, taskFile), { force: true });
     this.taskCache.delete(taskFile);
+    // Leave a tombstone so anything still pointing at this id (a project session
+    // turn, a deep link) can say "purged on <date>" instead of "not found".
+    this.recordTaskTombstone({ id: fullId, title: task.title, status: task.status, reason, at: new Date().toISOString() });
     // Tell the dispatcher: if this task is mid-run, its agent process tree must be
     // killed — deleting the files alone left e.g. a dsh agent hammering the GPU.
-    try { this.eventBus?.emitTaskDeleted?.(fullId, task.status); } catch { /* best-effort */ }
+    try { this.eventBus?.emitTaskDeleted?.(fullId, task.status, reason); } catch { /* best-effort */ }
     return { deleted: true, artifacts };
+  }
+
+  private tombstoneCache: { mtimeMs: number; size: number; list: TaskTombstone[] } | null = null;
+
+  private tombstoneFile(): string | null {
+    const dir = this.config.paths?.status;
+    return dir ? path.join(dir, 'task-tombstones.jsonl') : null;
+  }
+
+  /** Append one removal record (best-effort: a failed write never blocks the delete). */
+  public recordTaskTombstone(t: TaskTombstone): void {
+    const file = this.tombstoneFile();
+    if (!file) return;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.appendFileSync(file, JSON.stringify(t) + '\n');
+    } catch (e) { console.error('Store: could not record task tombstone:', e); }
+  }
+
+  private readTombstones(): TaskTombstone[] {
+    const file = this.tombstoneFile();
+    if (!file) return [];
+    let st: fs.Stats;
+    try { st = fs.statSync(file); } catch { return []; }
+    const c = this.tombstoneCache;
+    if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c.list;
+    const list: TaskTombstone[] = [];
+    try {
+      for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const t = JSON.parse(line);
+          if (t && typeof t.id === 'string' && (t.reason === 'purged' || t.reason === 'deleted')) list.push(t);
+        } catch { /* skip a torn line */ }
+      }
+    } catch { return []; }
+    this.tombstoneCache = { mtimeMs: st.mtimeMs, size: st.size, list };
+    return list;
+  }
+
+  /**
+   * The removal record for a task id that is no longer in the store, or null.
+   * Matches a full UUID exactly, and also an 8-char short-id entry (backfilled from
+   * old server logs) against a full id. The latest record wins.
+   */
+  public getTaskTombstone(id: string): TaskTombstone | null {
+    if (!id) return null;
+    const list = this.readTombstones();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const t = list[i];
+      if (t.id === id || (t.id.length >= 8 && id.length > t.id.length && id.startsWith(t.id))
+        || (id.length >= 8 && t.id.length > id.length && t.id.startsWith(id))) return t;
+    }
+    return null;
   }
 
   /**
@@ -1760,7 +1818,7 @@ export class Store {
       if (!finished || when >= cutoff || tagged || liveGoal(task.context?.goalId)) { keptCount++; continue; }
 
       purged.push({ id: task.id, title: task.title, completedAt: task.completedAt });
-      if (!opts.dryRun) this.deleteTask(task.id);
+      if (!opts.dryRun) this.deleteTask(task.id, { reason: 'purged' });
     }
     if (!opts.dryRun && purged.length) {
       console.log(`Store: purged ${purged.length} finished ${onlyRuns ? 'scheduled run' : 'task'}(s) older than ${days}d: ${purged.map(p => p.id.slice(0, 8)).join(' ')}`);

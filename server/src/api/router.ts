@@ -173,7 +173,13 @@ export function createApiRouter(store: Store, eventBus: EventBus, opts: { attent
   // Single task by id — used by the Chat UI to poll a dispatched task to completion.
   router.get('/inbox/:id', (req, res) => {
     const task = store.getTask(req.params.id);
-    if (!task) return res.status(404).json({ error: 'Task not found' });
+    if (!task) {
+      // Still 404 (the task is gone), but say whether it was purged/deleted and when.
+      const removed = store.getTaskTombstone(req.params.id);
+      return res.status(404).json(removed
+        ? { error: `Task ${removed.reason}`, removed }
+        : { error: 'Task not found' });
+    }
     res.json(presentTask(task));
   });
 

@@ -968,7 +968,7 @@ export interface CoworkEventPayloads {
   sessionUpdated: { workspaceId: string; sessionId: string };
   heartbeat: { workerId: string; status: string; currentTask?: string };
   agentExecuted: { agentId: string; exec: string; taskId: string };
-  taskDeleted: { taskId: string; status?: string };
+  taskDeleted: { taskId: string; status?: string; reason?: TaskRemovalReason };
   taskPaused: { task: Task; from: string };
   taskResumed: { task: Task };
   /** A task changed IN PLACE (parked on wait-input, deferred for background work,
@@ -1010,6 +1010,24 @@ export interface SessionTurn {
   inputs?: string[];
   createdAt: string;
   completedAt?: string;
+  /** Set when the turn's task no longer exists in the store (purged or deleted).
+   *  The turn keeps its recorded response; its task record and files are gone.
+   *  `reason: 'unknown'` = the task vanished with no tombstone (removed before
+   *  tombstones existed, or outside the Store). */
+  taskRemoved?: { reason: TaskRemovalReason | 'unknown'; at?: string };
+}
+
+/** Why a task left the store: bulk `purgeTasks` (incl. scheduled-run auto-purge) vs an explicit delete. */
+export type TaskRemovalReason = 'purged' | 'deleted';
+
+/** Durable record that a task existed and was removed (Store task-tombstones.jsonl). */
+export interface TaskTombstone {
+  /** Full UUID, or an 8-char short id for entries backfilled from old logs. */
+  id: string;
+  title?: string;
+  status?: string;
+  reason: TaskRemovalReason;
+  at: string;
 }
 
 /** A delivery stage. Ordered verify < commit < pr < merge < deploy (see core/delivery.ts). */

@@ -438,6 +438,18 @@ export class Workspaces {
       if (!turn.taskId) continue;
       const task = this.store.getTask(turn.taskId);
       if (!task) {
+        // Say WHY the task is gone (purged vs deleted, and when) so the session
+        // shows it instead of a dead "Task xxxx" link and 404ing file chips.
+        if (!turn.taskRemoved || turn.taskRemoved.reason === 'unknown') {
+          const tomb = this.store.getTaskTombstone(turn.taskId);
+          const next: NonNullable<SessionTurn['taskRemoved']> = tomb
+            ? { reason: tomb.reason, at: tomb.at }
+            : { reason: 'unknown' };
+          if (JSON.stringify(next) !== JSON.stringify(turn.taskRemoved)) {
+            turn.taskRemoved = next;
+            changed = true;
+          }
+        }
         // The linked task was deleted (manually, or purged). A finished turn keeps its
         // recorded outcome; an open one must close, otherwise the session stays
         // `working` with activeTaskId -> a missing task forever and the Projects UI
@@ -450,6 +462,7 @@ export class Workspaces {
         }
         continue;
       }
+      if (turn.taskRemoved) { delete turn.taskRemoved; changed = true; } // restored from a backup
       const nextStatus = taskStatusToTurnStatus(task);
       if (turn.status !== nextStatus) {
         turn.status = nextStatus;

@@ -97,7 +97,7 @@ test('Store.deleteTask emits taskDeleted with the full id (short-id delete inclu
     const store = new Store({ paths, orchestration: { agents: {} } } as unknown as Config, bus);
     const task = store.createTask({ title: 'run me', from: { platform: 'p', agent: 'a' } } as any);
     assert.equal(store.deleteTask(task.id.slice(0, 8)).deleted, true);
-    assert.deepEqual(seen, [{ taskId: task.id, status: 'pending' }]);
+    assert.deepEqual(seen, [{ taskId: task.id, status: 'pending', reason: 'deleted' }]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

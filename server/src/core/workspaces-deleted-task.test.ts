@@ -96,3 +96,82 @@ test('purging an already-finished session task does not rewrite the completed tu
     cleanup();
   }
 });
+
+// Regression (task 6782c84e, 2026-12-28): a dashboard bulk purge removed a finished
+// session task. The session kept the turn but still showed a live "Task 6782c84e"
+// link and 88 file chips, all pointing at nothing ("task not found"). The session
+// payload must now say the task was purged, and when.
+test('a purged session task is surfaced as purged (reason + time) in the session payload', async () => {
+  const { store, workspaces, cleanup } = makeEnv();
+  try {
+    const ws = workspaces.createWorkspace({ name: 'GitHub Maintenance' });
+    const { session, task } = workspaces.createSession(ws.id, { prompt: 'review repos' }) as any;
+    await store.completeTask({ taskId: task.id, result: 'merged 25 PRs' });
+    const t = store.getTask(task.id)!;
+    t.completedAt = new Date(Date.now() - 20 * 86400000).toISOString();
+    store.saveTask(t);
+
+    const out = store.purgeTasks({ olderThanDays: 10 });
+    assert.deepEqual(out.purged.map(p => p.id), [task.id], 'the old finished task is purged');
+    assert.ok(!store.getTask(task.id));
+
+    const after = workspaces.getSession(session.id)!;
+    const turn = after.turns[0];
+    assert.equal(turn.status, 'done', 'finished turn keeps its outcome');
+    assert.equal(turn.response, 'merged 25 PRs', 'response is kept');
+    assert.equal(turn.taskRemoved?.reason, 'purged');
+    assert.ok(turn.taskRemoved?.at && !Number.isNaN(Date.parse(turn.taskRemoved.at)), 'purge time recorded');
+    assert.equal(store.getTaskTombstone(task.id)?.reason, 'purged');
+    assert.equal(store.getTaskTombstone(task.id.slice(0, 8))?.id, task.id, 'short id resolves too');
+
+    // Persisted, and stable across reads (no churn).
+    const settledAt = after.updatedAt;
+    workspaces.getSession(session.id);
+    workspaces.listWorkspaces();
+    assert.equal(workspaces.getSession(session.id)!.updatedAt, settledAt);
+  } finally {
+    cleanup();
+  }
+});
+
+test('an explicitly deleted session task is surfaced as deleted', async () => {
+  const { store, workspaces, cleanup } = makeEnv();
+  try {
+    const ws = workspaces.createWorkspace({ name: 'Del' });
+    const { session, task } = workspaces.createSession(ws.id, { prompt: 'x' }) as any;
+    await store.completeTask({ taskId: task.id, result: 'ok' });
+    store.deleteTask(task.id);
+    assert.equal(workspaces.getSession(session.id)!.turns[0].taskRemoved?.reason, 'deleted');
+  } finally {
+    cleanup();
+  }
+});
+
+test('a task that vanished without a tombstone shows "unknown", upgraded once a (short-id) tombstone exists; a restored task clears it', async () => {
+  const { store, paths, workspaces, cleanup } = makeEnv();
+  try {
+    const ws = workspaces.createWorkspace({ name: 'Legacy' });
+    const { session, task } = workspaces.createSession(ws.id, { prompt: 'x' }) as any;
+    await store.completeTask({ taskId: task.id, result: 'ok' });
+    const file = path.join(paths.inbox, `${task.id}.json`);
+    const saved = fs.readFileSync(file, 'utf8');
+    // Removed before tombstones existed (e.g. the 2026-12-28 purge): file just gone.
+    fs.rmSync(file);
+    (store as any).taskCache?.clear?.();
+    assert.ok(!store.getTask(task.id));
+    assert.deepEqual(workspaces.getSession(session.id)!.turns[0].taskRemoved, { reason: 'unknown' });
+
+    // Backfilled from the server log, which only carries 8-char short ids.
+    store.recordTaskTombstone({ id: task.id.slice(0, 8), reason: 'purged', at: '2026-12-28T15:37:03.000Z' });
+    assert.deepEqual(workspaces.getSession(session.id)!.turns[0].taskRemoved,
+      { reason: 'purged', at: '2026-12-28T15:37:03.000Z' });
+
+    // Restored from a backup: the marker goes away.
+    fs.writeFileSync(file, saved);
+    (store as any).taskCache?.clear?.();
+    assert.ok(store.getTask(task.id));
+    assert.equal(workspaces.getSession(session.id)!.turns[0].taskRemoved, undefined);
+  } finally {
+    cleanup();
+  }
+});
