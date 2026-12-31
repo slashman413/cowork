@@ -550,6 +550,8 @@ function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: G
         phases: z.array(z.object({ key: z.string(), title: z.string() })).optional(),
         achiever_agent_chain: z.array(z.string()).optional(),
         judger_agent_chain: z.array(z.string()).optional(),
+        worker_agent_chain: z.array(z.string()).optional()
+          .describe('Agent the goal\'s generated tasks run on (head pins every task). Omit to route by tier.'),
         step_budget: z.number().optional()
       },
       async (args) => {
@@ -562,6 +564,7 @@ function buildServer(config: Config, store: Store, eventBus: EventBus, goals?: G
             phases: args.phases,
             achieverAgentChain: args.achiever_agent_chain,
             judgerAgentChain: args.judger_agent_chain,
+            workerAgentChain: args.worker_agent_chain,
             stepBudget: args.step_budget
           });
           return { content: [{ type: 'text', text: JSON.stringify(g) }] };

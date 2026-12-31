@@ -893,7 +893,8 @@
             ${field('gs-budget', `Step budget (${g.budget.used} used)`, `<input id="gs-budget" type="number" min="1" value="${esc(g.budget.cap)}" ${disabled}>`, when)}
             ${field('gs-tokens', 'Token budget (optional)', `<input id="gs-tokens" type="number" min="0" value="${esc(g.tokenBudget || '')}" placeholder="No limit" ${disabled}>`, 'Counts metered tokens, cache reads included.')}
           </div>
-          ${field('gs-achiever', 'Achiever agents', `<input id="gs-achiever" value="${esc((g.achieverAgentChain || []).join(', '))}" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list ${disabled}>`)}
+          ${field('gs-achiever', 'Achiever agents', `<input id="gs-achiever" value="${esc((g.achieverAgentChain || []).join(', '))}" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list ${disabled}>`, 'Plans phases and creates tasks. Does not run the tasks.')}
+          ${field('gs-worker', 'Worker agent', `<input id="gs-worker" value="${esc((g.workerAgentChain || []).join(', '))}" placeholder="🤖 Auto (recommended) — leave blank to route each task by its tier" list="gv-agent-ids" data-agent-list ${disabled}>`, 'Runs every task this goal creates from now on.')}
           ${field('gs-judger', 'Judger agents', `<input id="gs-judger" value="${esc((g.judgerAgentChain || []).join(', '))}" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list ${disabled}>`)}
           <div class="gv-form-foot"><button type="submit" class="dsh-btn-primary" ${disabled}>Save</button><span class="gv-saved" id="gs-saved" role="status"></span></div>
         </form>
@@ -1016,7 +1017,7 @@
         const first = Object.keys(errs)[0];
         if (first) { form.querySelector(`#${first}`).focus(); return; }
         // v2 (V2-UI R6): agent lists are validated against the registry (blank = Auto).
-        const badAgents = window.CoworkRouting ? await window.CoworkRouting.unknownAgents([val('gs-achiever'), val('gs-judger')]) : [];
+        const badAgents = window.CoworkRouting ? await window.CoworkRouting.unknownAgents([val('gs-achiever'), val('gs-worker'), val('gs-judger')]) : [];
         if (badAgents.length) { setFieldError(form, 'gs-achiever', `Unknown or disabled agent: ${badAgents.join(', ')}. Leave blank for Auto.`); form.querySelector('#gs-achiever').focus(); return; }
         const saved = form.querySelector('#gs-saved');
         const btn = form.querySelector('button[type="submit"]');
@@ -1024,7 +1025,8 @@
           try {
             await this.api.patch(`/goals/${enc(id)}`, {
               title: val('gs-title'), successCriteria: val('gs-criteria'), stepBudget: budget, tokenBudget: tokens,
-              achieverAgentChain: parseList(val('gs-achiever')), judgerAgentChain: parseList(val('gs-judger'))
+              achieverAgentChain: parseList(val('gs-achiever')), judgerAgentChain: parseList(val('gs-judger')),
+              workerAgentChain: parseList(val('gs-worker'))
             });
             saved.textContent = g.nextRetryAt ? `Saved. Takes effect on the next retry, ${fmtWhen(g.nextRetryAt)}.` : 'Saved.';
             await this._goalsRefresh();
@@ -1188,6 +1190,7 @@
               ${field('gc-report', 'Report focus for the Judger', '<input id="gc-report" placeholder="Financial breakdown per phase">')}
               <div class="gv-grid2">
                 ${field('gc-achiever', 'Achiever agents', '<input id="gc-achiever" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list>')}
+                ${field('gc-worker', 'Worker agent', '<input id="gc-worker" placeholder="🤖 Auto (recommended) — leave blank to route each task by its tier" list="gv-agent-ids" data-agent-list>', 'Runs every task this goal creates.')}
                 ${field('gc-judger', 'Judger agents', '<input id="gc-judger" placeholder="🤖 Auto (recommended) — leave blank. Advanced: agent ids, comma separated" list="gv-agent-ids" data-agent-list>')}
                 ${field('gc-budget', 'Step budget', '<input id="gc-budget" type="number" min="1" placeholder="24">')}
               </div>
@@ -1260,13 +1263,14 @@
         Object.entries(errs).forEach(([k, v]) => setFieldError(cRoot, k, v));
         const first = Object.keys(errs).find(k => errs[k]);
         if (first) { q(first).focus(); return; }
-        const badAgents = window.CoworkRouting ? await window.CoworkRouting.unknownAgents([q('gc-achiever').value, q('gc-judger').value]) : [];
+        const badAgents = window.CoworkRouting ? await window.CoworkRouting.unknownAgents([q('gc-achiever').value, q('gc-worker').value, q('gc-judger').value]) : [];
         if (badAgents.length) { setFieldError(cRoot, 'gc-achiever', `Unknown or disabled agent: ${badAgents.join(', ')}. Leave blank for Auto.`); q('gc-achiever').focus(); return; }
         const budget = parseInt(q('gc-budget').value, 10);
         const body = {
           title: q('gc-title').value.trim(), description: q('gc-desc').value.trim(), successCriteria: q('gc-criteria').value.trim(),
           reportBrief: q('gc-report').value.trim() || undefined, phases,
           achieverAgentChain: parseList(q('gc-achiever').value), judgerAgentChain: parseList(q('gc-judger').value),
+          workerAgentChain: parseList(q('gc-worker').value),
           stepBudget: budget > 0 ? budget : undefined
         };
         const saved = q('gc-saved');

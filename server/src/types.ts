@@ -1238,6 +1238,9 @@ export interface GoalRecord {
   achieverAgentChain?: string[];
   /** Ordered agent-id chain the Judger runs on (audit role). */
   judgerAgentChain?: string[];
+  /** Agent the goal's generated execution tasks run on. When set, its head pins every
+   *  emitted task (over the Achiever's tier or agent choice); unset = route by tier. */
+  workerAgentChain?: string[];
   /** Coalesced tail of the audit trail (at most 20 rows). The complete, append-only
    *  record is goals/<id>/history.jsonl once `historyInJsonl` is set. */
   history: GoalDecision[];
