@@ -90,6 +90,16 @@ test('proxy backend: path + query rewritten onto the base, upstream token sent, 
     assert.equal(j.auth, 'Bearer upstream-token');
     assert.equal(j.cookie, null);
     assert.equal(j.xApiKey, null);
+
+    // ?apiKey= must be stripped before forwarding upstream (alone, mixed, repeated, or encoded).
+    const rQuery = await fetch(`${app.base}/api/vid/jobs/abc?apiKey=${KEY}&a=1&b=two`);
+    assert.equal(((await rQuery.json()) as any).url, '/api/jobs/abc?a=1&b=two');
+
+    const rOnlyKey = await fetch(`${app.base}/api/vid/jobs/abc?apiKey=${KEY}`);
+    assert.equal(((await rOnlyKey.json()) as any).url, '/api/jobs/abc');
+
+    const rEncodedKey = await fetch(`${app.base}/api/vid/jobs/abc?%61piKey=${KEY}&x=2`);
+    assert.equal(((await rEncodedKey.json()) as any).url, '/api/jobs/abc?x=2');
   } finally { await app.close(); await up.close(); }
 });
 
