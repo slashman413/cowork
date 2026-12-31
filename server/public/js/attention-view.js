@@ -4,11 +4,14 @@
  * The server decides every state (core/attention.ts); this file only renders
  * `state`, `line` and `unseen`. It owns:
  *   - attnGlyph(): one glyph + colour + aria-label per state (never colour alone)
- *   - the Needs-you panel (top of the Projects rail): needs-you first, then
- *     failed, done-with-concerns and new results; capped groups; j/k/Enter/u/e/?
- *   - the nav badge + "(n) Cowork" tab title
+ *   - the Inbox panel (top of the Tasks list): needs-you first, then failed,
+ *     done-with-concerns and new results; capped groups; j/k/Enter/u/e/?.
+ *     A task row opens in the Tasks detail pane in place (no page switch), the
+ *     session ones too; only goal rows go to the Goals page.
+ *   - the nav badge (on Tasks, where the Inbox is) + "(n) Cowork" tab title
  *   - "seen" marking ONLY when the result is on screen, the tab visible and the
- *     window focused (Orca's useReadOnScreenAttention)
+ *     window focused (Orca's useReadOnScreenAttention) — in an open Projects
+ *     session or in the Tasks detail pane
  * Loaded after app.js; extends App.prototype.
  */
 (() => {
@@ -106,6 +109,8 @@
       this._attnSnap = snap;
       this._attnUpdateBadge(snap);
       this._attnRenderPanel();
+      // A result that lands while its task is open in Tasks is watched from now on.
+      if (this.currentPage?.type === 'tasks' && this.selectedTaskId) this._attnWatchTask(this.selectedTaskId);
     },
 
     _attnUpdateBadge(snap) {
@@ -114,7 +119,7 @@
       const n = needs || unseen;
       const base = this._attnBaseTitle || this.layout?.brand?.title || document.title.replace(/^\(\d+\)\s*/, '');
       document.title = n ? `(${n}) ${base}` : base;
-      const item = document.querySelector('.nav-item[data-view="workspaces"]');
+      const item = document.querySelector('.nav-item[data-view="tasks"]');
       if (!item) return;
       let b = item.querySelector('.nav-attn-badge');
       if (!n) { b?.remove(); return; }
@@ -164,10 +169,21 @@
       return groups;
     },
 
+    /**
+     * The panel lives on the Tasks page, so a task row (session turns included)
+     * links to that task there; a goal row keeps its Goals link. The server's
+     * `href` stays the session deep link for MCP / chat, where it reads better.
+     */
+    _attnRowTask(it) {
+      return it.kind === 'task' && it.taskId ? it.taskId : '';
+    },
+
     _attnRowHTML(it, idx) {
       const where = [it.workspaceName, it.kind === 'goal' ? 'Goal' : ''].filter(Boolean).join(' · ');
-      return `<a class="attn-row${it.unseen ? ' is-unseen' : ''}${this._attnFocus === it.subject ? ' is-focused' : ''}" href="${esc(it.href)}"
-          data-attn-subject="${esc(it.subject)}" data-attn-revision="${esc(it.revision)}" data-attn-idx="${idx}" data-attn-unseen="${it.unseen ? 1 : 0}">
+      const task = this._attnRowTask(it);
+      const href = task ? `#tasks/${enc(task)}` : it.href;
+      return `<a class="attn-row${it.unseen ? ' is-unseen' : ''}${this._attnFocus === it.subject ? ' is-focused' : ''}" href="${esc(href)}"
+          data-attn-subject="${esc(it.subject)}" data-attn-revision="${esc(it.revision)}" data-attn-idx="${idx}" data-attn-unseen="${it.unseen ? 1 : 0}"${task ? ` data-attn-task="${esc(task)}"` : ''}>
         ${attnGlyph(it.state, { unseen: it.unseen })}
         <span class="attn-row-body">
           <span class="attn-row-title">${it.unseen ? '<span class="attn-unread-pip" role="img" aria-label="Unread"></span>' : ''}${esc(it.title)}</span>
@@ -258,7 +274,12 @@
           return;
         }
         const row = e.target.closest('.attn-row');
-        if (row) this._attnFocus = row.dataset.attnSubject;
+        if (!row) return;
+        this._attnFocus = row.dataset.attnSubject;
+        // A plain click opens the task beside the list; ctrl/⌘/middle-click keeps
+        // the link's native "open in a new tab".
+        if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (this._attnOpenRow(row)) e.preventDefault();
       });
       // The current row is the one that has focus (Tab, click or j/k all count).
       panel.addEventListener('focusin', (e) => {
@@ -289,7 +310,7 @@
         case 'j': case 'ArrowDown': e.preventDefault(); go(i < 0 ? 0 : i + 1); break;
         case 'k': case 'ArrowUp': e.preventDefault(); go(i < 0 ? 0 : i - 1); break;
         // A focused row / button activates natively; only the panel itself opens its current row.
-        case 'Enter': if (cur && active === panel) { e.preventDefault(); location.hash = cur.getAttribute('href'); } break;
+        case 'Enter': if (cur && active === panel) { e.preventDefault(); if (!this._attnOpenRow(cur)) location.hash = cur.getAttribute('href'); } break;
         case 'u': if (cur) { e.preventDefault(); this._attnToggleUnread(cur); } break;
         case 'e': if (cur) {
           e.preventDefault();
@@ -300,6 +321,20 @@
         case '?': e.preventDefault(); panel.querySelector('[data-attn-help]')?.click(); break;
         default: return;
       }
+    },
+
+    /**
+     * Open a task row in the Tasks detail pane without leaving the page. Returns
+     * false when the row is not a task or the Tasks page is not mounted (the
+     * caller then follows the link).
+     */
+    _attnOpenRow(row) {
+      const id = row?.dataset?.attnTask;
+      if (!id || this.currentPage?.type !== 'tasks' || !this.contentEl?.querySelector('#tasks-page') || !this.selectInboxTask) return false;
+      // Opened on purpose, so it stays open even when it is outside the loaded list.
+      this._attnOpenedTask = id;
+      this.selectInboxTask(id, { reveal: true });
+      return true;
     },
 
     async _attnToggleUnread(row) {
@@ -338,14 +373,38 @@
      * background tab marks nothing. Stops by itself once the turn leaves the DOM.
      */
     _attnWatchSession(session) {
+      this._attnWatch(session?.attention, () => this.contentEl?.querySelector('#ws-turns-inner .ws-turn:last-of-type .ws-turn-agent'), '.ws-turns-scroll');
+    },
+
+    /**
+     * Same gate for the task open in the Tasks detail pane: its result (or the
+     * question, or just the title when there is no result) must be on screen.
+     * Its state comes from the Inbox snapshot, so a task that is not in the Inbox
+     * marks nothing. Called after every detail render and every snapshot refresh;
+     * an unchanged watch is left alone.
+     */
+    _attnWatchTask(id) {
+      const it = id ? (this._attnSnap?.items || []).find(x => x.kind === 'task' && x.taskId === id) : null;
+      const w = this._attnWatched;
+      if (it && w && w.subject === it.subject && w.revision === it.revision && w.el.isConnected) return;
+      const pane = this.contentEl?.querySelector('#task-detail-pane');
+      this._attnWatch(it || (id ? { subject: `task:${id}` } : null), () => {
+        if (!pane || pane.querySelector('[data-detail-task]')?.dataset.detailTask !== id) return null;
+        return pane.querySelector('.dsh-result-preview')?.closest('.dsh-section')
+          || pane.querySelector('.task-interaction')
+          || pane.querySelector('.dsh-detail-title');
+      }, '.dsh-detail-scroll');
+    },
+
+    /** `a` = { subject, revision, unseen } of what is open; `find` returns the element to watch. */
+    _attnWatch(a, find, paneSel) {
       this._attnUnwatch();
-      const a = session?.attention;
       this._attnOpenSubject = a?.subject || null;
       if (this._attnKeepUnread && this._attnKeepUnread !== a?.subject) this._attnKeepUnread = null;
       if (!a || !a.unseen || !a.subject || this._attnKeepUnread === a.subject) return;
-      const target = this.contentEl?.querySelector('#ws-turns-inner .ws-turn:last-of-type .ws-turn-agent');
+      const target = find();
       if (!target) return;
-      const w = this._attnWatched = { subject: a.subject, revision: a.revision, el: target, pane: target.closest('.ws-turns-scroll') };
+      const w = this._attnWatched = { subject: a.subject, revision: a.revision, el: target, pane: target.closest(paneSel) };
       // Observer + scroll are only triggers; _attnCheckOnScreen measures for itself.
       let raf = 0;
       const poke = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; this._attnCheckOnScreen(); }); };
@@ -375,10 +434,9 @@
       const pane = { top: Math.max(p.top, 0), bottom: Math.min(p.bottom, window.innerHeight) };
       if (!attnVisibleEnough(r, pane)) return;
       w.sent = true;
-      this._attnMarkSeen([{ subject: w.subject, revision: w.revision }]).then(() => {
-        // The tree's bold title + pip clear on the next refresh.
-        if (this.currentPage?.type === 'workspaces' && this._wsScheduleRefresh) this._wsScheduleRefresh();
-      });
+      // The mark is server-side (AttentionLedger); the panel re-renders on the
+      // next attention snapshot, so no page-specific refresh is needed here.
+      this._attnMarkSeen([{ subject: w.subject, revision: w.revision }]);
     },
   });
 })();

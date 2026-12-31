@@ -20,7 +20,7 @@
 
   // Session/turn state comes from the server's attention model (core/attention.ts):
   // every row renders attention.state + attention.line + attention.unseen, so the
-  // tree, the turn view, the Needs-you panel and chat cannot disagree.
+  // tree, the turn view, the Tasks Inbox panel and chat cannot disagree.
   const ATTN_SHOW_LINE = new Set(['needs-you', 'failed', 'concerns', 'waiting']);
 
   // URL of one file a session turn produced. The server serves task files ONLY
@@ -246,16 +246,8 @@
       const pageEl = this.contentEl.querySelector('#workspaces-page');
       // A full rebuild replaces the rail; carry its scroll position over so an
       // action in the tree (new session, delete, …) does not jump back to the top.
+      // (A soft render keeps the rail, so its scroll position stays as it is.)
       const railTop = pageEl?.querySelector('.ws-nav-scroll')?.scrollTop || 0;
-      // A soft render keeps the rail, but the Inbox above the tree can change
-      // height (read rows dropped below). Hold the tree where it is on screen
-      // rather than re-applying an old scrollTop, which would undo the browser's
-      // own scroll anchoring and slide the clicked session away.
-      // Only while it is laid out: on narrow screens the rail is display:none in
-      // detail mode, and a hidden→shown switch is not drift to compensate.
-      const shown = (el) => !!el?.isConnected && el.getClientRects().length > 0;
-      const anchor = pageEl && soft ? pageEl.querySelector('#ws-tree-root') : null;
-      const anchorTop = shown(anchor) ? anchor.getBoundingClientRect().top : null;
       if (!pageEl || !soft) {
         this.contentEl.innerHTML = `
           <div class="dsh-page ws-page" id="workspaces-page" data-mode="${mobilePane}">
@@ -294,7 +286,6 @@
                 </div>
               </div>
               <div class="ws-nav-scroll">
-                ${this._attnPanelShellHTML ? this._attnPanelShellHTML() : ''}
                 <div class="ws-tree" id="ws-tree-root"></div>
               </div>
             </aside>
@@ -303,12 +294,6 @@
           </div>`;
 
         this._dshAttachSplitHandle(this.contentEl.querySelector('#workspaces-page'), 'cowork-ws-nav-w');
-        const attnPanel = this.contentEl.querySelector('#attn-panel');
-        if (attnPanel && this._attnBindPanel) {
-          this._attnBindPanel(attnPanel);
-          this._attnRenderPanel();
-          this._attnScheduleRefresh();
-        }
 
         this.contentEl.querySelector('#ws-new-btn')?.addEventListener('click', () => {
           this._wsForceDetail = true;
@@ -364,14 +349,7 @@
         }));
       } else {
         pageEl.dataset.mode = mobilePane;
-        // Moving to another route keeps the rail mounted, so do what a rebuilt
-        // panel used to do: drop rows read here (kept only so `u` can undo).
-        if (this._wsRenderedHash !== location.hash && this._attnRecent?.size) {
-          this._attnRecent.clear();
-          this._attnRenderPanel?.();
-        }
       }
-      this._wsRenderedHash = location.hash;
 
       const treeEl = this.contentEl.querySelector('#ws-tree-root');
       if (treeEl) {
@@ -379,14 +357,7 @@
         this._wsBindTree(treeEl);
       }
       const rail = this.contentEl.querySelector('.ws-nav-scroll');
-      if (anchor) {
-        if (rail && anchorTop !== null && shown(anchor)) {
-          const drift = anchor.getBoundingClientRect().top - anchorTop;
-          if (Math.abs(drift) >= 1) rail.scrollTop += drift;
-        }
-      } else if (rail && railTop && rail.scrollTop !== railTop) {
-        rail.scrollTop = railTop;
-      }
+      if (rail && railTop && rail.scrollTop !== railTop) rail.scrollTop = railTop;
 
       const mainEl = this.contentEl.querySelector('#ws-main-pane');
       if (mainEl) {
