@@ -22,6 +22,16 @@
   // every row renders attention.state + attention.line + attention.unseen, so the
   // tree, the turn view, the Tasks Inbox panel and chat cannot disagree.
   const ATTN_SHOW_LINE = new Set(['needs-you', 'failed', 'concerns', 'waiting']);
+  // Session auto-delete hint (inbox.sessionExpiryDays): shown once the session is
+  // within 3 days of expiring, so a session worth keeping can be pinned in time.
+  function expiryHint(expiresAt) {
+    if (!expiresAt) return '';
+    const ms = Date.parse(expiresAt) - Date.now();
+    if (!Number.isFinite(ms) || ms > 3 * 86400000) return '';
+    const left = ms <= 0 ? 'next sweep' : ms < 86400000 ? `${Math.max(1, Math.round(ms / 3600000))}h` : `${Math.round(ms / 86400000)}d`;
+    const when = new Date(expiresAt).toLocaleString();
+    return `<span>·</span><span class="ws-expiry-hint" title="No activity: this session and its finished tasks auto-delete around ${esc(when)}. Send a message or pin it to keep it.">⏳ ${esc(left)}</span>`;
+  }
 
   // URL of one file a session turn produced. The server serves task files ONLY
   // at /api/outputs/:taskId/<path> (deliverables in artifacts/<id>/outputs/) and
@@ -452,11 +462,12 @@
                         <span>${s.turnCount || 0} turn${s.turnCount === 1 ? '' : 's'}</span>
                         <span>·</span>
                         <span>${esc(timeAgo(s.updatedAt))}</span>
+                        ${expiryHint(s.expiresAt)}
                       </div>
                     </div>
                     <div class="ws-tree-item-actions">
                       ${a.notable && a.subject ? `<button type="button" class="ws-mini-btn" data-ws-toggle-read="${esc(a.subject)}" data-ws-read-rev="${esc(a.revision)}" data-ws-read-unseen="${a.unseen ? 1 : 0}" title="${a.unseen ? 'Mark as read' : 'Mark as unread'}" aria-label="${a.unseen ? 'Mark as read' : 'Mark as unread'}"><i data-lucide="${a.unseen ? 'mail-open' : 'mail'}"></i></button>` : ''}
-                      <button type="button" class="ws-mini-btn${s.pinned ? ' is-pinned' : ''}" data-ws-pin-session="${esc(s.id)}:${s.pinned ? '0' : '1'}" title="${s.pinned ? 'Unpin' : 'Pin session'}" aria-label="Pin session"><i data-lucide="pin"></i></button>
+                      <button type="button" class="ws-mini-btn${s.pinned ? ' is-pinned' : ''}" data-ws-pin-session="${esc(s.id)}:${s.pinned ? '0' : '1'}" title="${s.pinned ? 'Unpin (the session auto-deletes after a period without activity)' : 'Pin session (pinned sessions never auto-delete)'}" aria-label="Pin session"><i data-lucide="pin"></i></button>
                       <button type="button" class="ws-mini-btn" data-ws-rename-session="${esc(s.id)}" title="Rename session" aria-label="Rename session"><i data-lucide="pencil"></i></button>
                       <button type="button" class="ws-mini-btn" data-ws-fork-session="${esc(s.id)}" title="Fork session" aria-label="Fork session"><i data-lucide="git-branch"></i></button>
                       <button type="button" class="ws-mini-btn is-danger" data-ws-del-session="${esc(s.id)}" title="Delete session" aria-label="Delete session"><i data-lucide="trash-2"></i></button>
@@ -946,9 +957,10 @@
         const removedLabel = !removed ? ''
           : removed.reason === 'purged' ? `purged${removed.at ? ' ' + timeAgo(removed.at) : ''}`
           : removed.reason === 'deleted' ? `deleted${removed.at ? ' ' + timeAgo(removed.at) : ''}`
+          : removed.reason === 'session-expired' ? `deleted with an expired session${removed.at ? ' ' + timeAgo(removed.at) : ''}`
           : 'purged or deleted';
         const removedTitle = !removed ? ''
-          : `This turn's task was ${removed.reason === 'unknown' ? 'purged or deleted' : removed.reason}${removedDate ? ' on ' + removedDate : ''}. `
+          : `This turn's task was ${removed.reason === 'unknown' ? 'purged or deleted' : removed.reason === 'session-expired' ? 'deleted when its session expired' : removed.reason}${removedDate ? ' on ' + removedDate : ''}. `
             + 'Its response is kept here; the task record and its files were removed.';
         const statusLabel = a.state === 'working' ? 'Working…'
           : a.state === 'done' ? 'Completed'

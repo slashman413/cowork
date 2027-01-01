@@ -23,6 +23,7 @@ import type {
   SessionDelivery,
   SessionTurn,
   Task,
+  TaskRemovalReason,
   Workspace,
   WorkspaceSession,
 } from '../types.js';
@@ -55,6 +56,8 @@ export interface WorkspaceWithStats extends Workspace {
     agent?: string;
     pstackSkills: string[];
     updatedAt: string;
+    /** Auto-delete time (see WorkspaceSessionView.expiresAt); null = never. */
+    expiresAt: string | null;
     /** Read-model only (computed on read from the last turn's task + seen marks). */
     attention: SessionAttentionSummary;
   }>;
@@ -77,6 +80,9 @@ export interface SessionAttentionSummary {
 
 /** GET /api/sessions/:id — a session with attention on it and on every turn (never persisted). */
 export type WorkspaceSessionView = WorkspaceSession & {
+  /** When the session auto-deletes if nothing happens (inbox.sessionExpiryDays);
+   *  null when pinned, busy, or expiry is off. Read-model only. */
+  expiresAt: string | null;
   attention: AttentionView;
   turns: Array<SessionTurn & { attention: AttentionView }>;
 };
@@ -225,6 +231,8 @@ function deriveSessionStatus(session: WorkspaceSession): SessionStatus {
 }
 
 const OPEN_TASK_STATUSES = new Set(['pending', 'claimed', 'in-progress', 'wait-input', 'scheduled', 'paused']);
+/** Default for inbox.sessionExpiryDays (0 disables the session auto-purge). */
+export const DEFAULT_SESSION_EXPIRY_DAYS = 7;
 const OPEN_TURN_STATUSES = new Set<SessionTurn['status']>(['pending', 'running', 'wait-input', 'paused']);
 /** Project/session links stamped on a task's context by sendMessage / createWorkspaceTask. */
 const DETACH_CONTEXT_KEYS = ['workspaceId', 'workspaceName', 'workspacePath', 'sessionId', 'sessionTitle', 'sessionTurnId', 'sessionTurnIndex'];
@@ -266,6 +274,20 @@ export class Workspaces {
     this.repoRoot = opts?.repoRoot || this.detectRepoRoot();
     fs.mkdirSync(this.dir, { recursive: true });
     fs.mkdirSync(this.sessionsDir, { recursive: true });
+    // A bulk purge must not take a task out from under a session that still exists
+    // (the 6782c84e incident): the session owns its tasks until it is deleted or expires.
+    this.store.addPurgeGuard?.(() => {
+      const sessionIds = new Set<string>();
+      const turnTaskIds = new Set<string>();
+      for (const s of this.readAllSessionsRaw()) {
+        sessionIds.add(s.id);
+        for (const t of s.turns || []) if (t.taskId) turnTaskIds.add(t.taskId);
+      }
+      return (task: Task) => {
+        const sid = task.sessionId || task.context?.sessionId;
+        return turnTaskIds.has(task.id) || (typeof sid === 'string' && sessionIds.has(sid)) ? 'session' : null;
+      };
+    });
   }
 
   private detectRepoRoot(): string {
@@ -317,7 +339,15 @@ export class Workspaces {
   public sessionView(session: WorkspaceSession): WorkspaceSessionView {
     const turns = session.turns.map(t => ({ ...t, attention: this.turnAttention(t) }));
     const last = turns[turns.length - 1];
-    return { ...session, turns, attention: session.archived || !last ? this.sessionAttention(session) : last.attention };
+    return { ...session, turns, expiresAt: this.sessionExpiresAt(session), attention: session.archived || !last ? this.sessionAttention(session) : last.attention };
+  }
+
+  /** The time this session auto-deletes if left alone, or null (pinned, open turn, expiry off). */
+  public sessionExpiresAt(session: WorkspaceSession): string | null {
+    const days = this.sessionExpiryDays();
+    if (!days || session.pinned || session.status === 'working'
+      || (session.turns || []).some(t => OPEN_TURN_STATUSES.has(t.status))) return null;
+    return new Date(this.sessionLastActivity(session) + days * 86400000).toISOString();
   }
 
   /** One row of a workspace listing (shared by listWorkspaces and getWorkspaceDetail). */
@@ -335,6 +365,7 @@ export class Workspaces {
       agent: s.agent,
       pstackSkills: last?.pstackSkills || [],
       updatedAt: s.updatedAt,
+      expiresAt: this.sessionExpiresAt(s),
       attention: { state: a.state, line: a.line, unseen: a.unseen, notable: a.notable, revision: a.revision, ...(a.subject ? { subject: a.subject } : {}) },
     };
   }
@@ -950,7 +981,14 @@ export class Workspaces {
    */
   public deleteSession(
     sessionId: string,
-    opts?: { deleteTasks?: boolean },
+    opts?: {
+      deleteTasks?: boolean;
+      /** A task this returns true for is unlinked instead of deleted (expiry keeps
+       *  unfinished, keep-tagged and live-goal tasks). */
+      keepTask?: (task: Task) => boolean;
+      /** Tombstone reason for the deleted tasks (default 'deleted'). */
+      reason?: TaskRemovalReason;
+    },
   ): { deleted: boolean; deletedTasks: number; detachedTasks: number } {
     const deleteTasks = opts?.deleteTasks !== false;
     const session = this.getSession(sessionId);
@@ -982,8 +1020,11 @@ export class Workspaces {
     let detachedTasks = 0;
     for (const taskId of ownedIds) {
       if (deleteTasks && !sharedIds.has(taskId)) {
-        if (this.store.deleteTask(taskId).deleted) deletedTasks++;
-        continue;
+        const cur = opts?.keepTask ? this.store.getTask(taskId) : null;
+        if (!cur || !opts?.keepTask?.(cur)) {
+          if (this.store.deleteTask(taskId, { reason: opts?.reason || 'deleted' }).deleted) deletedTasks++;
+          continue;
+        }
       }
       // Kept (option off, or shared with another session): unlink it from this session.
       const t = this.store.getTask(taskId);
@@ -1001,6 +1042,74 @@ export class Workspaces {
 
     this.eventBus.emitWorkspaceUpdated(session.workspaceId);
     return { deleted: true, deletedTasks, detachedTasks };
+  }
+
+  /** When a session was last used: its creation, or the latest turn start/finish.
+   *  (`updatedAt` is not used — reconcile bumps it on bookkeeping-only changes.) */
+  public sessionLastActivity(session: WorkspaceSession): number {
+    let last = Date.parse(session.createdAt || '') || 0;
+    for (const t of session.turns || []) {
+      for (const v of [t.createdAt, t.completedAt]) {
+        const ms = v ? Date.parse(v) : NaN;
+        if (Number.isFinite(ms) && ms > last) last = ms;
+      }
+    }
+    return last;
+  }
+
+  /** inbox.sessionExpiryDays (default 7; 0 or less disables). */
+  public sessionExpiryDays(): number {
+    const raw = Number(this.store.getConfig?.()?.inbox?.sessionExpiryDays ?? DEFAULT_SESSION_EXPIRY_DAYS);
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  }
+
+  /**
+   * Auto-purge project sessions idle for more than inbox.sessionExpiryDays: the
+   * session file goes, and its child tasks are deleted with their artifacts
+   * (tombstone reason `session-expired`). Never expires a pinned session or one
+   * with an open turn (pending/running/wait-input/paused). A child task that is
+   * unfinished, tagged keep/important/pinned, or part of a live goal is unlinked
+   * from the session instead of deleted; a task shared with a fork is kept too.
+   * Pass dryRun to preview.
+   */
+  public expireInactiveSessions(opts: { dryRun?: boolean; now?: number; days?: number } = {}): {
+    disabled: boolean; days: number; dryRun: boolean;
+    expired: Array<{ id: string; title: string; workspaceId: string; lastActivityAt: string; turns: number; deletedTasks?: number; detachedTasks?: number }>;
+    keptCount: number;
+  } {
+    const days = opts.days ?? this.sessionExpiryDays();
+    const dryRun = !!opts.dryRun;
+    if (!(days > 0)) return { disabled: true, days: 0, dryRun, expired: [], keptCount: 0 };
+    const cutoff = (opts.now ?? Date.now()) - days * 86400000;
+    const keepTags = new Set(['keep', 'important', 'pinned']);
+    const goalsDir = this.store.getConfig?.()?.paths?.goals;
+    const liveGoal = (goalId: unknown) => typeof goalId === 'string' && !!goalsDir && /^[\w-]+$/.test(goalId)
+      && fs.existsSync(path.join(goalsDir, `${goalId}.json`));
+    const keepTask = (t: Task) => !(t.status === 'done' || t.status === 'rejected')
+      || (t.tags || []).some(x => keepTags.has(String(x).toLowerCase()))
+      || liveGoal(t.context?.goalId)
+      || !!(t as any).recurrence || !!t.context?.recurrence;
+
+    const expired: ReturnType<Workspaces['expireInactiveSessions']>['expired'] = [];
+    let keptCount = 0;
+    for (const raw of this.readAllSessionsRaw()) {
+      const session = this.reconcileSession(raw).session;
+      const open = (session.turns || []).some(t => OPEN_TURN_STATUSES.has(t.status)) || session.status === 'working';
+      const last = this.sessionLastActivity(session);
+      if (session.pinned || open || last >= cutoff) { keptCount++; continue; }
+      const row = {
+        id: session.id, title: session.title, workspaceId: session.workspaceId,
+        lastActivityAt: new Date(last).toISOString(), turns: (session.turns || []).length,
+      };
+      if (dryRun) { expired.push(row); continue; }
+      const out = this.deleteSession(session.id, { deleteTasks: true, keepTask, reason: 'session-expired' });
+      if (out.deleted) expired.push({ ...row, deletedTasks: out.deletedTasks, detachedTasks: out.detachedTasks });
+    }
+    if (!dryRun && expired.length) {
+      console.log(`Workspaces: expired ${expired.length} session(s) idle > ${days}d: `
+        + expired.map(e => `${e.id.slice(0, 8)} "${String(e.title || '').slice(0, 40)}" (${e.deletedTasks} task(s) deleted, ${e.detachedTasks} kept)`).join('; '));
+    }
+    return { disabled: false, days, dryRun, expired, keptCount };
   }
 
   /**

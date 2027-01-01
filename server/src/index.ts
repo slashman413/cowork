@@ -362,6 +362,14 @@ async function main() {
   const workspaces = new Workspaces(config.paths.projects, store, eventBus);
   workspaces.attachToEventBus();
   app.use('/api', createWorkspaceRouter(workspaces));
+  // Session auto-purge (inbox.sessionExpiryDays, default 7; 0 disables): sessions idle
+  // past the limit go with their finished child tasks. Hourly, first pass 10 min after start.
+  const expireSessions = () => {
+    try { workspaces.expireInactiveSessions(); }
+    catch (e) { console.error('Workspaces: session expiry failed:', e); }
+  };
+  setTimeout(expireSessions, 600_000).unref();
+  setInterval(expireSessions, 3_600_000).unref();
 
   // Attention Hub (core/attention*.ts): one owner for "what needs me, and why".
   // The ledger is the only writer of seen marks; sessions read them through a
