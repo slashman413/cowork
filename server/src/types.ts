@@ -710,6 +710,14 @@ export interface Config {
      *  unfinished / keep-tagged / live-goal tasks are unlinked, not deleted.
      *  0 disables. Default 7. */
     sessionExpiryDays?: number;
+    /** Copy an expiring session (session file, its tasks' records, artifacts and
+     *  inputs) to `<archive dir>/<session-id>/` before deleting it.
+     *  'first-run' (default): only the first sweep that expires anything archives,
+     *  later sweeps delete outright. 'always' / 'off' as named. A session whose
+     *  archive copy fails is left in place. */
+    sessionExpiryArchive?: 'first-run' | 'always' | 'off';
+    /** Archive root. Default: `.archive` next to paths.status (~/.cowork/.archive). */
+    sessionExpiryArchiveDir?: string;
   };
   orchestration: OrchestrationConfig;
 }

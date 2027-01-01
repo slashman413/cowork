@@ -154,3 +154,61 @@ test('an open turn or sessionExpiryDays=0 stops the sweep', async () => {
     } finally { off.cleanup(); }
   } finally { env.cleanup(); }
 });
+
+test('the first expiry sweep archives sessions + task files before deleting; later sweeps delete outright', async () => {
+  const env = makeEnv({ sessionExpiryDays: 7 });
+  try {
+    const { store, workspaces, paths } = env;
+    const a = await finishedSession(env, 'Old A', 20);
+    const archiveRoot = path.join(path.dirname(paths.status), '.archive');
+
+    const preview = workspaces.expireInactiveSessions({ dryRun: true });
+    assert.equal(preview.archive?.mode, 'first-run');
+    assert.ok(!fs.existsSync(archiveRoot), 'dry run writes nothing');
+
+    const first = workspaces.expireInactiveSessions();
+    assert.deepEqual(first.expired.map(e => e.id), [a.session.id]);
+    const dir = path.join(archiveRoot, a.session.id);
+    assert.equal(first.expired[0].archivedTo, dir);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')).id, a.session.id);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'tasks', `${a.task.id}.json`), 'utf8')).result, 'result of Old A');
+    assert.equal(fs.readFileSync(path.join(dir, 'artifacts', a.task.id, 'out.md'), 'utf8'), 'x');
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.tasks[0].artifacts, true);
+    const log = fs.readFileSync(path.join(archiveRoot, 'archive-log.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.deepEqual(log.map(l => l.id), [a.session.id]);
+    // Originals are gone and the task is tombstoned as expired.
+    assert.equal(workspaces.getSession(a.session.id), null);
+    assert.equal(store.getTask(a.task.id), null);
+    assert.ok(!fs.existsSync(path.join(paths.artifacts, a.task.id)));
+    assert.ok(fs.existsSync(path.join(paths.status, 'session-expiry-state.json')));
+
+    const b = await finishedSession(env, 'Old B', 20);
+    const second = workspaces.expireInactiveSessions();
+    assert.deepEqual(second.expired.map(e => e.id), [b.session.id]);
+    assert.equal(second.archive, null);
+    assert.equal(second.expired[0].archivedTo, undefined);
+    assert.ok(!fs.existsSync(path.join(archiveRoot, b.session.id)), 'after the first run, no archive copy');
+  } finally { env.cleanup(); }
+});
+
+test('sessionExpiryArchive=always archives every sweep; a failed archive keeps the session', async () => {
+  const env = makeEnv({ sessionExpiryDays: 7, sessionExpiryArchive: 'always' });
+  try {
+    const { workspaces, paths } = env;
+    const a = await finishedSession(env, 'Old A', 20);
+    // Make the archive root unwritable: a plain file where the directory should be.
+    const blocker = path.join(path.dirname(paths.status), '.archive');
+    fs.writeFileSync(blocker, 'not a dir');
+    const out = workspaces.expireInactiveSessions();
+    assert.equal(out.expired.length, 0);
+    assert.ok(workspaces.getSession(a.session.id), 'no backup, no delete');
+    fs.rmSync(blocker);
+    const again = workspaces.expireInactiveSessions();
+    assert.deepEqual(again.expired.map(e => e.id), [a.session.id]);
+    const b = await finishedSession(env, 'Old B', 20);
+    const third = workspaces.expireInactiveSessions();
+    assert.ok(third.expired[0].archivedTo, 'always mode archives later sweeps too');
+    assert.ok(fs.existsSync(path.join(blocker, b.session.id, 'manifest.json')));
+  } finally { env.cleanup(); }
+});
