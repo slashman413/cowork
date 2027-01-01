@@ -20,18 +20,20 @@ const execFileAsync = promisify(execFile);
  *            resets_at (5h session, 7d caps when the plan has them).
  *   codex  — Codex CLI writes a `rate_limits` snapshot into every session
  *            rollout jsonl; read the newest one. No network call.
- *   agy    — Antigravity (Google's agentic CLI) has NO local quota snapshot
- *            file. Its quota lives behind the authenticated Code Assist RPC
+ *   agy    — Antigravity (Google's agentic CLI) prints its quota with
+ *            `agy usage` (tab-separated rows: group, window title,
+ *            remaining%|disabled, reset time) — since agy >= 1.6.x that is
+ *            the enforced view, so the probe asks the CLI first
+ *            (probeAgyCli). Fallback: the authenticated Code Assist RPC
  *            `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`
  *            (the CLI's own UI renders it as "%.0f%% remaining"). Bearer token,
  *            in order: AGY_ACCESS_TOKEN env; a cached access token from
- *            AGY_TOKEN_FILE / Gemini CLI's ~/.gemini/oauth_creds.json (expiry
- *            checked); or one minted from a discovered refresh token
- *            (AGY_REFRESH_TOKEN, or Antigravity's own
- *            ~/.gemini/user_refresh.antigravity) via the standard Google OAuth
- *            refresh grant using the agy / Gemini-CLI installed-app clients
- *            from the env or ~/.cowork/oauth-clients.env (see
- *            agyOAuthClients). NOTE: unlike
+ *            AGY_TOKEN_FILE / the antigravity-cli token files / Gemini CLI's
+ *            ~/.gemini/oauth_creds.json (expiry checked); the GNOME keyring
+ *            (agy >= 1.5.9); or one minted from a discovered refresh token
+ *            via the standard Google OAuth refresh grant using the agy /
+ *            Gemini-CLI installed-app clients from the env or
+ *            ~/.cowork/oauth-clients.env (see agyOAuthClients). NOTE: unlike
  *            claude/codex the quota is reported as REMAINING, so we invert to
  *            used = 100 - remaining.
  *   hermes / ollama / script — self-hosted, no external rate limit BY DESIGN;
@@ -56,7 +58,7 @@ const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const AGY_QUOTA_HOSTS = ['daily-cloudcode-pa.googleapis.com', 'cloudcode-pa.googleapis.com'];
 // Used when `agy --version` can't be read (agy not on PATH here). The backend
 // gates model quota groups on a minimum CLI version, so keep this current.
-const AGY_FALLBACK_VERSION = '1.6.4';
+const AGY_FALLBACK_VERSION = '1.6.7';
 
 /** The User-Agent agy itself sends for a given agy version (fallback when
  *  unknown). AGY_USER_AGENT overrides it. Exported for tests. */
@@ -545,14 +547,17 @@ export function agyOAuthClients(env: NodeJS.ProcessEnv = process.env, file = AGY
 
 /** Find a Google OAuth refresh token for Antigravity/Gemini on this host:
  *  AGY_REFRESH_TOKEN, the AGY_TOKEN_FILE json, Antigravity's own
- *  `user_refresh.antigravity` (raw token or json), or Gemini CLI's
- *  `oauth_creds.json`. Exported for tests (home is injectable). */
+ *  `user_refresh.antigravity` (raw token or json), Gemini CLI's
+ *  `oauth_creds.json`, or the antigravity-cli unified token file that agy
+ *  >= 1.6.7 writes (`antigravity-oauth-token-unified`, replacing the old
+ *  `antigravity-oauth-token`). Exported for tests (home is injectable). */
 export function discoverAgyRefreshToken(home = os.homedir()): string | null {
   const env = process.env.AGY_REFRESH_TOKEN?.trim();
   if (env) return env;
   const candidates = [
     process.env.AGY_TOKEN_FILE?.trim(),
     path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+    path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'),
     path.join(home, '.gemini', 'user_refresh.antigravity'),
     path.join(home, '.gemini', 'oauth_creds.json')
   ].filter((f): f is string => !!f);
@@ -640,6 +645,7 @@ async function agyAccessToken(): Promise<string | null> {
   const files = [
     process.env.AGY_TOKEN_FILE?.trim(),
     path.join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+    path.join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'),
     path.join(os.homedir(), '.gemini', 'oauth_creds.json')
   ].filter((f): f is string => !!f);
   for (const file of files) {
@@ -681,7 +687,54 @@ async function agyAccessToken(): Promise<string | null> {
   return null;
 }
 
+/**
+ * Parse the text `agy usage` prints — one tab-separated row per window:
+ *   `<group>\t<title>\t<remaining%|disabled>\t<reset ISO>`
+ * e.g. `Gemini Models\tWeekly Limit Remaining\t0%\t2027-01-03T03:05:46Z`.
+ * This is the same number the Antigravity UI shows and the one the backend enforces
+ * (agy >= 1.6.x: `retrieveUserQuotaSummary` returns per-model "All Models" buckets that
+ * read 100% remaining while the account is refusing work with "Individual quota reached").
+ * Exported for tests.
+ */
+export function parseAgyUsageText(text: string): AgentUsageWindow[] {
+  const windows: AgentUsageWindow[] = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const cols = line.split('\t').map(c => c.trim());
+    if (cols.length < 3 || !cols[0] || !/limit remaining/i.test(cols[1])) continue;
+    const [group, title, value, reset] = cols;
+    const label = /week/i.test(title) ? '7d' : /five|5/i.test(title) ? '5h' : title.slice(0, 12);
+    const m = value.match(/^(\d+(?:\.\d+)?)\s*%$/);
+    const win: AgentUsageWindow = { label, usedPct: 100, group, title };
+    if (m) {
+      const remaining = Math.max(0, Math.min(100, Number(m[1])));
+      win.usedPct = Math.round((100 - remaining) * 100) / 100;
+      win.remainingPct = remaining;
+    } else if (/disabled/i.test(value)) {
+      win.disabledNote = 'Disabled — this limit does not currently apply.';
+    } else {
+      continue;
+    }
+    if (reset && Number.isFinite(Date.parse(reset))) win.resetsAt = reset;
+    windows.push(win);
+  }
+  return windows;
+}
+
+/** `agy usage` for the installed CLI (null when agy is missing, signed out or prints nothing parseable). */
+async function probeAgyCli(): Promise<AgentUsageWindow[] | null> {
+  try {
+    const { stdout } = await execFileAsync('agy', ['usage'], { encoding: 'utf8', timeout: 20000 });
+    const windows = parseAgyUsageText(stdout);
+    return windows.length ? windows : null;
+  } catch {
+    return null;
+  }
+}
+
 async function probeAgy(): Promise<AgentUsageWindow[] | null> {
+  // Prefer the CLI's own view — it is what the backend enforces — and fall back to the raw RPC.
+  const cli = await probeAgyCli();
+  if (cli) return cli;
   const token = await agyAccessToken();
   if (!token) return null;
   const userAgent = await installedAgyUserAgent();

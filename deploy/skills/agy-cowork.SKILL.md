@@ -66,8 +66,9 @@ glass.
 
 ## Registered Local Agents (via `agy.env`)
 
-One agent per model family in `agy models` (catalog re-checked with agy 1.6.1, 2026-12-19 — 23 slugs across 8
-families, all registered below; Gemini Helium is new, and `gemini-pro-orchestrator-argon` is no longer listed). **2026-11-30: Google removed Gemini 4 Argon, Gemini 3.8 Flash, GPT-OSS-120b and
+One agent per model family in `agy models` (catalog re-checked with agy 1.6.7, 2027-01-01 — still 23 slugs
+across 8 families, all registered below; Gemini Helium is new, and `gemini-pro-orchestrator-argon` is no
+longer listed). **2026-11-30: Google removed Gemini 4 Argon, Gemini 3.8 Flash, GPT-OSS-120b and
 Claude 4.6 from Antigravity** (antigravity.google/docs/models), so their agents are retired and alias via
 `AGENT_ID_ALIASES` in `server/src/config.ts`: `local-agy-gemini-3.8-flash` and `local-agy-gpt-oss-120b` →
 `local-agy-gemini-4-hydrogen`, `local-agy-gemini-4-argon` → `local-agy-gemini-4-carbon`,
@@ -93,6 +94,15 @@ weekly limit plus a 5-hour window that applies only while the weekly limit has h
 > `server/src/core/usage-probe.ts` and `deploy/remote-agent-client.mjs` fall back to reading the keyring
 > via `org.freedesktop.secrets` D-Bus automatically (refreshing with `~/.cowork/oauth-clients.env` when
 > needed) if `~/.gemini/antigravity-cli/antigravity-oauth-token` is absent.
+>
+> **agy 1.6.7 update (2027-01):** the CLI moved its credentials to
+> `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (the old `antigravity-oauth-token` file is
+> gone), and the `retrieveUserQuotaSummary` RPC now answers with stale per-model "All Models" buckets that
+> read 100% remaining while the account actually refuses work ("Individual quota reached"). The meter
+> therefore asks `agy usage` first — tab-separated group/window/remaining%/reset rows, the view the
+> backend enforces — and keeps the RPC (with the unified token file above in its discovery list) as the
+> fallback. An exhausted weekly window also reports its 5-hour window as `disabled`, which the meter
+> renders as a note instead of a bar.
 
 ---
 

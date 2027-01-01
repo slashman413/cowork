@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { normalizeClaudeUsage, normalizeCodexRateLimits, normalizeAgyQuota, mergeAgyWindows, agyUserAgent, installedAgyUserAgent, _resetAgyUserAgent, isMeteredExec, findRateLimitsSnapshot, discoverAgyRefreshToken, readCachedAgyToken, agyOAuthClients, UsagePoller, agyWindowMatchesModel } from './usage-probe.js';
+import { normalizeClaudeUsage, normalizeCodexRateLimits, normalizeAgyQuota, mergeAgyWindows, agyUserAgent, installedAgyUserAgent, _resetAgyUserAgent, isMeteredExec, findRateLimitsSnapshot, discoverAgyRefreshToken, readCachedAgyToken, agyOAuthClients, UsagePoller, agyWindowMatchesModel, parseAgyUsageText } from './usage-probe.js';
 
 // Shape captured from a live GET /api/oauth/usage response (values trimmed).
 const CLAUDE_LIVE_SHAPE = {
@@ -369,6 +369,13 @@ test('agy: discovers a refresh token from user_refresh.antigravity or oauth_cred
     fs.mkdirSync(agyCli, { recursive: true });
     fs.writeFileSync(path.join(agyCli, 'antigravity-oauth-token'), JSON.stringify({ token: { access_token: 'a', refresh_token: '1//agy-cli-rt' }, auth_method: 'consumer' }));
     assert.equal(discoverAgyRefreshToken(home), '1//agy-cli-rt');
+    // agy >= 1.6.7 writes `antigravity-oauth-token-unified` instead of the old
+    // file; with the old one gone it must be discovered too.
+    fs.rmSync(path.join(agyCli, 'antigravity-oauth-token'));
+    fs.writeFileSync(path.join(agyCli, 'antigravity-oauth-token-unified'), JSON.stringify({ token: { access_token: 'a', refresh_token: '1//agy-unified-rt', expiry: '2099-01-01T00:00:00Z' }, auth_method: 'consumer', unified: true }));
+    assert.equal(discoverAgyRefreshToken(home), '1//agy-unified-rt');
+    // The unified token's access_token is readable with the expiry honoured.
+    assert.equal(readCachedAgyToken(path.join(agyCli, 'antigravity-oauth-token-unified')), 'a');
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -469,14 +476,14 @@ test('installedAgyUserAgent: a failed version lookup is retried, a successful on
     _resetAgyUserAgent();
     let calls = 0;
     const fail = async () => { calls++; throw new Error('ETIMEDOUT'); };
-    assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.6\.4 /);
+    assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.6\.7 /);
     const ok = async () => { calls++; return { stdout: 'agy 1.9.2\n' }; };
     assert.match(await installedAgyUserAgent(ok), /antigravity\/cli\/1\.9\.2 /, 'fallback must not be pinned');
     assert.match(await installedAgyUserAgent(fail), /antigravity\/cli\/1\.9\.2 /, 'success is memoised');
     assert.equal(calls, 2);
     // Unparseable output is a failure too.
     _resetAgyUserAgent();
-    assert.match(await installedAgyUserAgent(async () => ({ stdout: 'garbage' })), /1\.6\.4/);
+    assert.match(await installedAgyUserAgent(async () => ({ stdout: 'garbage' })), /1\.6\.7/);
     assert.match(await installedAgyUserAgent(ok), /1\.9\.2/);
   } finally {
     if (saved === undefined) delete process.env.AGY_USER_AGENT; else process.env.AGY_USER_AGENT = saved;
@@ -591,4 +598,23 @@ test('agy: live 1.5.25 two-group payload with disabled 5h bucket and Neon/Carbon
   assert.equal(w[3].label, '5h');
   assert.equal(w[3].remainingPct, undefined, 'disabled bucket omits remainingPct so UI renders disabled note instead of 100% bar');
   assert.match(w[3].disabledNote!, /hit your weekly limit/);
+});
+
+test('agy usage text: parses weekly/5h rows, disabled rows and resets', () => {
+  const w = parseAgyUsageText([
+    'Gemini Models\tWeekly Limit Remaining\t0%\t2027-01-03T03:05:46Z',
+    'Gemini Models\tFive Hour Limit Remaining\tdisabled\t',
+    'Claude and GPT models\tWeekly Limit Remaining\t92%\t2027-01-08T03:29:47Z',
+    'Claude and GPT models\tFive Hour Limit Remaining\t84%\t2027-01-01T08:29:47Z',
+    'garbage line'
+  ].join('\n'));
+  assert.equal(w.length, 4);
+  assert.deepEqual(w[0], { label: '7d', usedPct: 100, group: 'Gemini Models', title: 'Weekly Limit Remaining', remainingPct: 0, resetsAt: '2027-01-03T03:05:46Z' });
+  assert.equal(w[1].label, '5h');
+  assert.ok(w[1].disabledNote && w[1].resetsAt === undefined);
+  assert.equal(w[3].usedPct, 16);
+  // group matching: the exhausted Gemini weekly window must cool Gemini agents and only them
+  assert.equal(agyWindowMatchesModel('gemini-4-neon', w[0]), true);
+  assert.equal(agyWindowMatchesModel('claude-sonnet-5-5', w[0]), false);
+  assert.equal(agyWindowMatchesModel('claude-sonnet-5-5', w[2]), true);
 });

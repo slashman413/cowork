@@ -181,7 +181,8 @@ const running = new Set();
 // as usage[agentId] = {exec, windows:[{label, usedPct, resetsAt}], at}. Only
 // claude/codex/agy have a queryable quota; hermes/ollama/script agents have
 // none by design and report nothing (the dashboard hides them). agy reports
-// REMAINING (inverted to used) and needs a supplied bearer token — see
+// REMAINING (inverted to used); since agy >= 1.6.x probeAgyUsage asks the CLI
+// itself (`agy usage`) first and falls back to the RPC + bearer token — see
 // probeAgyUsage. Mirror of the server's TS probes in
 // server/src/core/usage-probe.ts — keep in sync.
 const USAGE_MS = +(process.env.USAGE_MS || 30000);
@@ -340,6 +341,7 @@ function discoverAgyRefreshToken() {
   const candidates = [
     process.env.AGY_TOKEN_FILE?.trim(),
     join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+    join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'),
     join(os.homedir(), '.gemini', 'user_refresh.antigravity'),
     join(os.homedir(), '.gemini', 'oauth_creds.json')
   ].filter(Boolean);
@@ -403,7 +405,7 @@ async function agyAccessToken() {
     if (Number.isFinite(expMs) && expMs <= Date.now() + 60000) return null;
     return tok;
   };
-  for (const file of [process.env.AGY_TOKEN_FILE?.trim(), join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), join(os.homedir(), '.gemini', 'oauth_creds.json')].filter(Boolean)) {
+  for (const file of [process.env.AGY_TOKEN_FILE?.trim(), join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'), join(os.homedir(), '.gemini', 'oauth_creds.json')].filter(Boolean)) {
     const tok = cached(file);
     if (tok) return tok;
   }
@@ -455,11 +457,62 @@ function agyUserAgent() {
     ver = (r.stdout || '').match(/\d+\.\d+\.\d+/)?.[0] || null;
   } catch { /* agy not installed */ }
   const arch = process.arch === 'x64' ? 'amd64' : process.arch;
-  agyUA = `antigravity/cli/${ver || '1.6.4'} (aidev_client; os_type=${process.platform}; arch=${arch})`;
+  agyUA = `antigravity/cli/${ver || '1.6.7'} (aidev_client; os_type=${process.platform}; arch=${arch})`;
   return agyUA;
 }
 
+/** Parse the text `agy usage` prints — one tab-separated row per window:
+ *  `<group>\t<title>\t<remaining%|disabled>\t<reset ISO>`. Mirror of
+ *  parseAgyUsageText() in server/src/core/usage-probe.ts — keep in sync. */
+function parseAgyUsageText(text) {
+  const windows = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const cols = line.split('\t').map(c => c.trim());
+    if (cols.length < 3 || !cols[0] || !/limit remaining/i.test(cols[1])) continue;
+    const [group, title, value, reset] = cols;
+    const label = /week/i.test(title) ? '7d' : /five|5/i.test(title) ? '5h' : title.slice(0, 12);
+    const m = value.match(/^(\d+(?:\.\d+)?)\s*%$/);
+    const win = { label, usedPct: 100, group, title };
+    if (m) {
+      const remaining = Math.max(0, Math.min(100, Number(m[1])));
+      win.usedPct = Math.round((100 - remaining) * 100) / 100;
+      win.remainingPct = remaining;
+    } else if (/disabled/i.test(value)) {
+      win.disabledNote = 'Disabled — this limit does not currently apply.';
+    } else {
+      continue;
+    }
+    if (reset && Number.isFinite(Date.parse(reset))) win.resetsAt = reset;
+    windows.push(win);
+  }
+  return windows;
+}
+
+/** `agy usage` stdout, or null when agy is missing, errors, or times out. */
+function runAgyUsage(timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    let out = '';
+    let settled = false;
+    let child;
+    try { child = spawn('agy', ['usage'], { stdio: ['ignore', 'pipe', 'ignore'] }); }
+    catch { return resolve(null); }
+    const timer = setTimeout(() => { if (!settled) { settled = true; child.kill('SIGTERM'); resolve(null); } }, timeoutMs);
+    child.stdout?.on('data', d => { if (!settled) out += d.toString(); });
+    child.on('error', () => { if (!settled) { settled = true; clearTimeout(timer); resolve(null); } });
+    child.on('close', (code) => { if (!settled) { settled = true; clearTimeout(timer); resolve(code === 0 ? out : null); } });
+  });
+}
+
 async function probeAgyUsage() {
+  // Prefer the CLI's own view — it is what the backend enforces (agy >= 1.6.x:
+  // the raw RPC below can return per-model "All Models" buckets that read 100%
+  // remaining while the account refuses work). Same order as probeAgy() in
+  // server/src/core/usage-probe.ts.
+  const cliOut = await runAgyUsage();
+  if (cliOut) {
+    const cliWindows = parseAgyUsageText(cliOut);
+    if (cliWindows.length) return cliWindows;
+  }
   // Antigravity has NO local quota file. Its quota lives behind the Code Assist
   // RPC cloudcode-pa/v1internal:retrieveUserQuotaSummary and the CLI renders it
   // as "% remaining" — so we INVERT to used = 100 - remaining.
