@@ -38,7 +38,7 @@ export class EventBus extends EventEmitter {
   }
 
   /** A task was deleted — the dispatcher kills its running agent process tree. */
-  public emitTaskDeleted(taskId: string, status?: string, reason?: 'purged' | 'deleted'): void {
+  public emitTaskDeleted(taskId: string, status?: string, reason?: import('../types.js').TaskRemovalReason): void {
     this.emitEvent('taskDeleted', { taskId, status, reason });
   }
 

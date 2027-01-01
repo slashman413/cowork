@@ -111,8 +111,12 @@ test('a purged session task is surfaced as purged (reason + time) in the session
     t.completedAt = new Date(Date.now() - 20 * 86400000).toISOString();
     store.saveTask(t);
 
+    // Since 2027-01-01 a bulk purge keeps the tasks of a live session...
     const out = store.purgeTasks({ olderThanDays: 10 });
-    assert.deepEqual(out.purged.map(p => p.id), [task.id], 'the old finished task is purged');
+    assert.deepEqual(out.purged, [], 'a live session task survives the purge');
+    assert.ok(store.getTask(task.id));
+    // ...so replay a purge from before that rule (like 6782c84e's) directly.
+    store.deleteTask(task.id, { reason: 'purged' });
     assert.ok(!store.getTask(task.id));
 
     const after = workspaces.getSession(session.id)!;

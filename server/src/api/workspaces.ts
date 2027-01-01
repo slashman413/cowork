@@ -161,6 +161,18 @@ export function createWorkspaceRouter(workspaces: Workspaces): Router {
     }
   });
 
+  // Session auto-purge (inbox.sessionExpiryDays). { dryRun: true } previews which
+  // sessions would go; { days } overrides the configured limit for this call only.
+  // Declared before /sessions/:sessionId routes.
+  router.post('/sessions/expire', (req, res) => {
+    try {
+      const { dryRun, days } = req.body || {};
+      const d = days === undefined ? undefined : Number(days);
+      if (d !== undefined && !Number.isFinite(d)) return res.status(400).json({ error: 'days must be a number' });
+      res.json(workspaces.expireInactiveSessions({ dryRun: !!dryRun, days: d }));
+    } catch (e: any) { res.status(400).json({ error: e.message }); }
+  });
+
   router.get('/sessions', (req, res) => {
     const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId.trim()
       ? req.query.workspaceId.trim() : undefined;

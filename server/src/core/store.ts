@@ -1751,7 +1751,7 @@ export class Store {
         if (!line.trim()) continue;
         try {
           const t = JSON.parse(line);
-          if (t && typeof t.id === 'string' && (t.reason === 'purged' || t.reason === 'deleted')) list.push(t);
+          if (t && typeof t.id === 'string' && (t.reason === 'purged' || t.reason === 'deleted' || t.reason === 'session-expired')) list.push(t);
         } catch { /* skip a torn line */ }
       }
     } catch { return []; }
@@ -1784,7 +1784,12 @@ export class Store {
    *   • it belongs to a goal whose record still exists (`context.goalId`) — the
    *     goal's phases point at these tasks and its Judger minutes live in their
    *     artifacts, so purging them erases a live goal's history. Deleting the
-   *     goal (withTasks) is the way to drop them.
+   *     goal (withTasks) is the way to drop them. A task a live goal's record
+   *     points at (phases[].taskIds / judgerTaskId / attentionTaskId) is kept too,
+   *     even without a goalId stamp.
+   *   • a registered purge guard claims it (Workspaces: the task belongs to a
+   *     project session that still exists — sessions own their tasks until the
+   *     session itself is deleted or expires, see inbox.sessionExpiryDays).
    * NOTE: having artifacts no longer protects a task — an old finished task is
    * purged whether or not it produced files (its artifacts are deleted with it).
    * The dashboard therefore warns before deleting. Pass dryRun to preview
@@ -1793,6 +1798,8 @@ export class Store {
   public purgeTasks(opts: { olderThanDays?: number; dryRun?: boolean; scheduledRunsOnly?: boolean } = {}): {
     purged: Array<{ id: string; title: string; completedAt?: string }>;
     keptCount: number; dryRun: boolean;
+    /** Why tasks were kept: unfinished, recent, tagged, goal, session, … (counts). */
+    keptBy: Record<string, number>;
   } {
     const days = opts.olderThanDays ?? 30;
     // scheduledRunsOnly: the auto-purge of spawned recurring runs — only `done`
@@ -1808,6 +1815,12 @@ export class Store {
       typeof goalId === 'string' && !!goalsDir && /^[\w-]+$/.test(goalId)
       && fs.existsSync(path.join(goalsDir, `${goalId}.json`));
 
+    const goalTaskIds = this.liveGoalTaskIds();
+    const guards = this.purgeGuards.map(build => { try { return build(); } catch { return null; } })
+      .filter((g): g is (t: Task) => string | null => typeof g === 'function');
+    const keptBy: Record<string, number> = {};
+    const keep = (why: string) => { keptCount++; keptBy[why] = (keptBy[why] || 0) + 1; };
+
     for (const task of this.listTasks({})) {
       const finished = onlyRuns
         ? task.status === 'done' && !!task.context?.scheduledParentId
@@ -1815,7 +1828,13 @@ export class Store {
       const when = new Date(task.completedAt || task.createdAt).getTime();
       const tagged = (task.tags || []).some(t => keepTags.has(String(t).toLowerCase()));
       // Artifacts no longer keep a task alive — old finished tasks go regardless.
-      if (!finished || when >= cutoff || tagged || liveGoal(task.context?.goalId)) { keptCount++; continue; }
+      if (!finished) { keep('unfinished'); continue; }
+      if (when >= cutoff) { keep('recent'); continue; }
+      if (tagged) { keep('tagged'); continue; }
+      if (liveGoal(task.context?.goalId) || goalTaskIds.has(task.id)) { keep('goal'); continue; }
+      let guarded: string | null = null;
+      for (const g of guards) { try { guarded = g(task); } catch { guarded = null; } if (guarded) break; }
+      if (guarded) { keep(guarded); continue; }
 
       purged.push({ id: task.id, title: task.title, completedAt: task.completedAt });
       if (!opts.dryRun) this.deleteTask(task.id, { reason: 'purged' });
@@ -1823,7 +1842,35 @@ export class Store {
     if (!opts.dryRun && purged.length) {
       console.log(`Store: purged ${purged.length} finished ${onlyRuns ? 'scheduled run' : 'task'}(s) older than ${days}d: ${purged.map(p => p.id.slice(0, 8)).join(' ')}`);
     }
-    return { purged, keptCount, dryRun: !!opts.dryRun };
+    return { purged, keptCount, dryRun: !!opts.dryRun, keptBy };
+  }
+
+  /** Builders of extra purge keep-rules; each purge calls every builder once and
+   *  asks the returned predicate per task (a non-empty string = keep, and why). */
+  private purgeGuards: Array<() => (task: Task) => string | null> = [];
+
+  /** Register a purge keep-rule (Workspaces keeps the tasks of live sessions). */
+  public addPurgeGuard(build: () => (task: Task) => string | null): void {
+    this.purgeGuards.push(build);
+  }
+
+  /** Task ids the records of existing goals point at (phase tasks, Judger, attention). */
+  private liveGoalTaskIds(): Set<string> {
+    const ids = new Set<string>();
+    const dir = this.config.paths?.goals;
+    if (!dir || !fs.existsSync(dir)) return ids;
+    let files: string[] = [];
+    try { files = fs.readdirSync(dir).filter(f => f.endsWith('.json')); } catch { return ids; }
+    for (const f of files) {
+      try {
+        const rec = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+        for (const ph of Array.isArray(rec?.phases) ? rec.phases : []) {
+          for (const id of Array.isArray(ph?.taskIds) ? ph.taskIds : []) if (typeof id === 'string') ids.add(id);
+          for (const k of ['judgerTaskId', 'attentionTaskId']) if (typeof ph?.[k] === 'string') ids.add(ph[k]);
+        }
+      } catch { /* unreadable goal file: its goalId stamp still protects its tasks */ }
+    }
+    return ids;
   }
 
   /**
@@ -1834,7 +1881,7 @@ export class Store {
    */
   public purgeScheduledRuns(opts: { dryRun?: boolean } = {}) {
     const raw = Number(this.config.inbox?.purgeScheduledRunsAfterDays ?? DEFAULT_PURGE_SCHEDULED_RUNS_DAYS);
-    if (!Number.isFinite(raw) || raw <= 0) return { purged: [], keptCount: 0, dryRun: !!opts.dryRun, disabled: true };
+    if (!Number.isFinite(raw) || raw <= 0) return { purged: [], keptCount: 0, keptBy: {}, dryRun: !!opts.dryRun, disabled: true };
     return { ...this.purgeTasks({ olderThanDays: raw, dryRun: opts.dryRun, scheduledRunsOnly: true }), disabled: false };
   }
 

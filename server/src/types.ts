@@ -704,6 +704,12 @@ export interface Config {
      *  many days, artifacts included (keep/important/pinned tags and live goals
      *  exempt). 0 disables. Default 3. */
     purgeScheduledRunsAfterDays?: number;
+    /** Auto-delete a project session after this many days without activity (no new
+     *  turn started or finished), together with its finished child tasks and their
+     *  artifacts. Pinned sessions and sessions with an open turn never expire;
+     *  unfinished / keep-tagged / live-goal tasks are unlinked, not deleted.
+     *  0 disables. Default 7. */
+    sessionExpiryDays?: number;
   };
   orchestration: OrchestrationConfig;
 }
@@ -1017,8 +1023,9 @@ export interface SessionTurn {
   taskRemoved?: { reason: TaskRemovalReason | 'unknown'; at?: string };
 }
 
-/** Why a task left the store: bulk `purgeTasks` (incl. scheduled-run auto-purge) vs an explicit delete. */
-export type TaskRemovalReason = 'purged' | 'deleted';
+/** Why a task left the store: bulk `purgeTasks` (incl. scheduled-run auto-purge), an
+ *  explicit delete, or its project session expired (inbox.sessionExpiryDays). */
+export type TaskRemovalReason = 'purged' | 'deleted' | 'session-expired';
 
 /** Durable record that a task existed and was removed (Store task-tombstones.jsonl). */
 export interface TaskTombstone {

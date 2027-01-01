@@ -68,6 +68,7 @@ const defaultConfig: Config = {
   inbox: {
     autoArchiveDays: 30,
     purgeScheduledRunsAfterDays: 3,
+    sessionExpiryDays: 7,
     maxRetries: 3
   },
   orchestration: {

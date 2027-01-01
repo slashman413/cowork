@@ -4445,10 +4445,10 @@ class App {
         const days = Number(this.contentEl.querySelector('#purge-days').value || 30);
         try {
           const preview = await this.api.post('/inbox/purge', { olderThanDays: days, dryRun: true });
-          if (!preview.purged.length) { this.toast('nothing to purge', `no finished tasks older than ${days} days (kept ${preview.keptCount})`); return; }
+          if (!preview.purged.length) { this.toast('nothing to purge', `no finished tasks older than ${days} days (kept ${preview.keptCount}; goal and session tasks are always kept)`); return; }
           const sample = preview.purged.slice(0, 8).map(p => `• ${p.title}`).join('\n');
           const more = preview.purged.length > 8 ? `\n…and ${preview.purged.length - 8} more` : '';
-          if (!confirm(`⚠ Purge ${preview.purged.length} finished task(s) older than ${days} days?\n\nEvery finished task past ${days} days is removed — INCLUDING ones that produced artifacts. Only ${preview.keptCount} kept (unfinished, recent, or tagged keep/important/pinned).\n\n${sample}${more}\n\nTheir reports and artifacts are permanently deleted. This cannot be undone.`)) return;
+          if (!confirm(`⚠ Purge ${preview.purged.length} finished task(s) older than ${days} days?\n\nEvery finished task past ${days} days is removed — INCLUDING ones that produced artifacts. Only ${preview.keptCount} kept (unfinished, recent, tagged keep/important/pinned, or part of a live goal or project session${preview.keptBy ? `: ${Object.entries(preview.keptBy).map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}).\n\n${sample}${more}\n\nTheir reports and artifacts are permanently deleted. This cannot be undone.`)) return;
           const done = await this.api.post('/inbox/purge', { olderThanDays: days });
           this.toast('purged', `${done.purged.length} task(s), ${done.reportsDeleted} report(s) removed`);
           this.renderInbox({ soft: true });
