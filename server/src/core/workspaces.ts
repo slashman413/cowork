@@ -1074,8 +1074,9 @@ export class Workspaces {
    */
   public expireInactiveSessions(opts: { dryRun?: boolean; now?: number; days?: number } = {}): {
     disabled: boolean; days: number; dryRun: boolean;
-    expired: Array<{ id: string; title: string; workspaceId: string; lastActivityAt: string; turns: number; deletedTasks?: number; detachedTasks?: number }>;
+    expired: Array<{ id: string; title: string; workspaceId: string; lastActivityAt: string; turns: number; deletedTasks?: number; detachedTasks?: number; archivedTo?: string }>;
     keptCount: number;
+    archive?: { mode: string; dir: string } | null;
   } {
     const days = opts.days ?? this.sessionExpiryDays();
     const dryRun = !!opts.dryRun;
@@ -1092,6 +1093,7 @@ export class Workspaces {
 
     const expired: ReturnType<Workspaces['expireInactiveSessions']>['expired'] = [];
     let keptCount = 0;
+    const archive = this.expiryArchivePlan();
     for (const raw of this.readAllSessionsRaw()) {
       const session = this.reconcileSession(raw).session;
       const open = (session.turns || []).some(t => OPEN_TURN_STATUSES.has(t.status)) || session.status === 'working';
@@ -1102,14 +1104,86 @@ export class Workspaces {
         lastActivityAt: new Date(last).toISOString(), turns: (session.turns || []).length,
       };
       if (dryRun) { expired.push(row); continue; }
+      let archivedTo: string | undefined;
+      if (archive) {
+        try { archivedTo = this.archiveSession(session, archive.root); }
+        catch (e) {
+          // No backup, no delete: leave the session for the next sweep.
+          console.error(`Workspaces: could not archive session ${session.id}, not expiring it:`, e);
+          keptCount++; continue;
+        }
+      }
       const out = this.deleteSession(session.id, { deleteTasks: true, keepTask, reason: 'session-expired' });
-      if (out.deleted) expired.push({ ...row, deletedTasks: out.deletedTasks, detachedTasks: out.detachedTasks });
+      if (out.deleted) expired.push({ ...row, deletedTasks: out.deletedTasks, detachedTasks: out.detachedTasks, ...(archivedTo ? { archivedTo } : {}) });
     }
     if (!dryRun && expired.length) {
-      console.log(`Workspaces: expired ${expired.length} session(s) idle > ${days}d: `
-        + expired.map(e => `${e.id.slice(0, 8)} "${String(e.title || '').slice(0, 40)}" (${e.deletedTasks} task(s) deleted, ${e.detachedTasks} kept)`).join('; '));
+      console.log(`Workspaces: expired ${expired.length} session(s) idle > ${days}d${archive ? ` (archived to ${archive.root})` : ''}: `
+        + expired.map(e => `${e.id} "${String(e.title || '').slice(0, 40)}" (${e.deletedTasks} task(s) deleted, ${e.detachedTasks} kept)`).join('; '));
+      if (archive) {
+        const at = new Date().toISOString();
+        try {
+          fs.mkdirSync(archive.root, { recursive: true });
+          fs.appendFileSync(path.join(archive.root, 'archive-log.jsonl'),
+            expired.map(e => JSON.stringify({ at, reason: 'session-expired', days, ...e })).join('\n') + '\n');
+        } catch (e) { console.error('Workspaces: could not write archive-log.jsonl:', e); }
+        if (archive.mode === 'first-run' && archive.stateFile) {
+          try { atomicWriteJson(archive.stateFile, { firstArchivedRunAt: at, archiveDir: archive.root, sessions: expired.map(e => e.id) }); }
+          catch (e) { console.error('Workspaces: could not record first expiry run:', e); }
+        }
+      }
     }
-    return { disabled: false, days, dryRun, expired, keptCount };
+    return { disabled: false, days, dryRun, expired, keptCount, archive: archive ? { mode: archive.mode, dir: archive.root } : null };
+  }
+
+  /** Where (and whether) this sweep archives expiring sessions; null = delete outright. */
+  private expiryArchivePlan(): { mode: 'first-run' | 'always'; root: string; stateFile?: string } | null {
+    const cfg = this.store.getConfig?.();
+    const mode = cfg?.inbox?.sessionExpiryArchive ?? 'first-run';
+    if (mode === 'off') return null;
+    const statusDir = cfg?.paths?.status;
+    const root = cfg?.inbox?.sessionExpiryArchiveDir
+      || (statusDir ? path.join(path.dirname(path.resolve(statusDir)), '.archive') : path.join(this.dir, '..', '.archive'));
+    if (mode === 'always') return { mode, root };
+    const stateFile = path.join(statusDir || root, 'session-expiry-state.json');
+    if (fs.existsSync(stateFile)) return null; // first archived run already happened
+    return { mode: 'first-run', root, stateFile };
+  }
+
+  /**
+   * Copy a session and everything its deletion would remove to `<root>/<session-id>/`:
+   * session.json, tasks/<task-id>.json (full records), artifacts/<task-id>/ and
+   * inputs/<task-id>/, plus manifest.json. Throws if any copy fails.
+   */
+  private archiveSession(session: WorkspaceSession, root: string): string {
+    const cfg = this.store.getConfig?.();
+    const dir = path.join(root, safeId(session.id));
+    fs.mkdirSync(path.join(dir, 'tasks'), { recursive: true });
+    atomicWriteJson(path.join(dir, 'session.json'), session);
+    const ids = new Set<string>();
+    for (const t of session.turns || []) if (t.taskId) ids.add(t.taskId);
+    for (const t of this.store.listTasks({ sessionId: session.id })) ids.add(t.id);
+    const tasks: Array<{ id: string; title?: string; status?: string; artifacts: boolean; inputs: boolean }> = [];
+    for (const id of ids) {
+      const task = this.store.getTask(id);
+      if (task) atomicWriteJson(path.join(dir, 'tasks', `${safeId(id)}.json`), task);
+      const copy = (base: string | undefined, sub: string) => {
+        if (!base) return false;
+        const src = path.join(base, path.basename(id));
+        if (!fs.existsSync(src)) return false;
+        fs.cpSync(src, path.join(dir, sub, path.basename(id)), { recursive: true, verbatimSymlinks: true });
+        return true;
+      };
+      tasks.push({ id, title: task?.title, status: task?.status,
+        artifacts: copy(cfg?.paths?.artifacts, 'artifacts'), inputs: copy(cfg?.paths?.inputs, 'inputs') });
+    }
+    atomicWriteJson(path.join(dir, 'manifest.json'), {
+      archivedAt: new Date().toISOString(), reason: 'session-expired',
+      session: { id: session.id, title: session.title, workspaceId: session.workspaceId, turns: (session.turns || []).length },
+      tasks,
+      restore: 'Copy session.json to <paths.projects>/sessions/<id>.json and add the id to the project sessionIds; '
+        + 'artifacts/ and inputs/ go back under paths.artifacts / paths.inputs; task records are in tasks/.',
+    });
+    return dir;
   }
 
   /**
